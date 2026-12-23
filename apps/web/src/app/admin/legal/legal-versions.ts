@@ -465,7 +465,10 @@ export class AdminLegalVersions {
           this.alwaysNeedsAcceptance(entry.document) ||
           (this.asksAcceptance(entry.document) && d.acceptance === 'yes'),
         summary: summaryBullets(d.summary),
-        ...(this.mayExpedite(entry.document) ? { expedited_reason: d.expedited } : {}),
+        // AECI-2478: a first version is never expedited, so its publish sends no reason.
+        ...(this.mayExpedite(entry.document) && !entry.first_version
+          ? { expedited_reason: d.expedited }
+          : {}),
       });
       this.focusAfterClose = entry.document;
       const title = this.documentTitle(entry.document);
@@ -659,7 +662,7 @@ function messageForError(err: unknown): string {
       case 'LEGAL_NOTICE_WINDOW':
         return errorDetail(err, 'reason') === 'passed'
           ? $localize`:@@admin.legal.error.windowPassed:This version's effective date has already passed. Move the effective date in the repository and deploy again. An expedited reason does not help.`
-          : $localize`:@@admin.legal.error.window:This version takes effect less than 30 days from now. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.`;
+          : $localize`:@@admin.legal.error.window:This version takes effect less than 30 days from now, and it is not the document's first version. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.`;
       case 'LEGAL_PDF_MISSING':
         return $localize`:@@admin.legal.error.pdf:No valid PDF is stored for this version. Run the legal PDF workflow for it, then publish again.`;
       case 'LEGAL_NOTICE_NOT_MATERIAL':

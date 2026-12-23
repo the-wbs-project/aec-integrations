@@ -5,15 +5,21 @@
  */
 
 import { AdminTrafficClassSchema } from '@aeci/shared';
-import { and, eq, or, sql } from 'drizzle-orm';
+import { and, eq, or, sql, type SQL } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pageViewClassifications, pageViews } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
+  automationClassFilterForDay,
+  automationClassFilterForWindow,
   classDeltaBlocker,
   CLASSIFICATION_UNRESOLVED_SHARE_MAX,
+  CLASSIFICATION_WINDOW_MAX_DAYS,
+  daysInWindow,
   groupByMainNetwork,
+  latestVersionPerDay,
   NETWORK_GROUP_MIN_IDENTITIES,
   readClassificationSeries,
   readClassificationSummary,
@@ -795,5 +801,190 @@ describe('groupByMainNetwork (AECI-1647)', () => {
     const groups = groupByMainNetwork(rows);
     expect(groups).toHaveLength(TOP_UNRESOLVED_NETWORK_GROUPS_LIMIT);
     expect(groups.map((g) => g.cfAsn)).toEqual([10, 20, 30]);
+  });
+});
+
+describe('automationClassFilterForWindow (AECI-940)', () => {
+  const D3 = '2026-10-03';
+
+  /** The ids of the window's views that pass `predicate`, ascending. */
+  async function kept(predicate: SQL | undefined, from: string, to: string): Promise<number[]> {
+    const rows = await t.db
+      .select({ id: pageViews.id })
+      .from(pageViews)
+      .where(
+        and(
+          sql`${pageViews.createdAt} >= ${`${from}T00:00:00.000Z`}`,
+          sql`${pageViews.createdAt} < ${`${to}T23:59:59.999Z`}`,
+          predicate,
+        ),
+      )
+      .orderBy(pageViews.id);
+    return rows.map((r) => r.id);
+  }
+
+  it("drops automation on each view's own day's latest version, and keeps everything else", async () => {
+    // D1 on tc-a only.
+    const d1Bot = await view(`${D1}T10:00:00.000Z`);
+    const d1Unresolved = await view(`${D1}T11:00:00.000Z`);
+    const d1Unclassified = await view(`${D1}T12:00:00.000Z`);
+    classify(d1Bot, 'identified_automation', 'tc-a', '2026-10-02T00:45:00.000Z');
+    classify(d1Unresolved, 'unresolved', 'tc-a', '2026-10-02T00:45:00.000Z');
+    // D2 on tc-a, then re-classified on tc-b. tc-b is the day's latest.
+    const d2WasBot = await view(`${D2}T10:00:00.000Z`);
+    const d2NowBot = await view(`${D2}T11:00:00.000Z`);
+    const d2Suspected = await view(`${D2}T12:00:00.000Z`);
+    classify(d2WasBot, 'identified_automation', 'tc-a', '2026-10-03T00:45:00.000Z');
+    classify(d2WasBot, 'unresolved', 'tc-b', '2026-10-05T00:00:00.000Z');
+    classify(d2NowBot, 'unresolved', 'tc-a', '2026-10-03T00:45:00.000Z');
+    classify(d2NowBot, 'identified_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
+    classify(d2Suspected, 'suspected_automation', 'tc-b', '2026-10-05T00:00:00.000Z');
+    // D3 has no classification at all: every view counts.
+    const d3Any = await view(`${D3}T10:00:00.000Z`);
+
+    const f = await automationClassFilterForWindow(t.db, D1, D3);
+
+    expect(await kept(f.predicate, D1, D3)).toEqual([
+      d1Unresolved,
+      d1Unclassified,
+      d2WasBot,
+      d3Any,
+    ]);
+    expect(Object.fromEntries(f.versions)).toEqual({ [D1]: 'tc-a', [D2]: 'tc-b' });
+    expect(f.unclassifiedDays).toEqual([D3]);
+    expect(f.latestVersion).toBe('tc-b');
+    expect(f.versionSeam).toEqual({ from_version: 'tc-a', to_version: 'tc-b', changed_on: D2 });
+  });
+
+  it('returns no predicate, and every day unclassified, when nothing in the window is classified', async () => {
+    const a = await view(`${D1}T10:00:00.000Z`);
+    const f = await automationClassFilterForWindow(t.db, D1, D2);
+    expect(f.predicate).toBeUndefined();
+    expect(f).toMatchObject({ unclassifiedDays: [D1, D2], latestVersion: null, versionSeam: null });
+    expect(await kept(f.predicate, D1, D2)).toEqual([a]);
+  });
+
+  it('binds three parameters whatever the window length', async () => {
+    for (let day = 1; day <= 28; day += 1) {
+      const d = `2026-10-${String(day).padStart(2, '0')}`;
+      classify(await view(`${d}T10:00:00.000Z`), 'unresolved', 'tc-a', `${d}T23:00:00.000Z`);
+    }
+    const short = await automationClassFilterForWindow(t.db, D1, D1);
+    const long = await automationClassFilterForWindow(t.db, '2026-10-01', '2026-10-28');
+    const dialect = new SQLiteSyncDialect();
+    expect(dialect.sqlToQuery(short.predicate!).params).toHaveLength(3);
+    expect(dialect.sqlToQuery(long.predicate!).params).toHaveLength(3);
+    expect(dialect.sqlToQuery(long.predicate!).sql).not.toMatch(/union/i);
+  });
+
+  it('seeks the (page_view_id, classifier_version) index on both columns, the one-day point read', async () => {
+    classify(await view(`${D1}T10:00:00.000Z`), 'unresolved', 'tc-a', '2026-10-02T00:45:00.000Z');
+    const f = await automationClassFilterForWindow(t.db, D1, D2);
+    const q = t.db
+      .select({ n: sql<number>`count(*)` })
+      .from(pageViews)
+      .where(
+        and(
+          sql`${pageViews.productId} = ${'p'}`,
+          sql`${pageViews.createdAt} >= ${'a'}`,
+          sql`${pageViews.createdAt} < ${'b'}`,
+          f.predicate,
+        ),
+      )
+      .toSQL();
+    const plan = (
+      t.raw.prepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as { detail: string }[]
+    ).map((r) => r.detail);
+    expect(plan).toContain(
+      'SEARCH pvc USING INDEX page_view_classifications_view_version_idx (page_view_id=? AND classifier_version=?)',
+    );
+    // No per-row walk of the version map (the `json_each` join the plan proposed).
+    expect(plan.join('\n')).not.toMatch(/VIRTUAL TABLE/);
+    expect(plan.join('\n')).not.toContain('page_view_classifications_day_idx');
+  });
+
+  it('the one-day wrapper keeps exactly the rows the AECI-1460 predicate kept', async () => {
+    // Two versions on the day, every class on each, and unclassified views.
+    const classes = [...TRAFFIC_CLASSES];
+    for (const [i, a] of classes.entries()) {
+      for (const b of classes) {
+        const id = await view(`${D1}T${String(10 + i).padStart(2, '0')}:00:00.000Z`);
+        classify(id, a, 'tc-a', '2026-10-02T00:45:00.000Z');
+        classify(id, b, 'tc-b', '2026-10-04T00:00:00.000Z');
+      }
+    }
+    for (let i = 0; i < 3; i += 1) await view(`${D1}T20:00:00.000Z`);
+    // A view of another day, which no caller passes.
+    await view(`${D2}T10:00:00.000Z`);
+
+    const wrapper = await automationClassFilterForDay(t.db, D1);
+    expect(wrapper).toMatchObject({ version: 'tc-b', unclassified: false });
+    // The AECI-1460 predicate as it was written, with the day's version bound.
+    const old = sql`not exists (
+      select 1 from ${pageViewClassifications} as pvc
+       where pvc.page_view_id = ${pageViews.id}
+         and pvc.classifier_version = ${'tc-b'}
+         and pvc.class in (${'identified_automation'}, ${'suspected_automation'})
+    )`;
+    const viaWrapper = await kept(wrapper.predicate, D1, D1);
+    expect(viaWrapper).toEqual(await kept(old, D1, D1));
+    // 4 x 4 classified views, of which the tc-b automation half drops, plus 3 unclassified.
+    expect(viaWrapper).toHaveLength(8 + 3);
+
+    const empty = await automationClassFilterForDay(t.db, D2);
+    expect(empty).toEqual({ predicate: undefined, version: null, unclassified: true });
+  });
+});
+
+describe('daysInWindow (AECI-940)', () => {
+  it('lists every day of a window, across a month and a leap day', () => {
+    expect(daysInWindow('2028-02-27', '2028-03-01')).toEqual([
+      '2028-02-27',
+      '2028-02-28',
+      '2028-02-29',
+      '2028-03-01',
+    ]);
+    expect(daysInWindow('2026-10-01', '2026-10-01')).toEqual(['2026-10-01']);
+  });
+
+  it('terminates at the calendar edges, where stepping a label used to loop forever', () => {
+    // `9999-12-31` plus one day is `+010000-01`, which sorts before it.
+    expect(daysInWindow('9999-12-31', '9999-12-31')).toEqual(['9999-12-31']);
+    expect(daysInWindow('9999-12-30', '9999-12-31')).toEqual(['9999-12-30', '9999-12-31']);
+    expect(daysInWindow('0000-01-01', '0000-01-02')).toEqual(['0000-01-01', '0000-01-02']);
+  });
+
+  it('returns nothing for an inverted window', () => {
+    expect(daysInWindow('2026-10-02', '2026-10-01')).toEqual([]);
+    expect(daysInWindow('9999-12-31', '0000-01-01')).toEqual([]);
+  });
+
+  it('enumerates the longest real window, and throws one day past it', () => {
+    const from = '2025-01-01';
+    const last = new Date(
+      Date.parse(`${from}T00:00:00.000Z`) + (CLASSIFICATION_WINDOW_MAX_DAYS - 1) * 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    const over = new Date(Date.parse(`${last}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    expect(CLASSIFICATION_WINDOW_MAX_DAYS).toBe(800);
+    expect(daysInWindow(from, last)).toHaveLength(CLASSIFICATION_WINDOW_MAX_DAYS);
+    expect(() => daysInWindow(from, over)).toThrow(/the maximum is 800/);
+    expect(() => daysInWindow('0000-01-01', '9999-12-31')).toThrow(/the maximum is 800/);
+  });
+
+  it('throws on a label it cannot parse, rather than returning an empty window', () => {
+    expect(() => daysInWindow('2026-13-45', '2026-10-01')).toThrow(/not a UTC day/);
+    expect(() => daysInWindow('2026-10-01', 'yesterday')).toThrow(/not a UTC day/);
+  });
+
+  it('latestVersionPerDay answers for 9999-12-31, and throws before reading on a window past the bound', async () => {
+    const read = await latestVersionPerDay(t.db, '9999-12-31', '9999-12-31');
+    expect(read.perDay.size).toBe(0);
+    await expect(latestVersionPerDay(t.db, '0000-01-01', '9999-12-31')).rejects.toThrow(
+      /the maximum is 800/,
+    );
   });
 });

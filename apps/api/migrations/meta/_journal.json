@@ -1079,6 +1079,76 @@
       "when": 1796872839079,
       "tag": "0153_stack_items_profile_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "6",
+      "when": 1796882049779,
+      "tag": "0154_legal_short_window_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1796895951171,
+      "tag": "0155_stop_declaring_crunchbase_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "6",
+      "when": 1797344396220,
+      "tag": "0156_drop_review_app_curation_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "6",
+      "when": 1797344398392,
+      "tag": "0157_drop_verified_work_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "6",
+      "when": 1797344400616,
+      "tag": "0158_drop_crunchbase_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "6",
+      "when": 1797391336231,
+      "tag": "0159_page_views_bot_purpose",
+      "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "6",
+      "when": 1797391339060,
+      "tag": "0160_classification_day_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1797391341815,
+      "tag": "0161_search_console_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "6",
+      "when": 1797391344753,
+      "tag": "0162_search_console_window_pulls",
+      "breakpoints": true
+    },
+    {
+      "idx": 163,
+      "version": "6",
+      "when": 1797404194722,
+      "tag": "0163_outbound_click_daily",
+      "breakpoints": true
     }
   ]
 }

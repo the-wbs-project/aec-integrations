@@ -81,6 +81,7 @@ import type {
   VendorProductConnectorsResponse,
   VendorSeat,
   VendorUpdatesResponse,
+  VendorNeedsResponse,
   VendorConnectorStubMappingEditResponse,
   UpdateConnectorStubMappingInput,
   VendorConnectorCatalogResponse,
@@ -250,6 +251,8 @@ interface PreviewMoveRow {
   /** Rows another company answered on. */
   readonly others: number;
   readonly anchor: 'integration' | 'evidenced_pair';
+  /** AECI-2481: the row's name, for the wizard's name field. */
+  readonly name: string | null;
 }
 
 /**
@@ -393,7 +396,7 @@ const PREVIEW_THREAD: VendorThread = {
 /**
  * A second seeded thread whose row was deleted (AECI-1551): detached, closed
  * `claim_removed`, named from its snapshot. It is only reachable by its id, from the
- * Conversations list, so the preview shows the read-only page too.
+ * Discussions list, so the preview shows the read-only page too.
  */
 const PREVIEW_DETACHED_THREAD: VendorThreadById = {
   id: '00000000-0000-4000-8000-0000000a9002',
@@ -421,7 +424,7 @@ const PREVIEW_DETACHED_THREAD: VendorThreadById = {
   ],
 };
 
-/** One Conversations row (AECI-1551) for a seeded thread, as the server builds it. */
+/** One Discussions row (AECI-1551) for a seeded thread, as the server builds it. */
 function listItem(
   t: Omit<VendorThread, 'claim_id'> & { claim_id: string | null },
   own: string,
@@ -444,6 +447,7 @@ function listItem(
     closed_reason: t.closed_reason,
     closed_cause: null,
     help_requested_at: t.help_requested_at,
+    unread: false,
   };
 }
 
@@ -729,7 +733,12 @@ function previewSyncRights(sync: boolean): {
           received: [clone(PREVIEW_RECEIVED_FLOW_REPORT), clone(PREVIEW_RECEIVED_PROTESTED_REPORT)],
         },
       }
-    : { vetoes: { filed: [], received: [] }, reports: { submitted: [], received: [] } };
+    : {
+        // AECI-1952: one removal to object to and one report to answer on every other
+        // preset, so the Overview shows both "What needs you" rows and the Messages count.
+        vetoes: { filed: [], received: [clone(PREVIEW_RECEIVED_VETO)] },
+        reports: { submitted: [], received: [clone(PREVIEW_RECEIVED_FLOW_REPORT)] },
+      };
 }
 
 /** The contests the preview starts from: the shared fixture plus the owned,
@@ -790,6 +799,13 @@ const PREVIEW_CATALOGUE: readonly ProductListItem[] = [
   ['00000000-0000-4000-8000-000000005304', 'procurepro', 'ProcurePro', 'ProcurePro'],
   ['00000000-0000-4000-8000-000000005305', 'bluebeam-revu', 'Bluebeam Revu', 'Bluebeam'],
   ['00000000-0000-4000-8000-000000005306', 'sage-intacct', 'Sage Intacct', 'Sage'],
+  // AECI-2454: a module of Procore, so picking it shows the module prompt.
+  [
+    '00000000-0000-4000-8000-000000005307',
+    'procore-project-financials',
+    'Procore Project Financials',
+    'Procore Technologies',
+  ],
 ].map(([id, slug, name, vendor], index) => ({
   id: id!,
   slug: slug!,
@@ -866,6 +882,7 @@ export class PreviewVendorApi extends VendorApi {
     this.seats = clone([...seats]);
     this.revokedInvites = new Set();
     this.declinedClaims = new Set();
+    this.readThreads = new Set();
     this.integrations = clone(integrations);
     this.nextClaimSeq = 0;
     this.contests = clone(PREVIEW_CONTESTS);
@@ -1379,6 +1396,44 @@ export class PreviewVendorApi extends VendorApi {
     return clone(PREVIEW_UPDATES);
   }
 
+  /**
+   * AECI-1952: the "What needs you" counts, from this fake's own state, so a write in
+   * the preview (a thread opened, a report decided, a claim declined, a grant accepted,
+   * a proposal decided, a reply resubmitted) moves the Overview and the tab counts as
+   * it would live. Owner-only kinds are 0 on the member fixture, as on the server.
+   */
+  override async getNeeds(): Promise<VendorNeedsResponse> {
+    const owner = this.me?.seat_owner === true;
+    const own = this.me?.vendor.id ?? VENDOR_ME_FIXTURE.vendor.id;
+    const unread = this.me?.threads_enabled
+      ? [...this.threads.values()].filter((t) => this.isUnread(t, own)).length
+      : 0;
+    const owned = new Map((this.me?.products ?? []).map((p) => [p.id, p] as const));
+    const replies = new Map<string, number>();
+    for (const item of this.reviews) {
+      if (item.response?.status !== 'rejected' || !owned.has(item.product.id)) continue;
+      replies.set(item.product.id, (replies.get(item.product.id) ?? 0) + 1);
+    }
+    return {
+      unread_threads: unread,
+      reports_to_answer: this.pairReports.received.filter((r) => r.status === 'open').length,
+      removals_to_object: this.vetoes.received.filter(
+        (v) => v.in_force && v.objection?.status !== 'open',
+      ).length,
+      seat_claims: owner
+        ? VENDOR_PENDING_SEAT_CLAIMS_FIXTURE.filter((c) => !this.declinedClaims.has(c.id)).length
+        : 0,
+      license_grants: owner ? this.billing.pending_grants.length : 0,
+      proposals: owner ? this.proposals.length : 0,
+      replies_not_published: [...replies]
+        .map(([id, count]) => {
+          const p = owned.get(id)!;
+          return { product: { id, slug: p.slug, name: p.name }, count };
+        })
+        .sort((a, b) => compareText(a.product.name, b.product.name)),
+    };
+  }
+
   override async updateProfile(
     input: UpdateVendorProfileInput,
   ): Promise<UpdateVendorProfileResponse> {
@@ -1770,6 +1825,27 @@ export class PreviewVendorApi extends VendorApi {
     [PREVIEW_THREAD.claim_id, clone(PREVIEW_THREAD)],
   ]);
   private nextThreadSeq = 0;
+  /** AECI-1952: the threads this preview seat has opened, the fake's read markers. */
+  private readThreads = new Set<string>();
+
+  /** The server's unread rule (`lib/thread-unread.ts`): open, on a row, and holding a
+   *  live message from the other company the seat has not opened since. */
+  private isUnread(
+    t: {
+      id: string;
+      claim_id: string | null;
+      closed_at: string | null;
+      messages: VendorThread['messages'];
+    },
+    own: string,
+  ): boolean {
+    return (
+      t.closed_at === null &&
+      t.claim_id !== null &&
+      !this.readThreads.has(t.id) &&
+      t.messages.some((m) => m.deleted_at === null && m.author_vendor.id !== own)
+    );
+  }
   /**
    * First-use acknowledgments (AECI-1616), keyed `integrationId:otherVendorId`. The
    * seeded thread's integration starts acknowledged, because the preview vendor has
@@ -1838,6 +1914,8 @@ export class PreviewVendorApi extends VendorApi {
     }
     const vendorId = this.me?.vendor.id ?? VENDOR_ME_FIXTURE.vendor.id;
     const counterparty = thread.vendor_a.id === vendorId ? thread.vendor_b : thread.vendor_a;
+    // The claim read writes the seat's read marker (§15.8).
+    this.readThreads.add(thread.id);
     return {
       thread: clone(thread),
       counterparty: clone(counterparty),
@@ -1855,6 +1933,8 @@ export class PreviewVendorApi extends VendorApi {
     if (threadId === PREVIEW_DETACHED_THREAD.id) return { thread: clone(PREVIEW_DETACHED_THREAD) };
     const thread = [...this.threads.values()].find((t) => t.id === threadId);
     if (!thread) throw apiError(404, 'NOT_FOUND', `claim_thread not found: ${threadId}`);
+    // The by-id read writes the seat's read marker (§15.8).
+    this.readThreads.add(thread.id);
     const integration = this.integrationOfClaim(thread.claim_id);
     const claim = integration?.claims.find((c) => c.id === thread.claim_id);
     const own = this.me?.vendor.id ?? VENDOR_ME_FIXTURE.vendor.id;
@@ -1874,7 +1954,7 @@ export class PreviewVendorApi extends VendorApi {
     };
   }
 
-  /** AECI-1551: the Conversations list, from the seeded threads, newest activity first. */
+  /** AECI-1551: the Discussions list, from the seeded threads, newest activity first. */
   override async listThreads(
     page: number,
     perPage: number,
@@ -1892,7 +1972,18 @@ export class PreviewVendorApi extends VendorApi {
       }),
       listItem(PREVIEW_DETACHED_THREAD, own, PREVIEW_DETACHED_THREAD.data_object),
     ]
-      .filter((t) => status === 'all' || (status === 'open') === (t.closed_at === null))
+      // AECI-1952: the seat's unread mark, and the Unread filter.
+      .map((t) => {
+        const seeded = [...this.threads.values()].find((s) => s.id === t.id);
+        return { ...t, unread: seeded ? this.isUnread(seeded, own) : false };
+      })
+      .filter((t) =>
+        status === 'all'
+          ? true
+          : status === 'unread'
+            ? t.unread
+            : (status === 'open') === (t.closed_at === null),
+      )
       .sort((a, b) =>
         a.last_activity_at !== b.last_activity_at
           ? a.last_activity_at < b.last_activity_at
@@ -2740,6 +2831,14 @@ export class PreviewVendorApi extends VendorApi {
     return clone(found);
   }
 
+  /** The platform a catalogue product is a module of (AECI-2454): Procore Project
+   *  Financials is part of Procore. Every other product is none. */
+  override async getProductPlatform(slug: string): Promise<ProductListItem | null> {
+    await this.getProduct(slug);
+    if (slug !== 'procore-project-financials') return null;
+    return clone(PREVIEW_CATALOGUE.find((p) => p.slug === 'procore')!);
+  }
+
   /** The vendor's requests, one per status (AECI-1377). */
   override async listProductRequests(): Promise<ListVendorProductRequestsResponse> {
     return { requests: clone(this.productRequests) };
@@ -2933,6 +3032,7 @@ export class PreviewVendorApi extends VendorApi {
         flows: owned.flows.length,
         others: 0,
         anchor: owned.anchor === 'evidenced_pair' ? 'evidenced_pair' : 'integration',
+        name: owned.name,
       };
     }
     const entry = this.integrations.integrations.find((i) => i.id === id);
@@ -2948,6 +3048,7 @@ export class PreviewVendorApi extends VendorApi {
       flows: entry.claims.length,
       others: entry.claims.filter((c) => c.counterparty?.asserted === true).length,
       anchor: 'integration',
+      name: entry.name,
     };
   }
 
@@ -2986,6 +3087,8 @@ export class PreviewVendorApi extends VendorApi {
       open_reports: 0,
       open_threads: 0,
       promote_writable: false,
+      name: row.name,
+      name_locked: false,
     };
     const none = {
       from_product_id: null,
@@ -3202,11 +3305,13 @@ export class PreviewVendorApi extends VendorApi {
       owned.product_a = swap(owned.product_a);
       owned.product_b = swap(owned.product_b);
       if (claimedNow) owned.claimed_at = now;
+      if (body.name) owned.name = body.name;
     }
     for (const entry of this.integrations.integrations.filter((i) => i.id === integrationId)) {
       entry.context_product = swap(entry.context_product);
       entry.other_product = swap(entry.other_product);
       if (claimedNow) entry.claimed_at = now;
+      if (body.name) entry.name = body.name;
     }
     const { a, b } = check.status.products;
     const after = {

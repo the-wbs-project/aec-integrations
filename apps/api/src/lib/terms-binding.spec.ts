@@ -17,7 +17,7 @@ import {
   type LegalInForceMaps,
 } from '@aeci/shared';
 import { EXPIRY_WARNING_DAYS } from '@aeci/shared/entitlements';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client';
 import { agreementAcceptances, billingAccounts, legalVersions, vendors } from '../db/schema';
@@ -32,6 +32,12 @@ import {
   type TermsBindingInput,
   type TermsPublishedRow,
 } from './terms-binding';
+
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
+}));
 
 const MS = 1;
 const DAY = 86_400_000;
@@ -214,7 +220,7 @@ describe('the rules table (AECI-1690)', () => {
   });
 });
 
-describe("today's data (AECI-1690)", () => {
+describe('before any upcoming moment (AECI-1690)', () => {
   /** A db that fails the test on any read. */
   const noReads = new Proxy(
     {},

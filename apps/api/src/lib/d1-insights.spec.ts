@@ -126,6 +126,51 @@ describe('evaluateD1Insights', () => {
     expect(evaluation.overBudget).toEqual([]);
   });
 
+  it('exempts the background reads AECI-2534 found, with their production text', () => {
+    // Copied from the 2026-12-14 run on all three envs, trimmed at the log's cut.
+    const detectors =
+      'select "id", "integration_id", "direction", "origin", (select json_array("slug", "name") as "data" from (select * from "taxonomy_data_objects" "claims_dataObject" where "claims_dataObject"."id" = "claims"."data_object_id" limit ?) "claims_dataObject") as "dataObject", (select json_array("id", "mechanism_name", "source_product_id", "target_product_id", "mechanism_kind", "powered_by_product_id", (select 1))';
+    const promotedEdges =
+      '"integrations"."source_product_id" in (select "id" from "products" where "products"."promotion_status" = ?) and "integrations"."target_product_id" in (select "id" from "products" where "products"."promotion_status" = ?) and ("integrations"."retired_at" is null)';
+    const driftCount = `select count(*) from "integrations" where (${promotedEdges})`;
+    const driftIds = `select "id" from "integrations" where (${promotedEdges})`;
+    const reconcileScript = `SELECT i."id" AS id FROM "integrations" i
+  WHERE i."source_product_id" IN (SELECT "id" FROM "products" WHERE "promotion_status" = 'promoted')`;
+    const productViews =
+      'select "product_id", sum("views") from "page_view_product_daily" where ("page_view_product_daily"."day" >= ?) group by "page_view_product_daily"."product_id"';
+    const datatoolCopy =
+      'SELECT rowid AS __rid, * FROM "recrawl_submission_causes" WHERE rowid > ? ORDER BY rowid LIMIT ?';
+    const strandAudit =
+      'SELECT c.integration_id AS integration_id, count(*) AS n FROM attestations a JOIN claims c ON c.id = a.claim_id WHERE c.integration_id IS NOT NULL GROUP BY c.integration_id';
+    expect(allowlistEntryFor(detectors)?.reason).toMatch(/attestation-detectors/);
+    expect(allowlistEntryFor(driftCount)?.reason).toMatch(/algolia-drift-deps/);
+    expect(allowlistEntryFor(driftIds)?.reason).toMatch(/algolia-drift-deps/);
+    expect(allowlistEntryFor(reconcileScript)?.reason).toMatch(/reconcile-algolia-drift/);
+    expect(allowlistEntryFor(productViews)?.reason).toMatch(/countProductViewsSince/);
+    expect(allowlistEntryFor(datatoolCopy)?.reason).toMatch(/datatool/);
+    expect(allowlistEntryFor(strandAudit)?.reason).toMatch(/stranded-row-audit/);
+    const evaluation = evaluateD1Insights(
+      data(
+        [
+          detectors,
+          driftCount,
+          driftIds,
+          reconcileScript,
+          productViews,
+          datatoolCopy,
+          strandAudit,
+        ].map((q) => group(q, 10, 12_000)),
+      ),
+    );
+    expect(evaluation.overBudget).toEqual([]);
+    // A public claim read without the detector's integration columns stays on the budget.
+    expect(
+      allowlistEntryFor(
+        'select "id", "origin", (select json_array("slug", "name") as "data" from (select * from "taxonomy_data_objects" "claims_dataObject" where 1) "claims_dataObject") as "dataObject" from "claims"',
+      ),
+    ).toBeUndefined();
+  });
+
   it('reports growth, and flags it only above 1.5', () => {
     expect(evaluateD1Insights(data([], 150, 100))).toMatchObject({
       growth: 1.5,

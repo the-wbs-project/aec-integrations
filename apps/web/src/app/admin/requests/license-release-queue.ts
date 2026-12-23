@@ -1,14 +1,14 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
-  ElementRef,
   Injector,
   LOCALE_ID,
   afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -24,8 +24,15 @@ import { AdminSummaryStore } from '../admin-summary.store';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import { QUEUE_BODY_CLASS, QUEUE_DETAIL_GRID_CLASS } from '../reviews/queue-classes';
@@ -37,6 +44,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
+import { RequestDecisionPanel } from './request-decision-panel';
 import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
@@ -60,28 +68,32 @@ const TAB_STATUS: Record<SectionTab, LicenseReleaseRequestStatus> = {
  * `VENDOR_SIGNUP_PROCESS.md` decision 11): the third section of `/admin/requests`. An
  * owner seat asked AECi to take a license off its product before renewal.
  *
- * Each open row has two decisions, through the page's one decision panel
- * (`RequestDecision`, AECI-1950, §5.17a). **Approve** confirms what it does: the
- * license comes off the product now and goes back to the vendor's pool, still live,
- * with its term dates unchanged, and the product is on Free until a license is
- * assigned to it. **Decline** takes a required reason, which the vendor is shown. A
- * decided row stays in the list with its outcome chip and outcome line, and focus
- * moves to that line, because the panel it was in is gone.
+ * Each open row has two decisions, through the page's one decision pattern
+ * (`RequestDecision`, AECI-1950, §5.17a), each in the section's one dialog (AECI-2483).
+ * **Approve** confirms what it does: the license comes off the product now and goes
+ * back to the vendor's pool, still live, with its term dates unchanged, and the
+ * product is on Free until a license is assigned to it. **Decline** takes a required
+ * reason, which the vendor is shown. A decided row stays in the list with its outcome
+ * chip and outcome line. The dialog closes first, then the row changes and focus
+ * moves to that line, because the openers it had are gone.
  *
- * `409 RELEASE_REQUEST_NOT_OPEN` (another admin decided it first) announces "Already
- * decided" and reloads the list without touching the badge: the winner already
- * decremented it. `409 LICENSE_NOT_ASSIGNED` keeps the approve panel open and says the
+ * `409 RELEASE_REQUEST_NOT_OPEN` (another admin decided it first) closes the dialog,
+ * announces "Already decided" and reloads the list without touching the badge: the
+ * winner already decremented it. `409 LICENSE_NOT_ASSIGNED` keeps the dialog open and says the
  * license is no longer on that product, so the operator declines instead. The section
  * keeps its own polite region, like the section above it.
  */
 @Component({
   selector: 'aec-license-release-queue',
   imports: [
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     Chip,
     DatePipe,
     RequestDecision,
+    RequestDecisionPanel,
     RequestStatusTabs,
     RouterLink,
   ],
@@ -92,11 +104,14 @@ export class LicenseReleaseQueue {
   private readonly api = inject(AdminRequestsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly locale = inject(LOCALE_ID);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
@@ -121,13 +136,25 @@ export class LicenseReleaseQueue {
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
 
-  /** The row whose panel is open. One at a time. */
-  protected readonly openId = signal<string | null>(null);
+  /** The row and decision the dialog shows. Kept until `(closed)`, so the dialog's
+   *  content does not vanish while it closes. */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogKey = signal<string | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.rows().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogOption = computed(
+    () =>
+      this.decisionOptions()
+        .get(this.dialogId() ?? '')
+        ?.find((o) => o.key === this.dialogKey()) ?? null,
+  );
   /** The row whose decision is running. */
   protected readonly pendingId = signal<string | null>(null);
-  /** The row whose last decision was refused, and the refusal. */
-  protected readonly errorId = signal<string | null>(null);
+  /** The dialog's refusal. */
   protected readonly formError = signal<string | null>(null);
+  /** The decided row, applied once the dialog has closed. */
+  private decidedOnClose: AdminLicenseReleaseRequest | null = null;
 
   /** Each row's decisions, built once per list so the panel's input stays stable. */
   protected readonly decisionOptions = computed(
@@ -163,24 +190,43 @@ export class LicenseReleaseQueue {
     if (tab === 'in_review') return;
     if (this.tab() === tab) return;
     this.tab.set(tab);
-    this.onClosed();
+    this.formError.set(null);
     void this.load();
   }
 
-  /** A panel opened: it closes any other, and an earlier refusal no longer applies. */
-  protected onOpened(id: string): void {
-    this.openId.set(id);
-    this.clearError();
-  }
-
-  protected onClosed(): void {
-    this.openId.set(null);
-    this.clearError();
-  }
-
-  private clearError(): void {
-    this.errorId.set(null);
+  /** A row's decision: open the dialog. Runs in the opener's click, never an effect. */
+  protected openDecision(id: string, key: string): void {
+    this.dialogId.set(id);
+    this.dialogKey.set(key);
     this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialog().open();
+  }
+
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * changes now, the region announces, and focus goes to the row's outcome line. After
+   * a lost race the list reloads first. Cancel leaves focus on the opener.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const key = this.dialogKey();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogKey.set(null);
+    this.formError.set(null);
+    if (decided) {
+      this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (result.reload) await this.load();
+    if (!id) return;
+    this.refocus([
+      `license-release-${id}-outcome`,
+      `license-release-${id}-${key}`,
+      'admin-license-releases-heading',
+    ]);
   }
 
   protected async decide(
@@ -192,23 +238,23 @@ export class LicenseReleaseQueue {
     const body: DecideLicenseReleaseRequest =
       kind === 'decline' ? { action: 'decline', reason: choice.reason } : { action: 'approve' };
 
-    this.clearError();
+    this.formError.set(null);
     this.pendingId.set(row.id);
     try {
       const decided = await this.api.decideLicenseReleaseRequest(row.id, body);
-      this.openId.set(null);
-      this.settle(decided);
       this.summaryStore.decrement('requests');
-      this.liveMessage.set(this.doneMessage(kind, this.productName(row)));
+      this.decidedOnClose = decided;
+      this.pendingId.set(null);
+      this.dialog().finish(this.doneMessage(kind, this.productName(row)));
     } catch (err) {
+      this.pendingId.set(null);
       switch (refusalOf(err)) {
         case 'decided':
           // Another admin got there first. The badge is theirs to have decremented.
-          this.openId.set(null);
-          this.liveMessage.set(
+          this.dialog().finish(
             $localize`:@@admin.licenseReleases.announce.alreadyDecided:Already decided. The list has been reloaded.`,
+            { reload: true },
           );
-          void this.load();
           break;
         case 'license_moved':
           this.fail(
@@ -222,14 +268,7 @@ export class LicenseReleaseQueue {
             $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
           );
       }
-    } finally {
-      this.pendingId.set(null);
     }
-  }
-
-  /** The row's refusal, for its panel. */
-  protected errorFor(id: string): string | null {
-    return this.errorId() === id ? this.formError() : null;
   }
 
   /** The product the request is about, for headings and announcements. */
@@ -363,27 +402,13 @@ export class LicenseReleaseQueue {
     ];
   }
 
-  /** Show a refusal in the row's open panel and move focus to it. */
+  /** Show a refusal in the open dialog and move focus to it: the disabled confirm
+   *  dropped it (AECI-1994). The dialog renders in the CDK overlay, outside this
+   *  component, so the id is looked up on the document. */
   private fail(id: string, message: string): void {
-    this.errorId.set(id);
     this.formError.set(message);
-    this.focusAfterRender(`license-release-${id}-error`);
-  }
-
-  /** The decided row stays in the list (AECI-1950). Its chip and outcome line change in
-   *  place, and focus moves to the outcome line, because the panel it was in is gone. */
-  private settle(decided: AdminLicenseReleaseRequest): void {
-    this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
-    this.focusAfterRender(`license-release-${decided.id}-outcome`);
-  }
-
-  /** Focus an element of this section once the next render lands. */
-  private focusAfterRender(elementId: string): void {
     afterNextRender(
-      {
-        write: () =>
-          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
-      },
+      { write: () => this.document.getElementById(`license-release-${id}-error`)?.focus() },
       { injector: this.injector },
     );
   }

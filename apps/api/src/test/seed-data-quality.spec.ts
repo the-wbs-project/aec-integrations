@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   buildPlan,
@@ -35,6 +35,15 @@ import { runDataQualityChecks, type DataQualityCheckResult } from '../lib/data-q
 import { findProductCountDrift } from '../lib/recompute-counts';
 
 import { makeTestDb, type TestDb } from './d1';
+
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
 
 /** `db:seed:local` without the fixture under test, in the chain's order. */
 const CHAIN = [

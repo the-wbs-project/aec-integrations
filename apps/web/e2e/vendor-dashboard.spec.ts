@@ -71,9 +71,16 @@ import { E2E_BASE_URL as BASE_URL } from './base-url';
  * "Products settings" would start resolving two elements.
  */
 function section(page: Page, name: string) {
+  // AECI-1952: a tab with work waiting reads "Messages, 4 need you", so the count is
+  // allowed after the exact label.
   return page
     .getByRole('navigation', { name: 'Portal sections' })
-    .getByRole('link', { name, exact: true });
+    .getByRole('link', { name: tabName(name) });
+}
+
+/** A portal tab's accessible name: the exact label, then an optional need count. */
+function tabName(label: string): RegExp {
+  return new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, \\d+ need you)?$`);
 }
 
 /**
@@ -92,6 +99,12 @@ async function gotoIntegrations(page: Page) {
   await page.getByRole('link', { name: 'Integrations', exact: true }).click();
   await expect(page).toHaveURL(/\/products\/[a-z0-9-]+\/integrations$/);
   await expect(page.locator('aec-vendor-integrations-section')).toBeAttached();
+}
+
+/** Open every counterpart group, which start collapsed, so each row is visible. */
+async function openAllGroups(page: Page) {
+  const closed = page.locator('[data-testid^="group-toggle-"][aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 const ANNOUNCER = '[role="status"].sr-only';
@@ -230,7 +243,7 @@ test.describe('vendor dashboard — authed /vendor (AECI-522)', () => {
         .locator('[data-testid^="integration-row-"]')
         .first()
         .or(page.getByText('No integrations')),
-    ).toBeVisible();
+    ).toBeAttached();
     await waitForHydrationSettle(page);
 
     // §6.4 asks for the axe pass to run WITH the live region present, because a
@@ -273,6 +286,8 @@ test.describe('vendor dashboard — authed /vendor (AECI-522)', () => {
     let found = false;
     for (let n = 0; n < Math.min(rowCount, 5) && !found; n++) {
       if (n > 0) await gotoIntegrations(page);
+      await expect(rows.first()).toBeAttached();
+      await openAllGroups(page);
       await rows.nth(n).click();
       await expect(page).toHaveURL(/\/integrations\/[0-9a-f-]{36}$/);
       await expect(page.getByTestId('integration-title')).toBeVisible();

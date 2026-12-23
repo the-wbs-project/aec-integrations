@@ -212,6 +212,42 @@ describe('GET /api/products', () => {
     expect(parsed.total).toBe(3);
   });
 
+  // AECI-2501: the My stack add box asks for `sort=name_prefix`. "rev" lists names that
+  // start with it first, case-insensitive, then names that only contain it, each A to Z
+  // then `id`. `sort=name` keeps its plain A to Z for every other caller.
+  it('ranks name-prefix matches first with sort=name_prefix, and leaves sort=name alone', async () => {
+    await seedProduct(u(1), 'pyrevit', 'pyRevit');
+    await seedProduct(u(2), 'revit', 'Revit');
+    await seedProduct(u(3), 'revizto', 'revizto');
+    await seedProduct(u(4), 'aecrev', 'AEC Rev tools');
+    await seedProduct(u(6), 'revit-b', 'REVIT');
+    await seedProduct(u(5), 'other', 'Navisworks');
+    const names = async (q: string) =>
+      ProductsListResponseSchema.parse(
+        await (await get(listApp(), `/api/products?${q}`)).json(),
+      ).data.map((p) => p.name);
+
+    expect(await names('search=rev&sort=name_prefix')).toEqual([
+      'Revit',
+      'REVIT',
+      'revizto',
+      'AEC Rev tools',
+      'pyRevit',
+    ]);
+    // Unchanged for the other pickers and the browse pages.
+    expect(await names('search=rev&sort=name')).toEqual([
+      'AEC Rev tools',
+      'pyRevit',
+      'Revit',
+      'REVIT',
+      'revizto',
+    ]);
+    // With no text it is plain A to Z.
+    expect(await names('sort=name_prefix')).toEqual(await names('sort=name'));
+    // A typed `%` is literal in the prefix test: nothing starts with "%".
+    expect(await names('search=%25&sort=name_prefix')).toEqual(await names('search=%25&sort=name'));
+  });
+
   it('sorts by review count desc (Most reviewed)', async () => {
     await seedProduct(u(1), 'few', 'Few', { reviewCount: 3 });
     await seedProduct(u(2), 'many', 'Many', { reviewCount: 12 });
@@ -476,6 +512,36 @@ describe('GET /api/products', () => {
 
     it('rejects an empty slug with a 400', async () => {
       expect((await get(listApp(), '/api/products?phase_slug=')).status).toBe(400);
+    });
+
+    // AECI-2572 — the sidebar's multi-select by slug list, the names the page URL
+    // carries. Same rows as the id list; OR within a dimension.
+    it.each(DIMENSIONS.map((d, i) => [d.kind, i] as const))(
+      'a %s slug list returns the same rows, order and total as its id list',
+      async (kind, i) => {
+        const bySlugs = await list(`/api/products?${kind}=term-${kind}&sort=name`);
+        const byId = await list(`/api/products?${kind}_id=${u(90 + i)}&sort=name`);
+        expect(bySlugs.data.map((p) => p.slug)).toEqual(['a-tool', 'b-tool']);
+        expect(bySlugs).toEqual(byId);
+      },
+    );
+
+    it('ORs the slugs within a dimension and skips an unknown one', async () => {
+      await t.db.insert(taxonomyCategories).values({
+        id: u(98),
+        slug: 'only-other',
+        name: 'Only Other',
+        description: 'Fixture term.',
+        displayOrder: 20,
+      });
+      await t.db.insert(productCategories).values({ productId: u(3), categoryId: u(98) });
+      const both = await list('/api/products?category=only-other,term-category,no-such&sort=name');
+      expect(both.data.map((p) => p.slug)).toEqual(['a-tool', 'b-tool', 'other']);
+      expect((await list('/api/products?category=no-such')).total).toBe(0);
+    });
+
+    it('rejects an empty slug list with a 400', async () => {
+      expect((await get(listApp(), '/api/products?trade=,')).status).toBe(400);
     });
   });
 });

@@ -14,12 +14,12 @@
  *     listing is not buyer demand either (ruled 2026-10-12, §13 D26);
  *   - **a pair page**: either endpoint product is the vendor's, by the same
  *     `product_vendors` rule (AECI-929's `pair_product_a_id` / `_b_id`);
- *   - **an SPA hop**: the browser tracker sends only `{ route, navigation }`,
- *     so a product or vendor page reached in-app stores no entity id. The slug
- *     in `/products/:slug` or `/vendors/:slug` is checked instead. This is the
- *     common case, not an edge: a vendor clicking from its portal to its own
- *     listing is an SPA hop. Only the flag reads the path; `product_id` and
- *     `vendor_id` storage is unchanged.
+ *   - **no stored entity**: the slug in `/products/:slug` or `/vendors/:slug`
+ *     is checked instead. Until AECI-940 (2026-12-16) this was the SPA hop's
+ *     path, because ingest stored no entity id on an in-app view (Chris,
+ *     2026-10-12). Since AECI-940 ingest resolves that id by the same slug, so
+ *     the id branches above give the same answer, and this branch is left for a
+ *     row whose id did not resolve.
  *
  * **Free unless the session is a vendor's.** `ownerVendorId === null` returns
  * before any D1 work, so anonymous and operator traffic pay nothing on the
@@ -76,7 +76,8 @@ export async function resolveOwnerVisit(
       return await ownsProduct(db, ownerVendorId, inArray(productVendors.productId, productIds));
     }
 
-    // No stored entity: an SPA hop, or an arrival whose id did not resolve.
+    // No stored entity: a slug or id that did not resolve. Before AECI-940 this was
+    // also every SPA hop.
     const productSlug = row.concretePath.match(PRODUCT_PAGE_PATH_RE)?.[1];
     if (productSlug) {
       return await ownsProduct(

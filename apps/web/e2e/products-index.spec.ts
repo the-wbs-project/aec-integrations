@@ -1,8 +1,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 
-import { untilHydrated } from './hydration';
+import { untilAppStable, untilHydrated } from './hydration';
 import { chooseSort, chooseView } from './listing-toolbar';
+import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 // AECI-58 / Phase 2.12 — paginated product index at /products. Redesigned in
 // AECI-190: a buyer-facing card grid (default) + a table view, switched by a
@@ -65,7 +66,7 @@ test.describe('/products — product index (AECI-58)', () => {
 
     // Facets stay stripped: their controls emit no `href`, so those URLs are not
     // crawlable and must not become canonical targets.
-    const faceted = await request.get('/products?category_id=00000000-0000-4000-8000-000000030001');
+    const faceted = await request.get('/products?category=no-such-term');
     expect(faceted.status()).toBe(200);
     const facetedOrigin = new URL(faceted.url()).origin;
     const facetedHtml = await faceted.text();
@@ -143,6 +144,36 @@ test.describe('/products — product index (AECI-58)', () => {
       .poll(() => page.locator('#main a[href^="/products/"]').count())
       .toBeGreaterThan(before);
   });
+
+  // AECI-2517: the table view fits a phone. Below `md` the table is a fixed layout
+  // whose name column gives way, so neither the page nor the table's own box
+  // scrolls sideways. Signed out, after hydration, at the two widths the issue names.
+  for (const width of [320, 390]) {
+    test(`Table view does not scroll sideways at ${width}px (AECI-2517)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/products?view=table');
+      await untilAppStable(page);
+      const table = page.locator('aec-product-table');
+      test.skip((await table.count()) === 0, 'no products seeded, so no table renders');
+      await expect(table.locator('tr[aec-product-card]').first()).toBeVisible();
+
+      await expectNoSidewaysScroll(page, `the page must not scroll sideways at ${width}px`);
+      const box = await table.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(
+        box.scrollWidth,
+        `the table must fit its box at ${width}px (scrollWidth ${box.scrollWidth}px, clientWidth ${box.clientWidth}px)`,
+      ).toBeLessThanOrEqual(box.clientWidth);
+      // Nor does a name cell's content spill out of its cell: a long vendor name
+      // truncates inside it instead of running under the count column.
+      const spilled = await table
+        .locator('tr[aec-product-card] td:first-child')
+        .evaluateAll((cells) => cells.filter((td) => td.scrollWidth > td.clientWidth).length);
+      expect(spilled, `name cells wider than their column at ${width}px`).toBe(0);
+    });
+  }
 
   // The product-card click-through to /products/:slug is asserted by
   // client-nav-detail.spec.ts "clicking through product → vendor renders the vendor,

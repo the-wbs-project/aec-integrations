@@ -1,6 +1,6 @@
-# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164 / AECI-2147)
+# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164 / AECI-2320 / AECI-2147)
 
-**Status: RUN — sixteen tranches, all complete.** Applied to `aeci-app-production` on
+**Status: RUN — seventeen tranches, all complete.** Applied to `aeci-app-production` on
 2026-09-13 (214 rows), 2026-09-14 (the 2 held back), 2026-09-14 again (17 rows, AECI-889
 batch 1), 2026-09-14 a third time (21 rows, AECI-889 batches 2 + 3), 2026-09-14 a
 fourth time (2 rows, **AECI-916 — the first operator-ruling run**), 2026-09-15
@@ -15,8 +15,10 @@ and 2026-09-24 again (1 row, **AECI-1018 — the AutoCAD Map 3D ↔ Civil 3D row
 held**), and 2026-10-01 (3 rows, **AECI-1170 — the first ruling run against promote
 double-create residue**), and 2026-11-26 (1 row, **AECI-2095 — the Procore → Extractus
 by Smoothx edge, ruled out with its 5 AECi-seeded claims**), 2026-11-30 (2 rows, **AECI-2164 —
-Kroo Data Syncers**), and 2026-12-01 (2 rows, **AECI-2147 — CDE Sync's two pairs, retired as
-reach**). **The feed is empty.** No hold is active in the file. The AECI-1024 vendor half ran the same
+Kroo Data Syncers**), 2026-12-01 (1 row, **AECI-2320 — Enlaye for Autodesk Forma**,
+recorded on 2026-12-10), and 2026-12-01 again (2 rows, **AECI-2147 — CDE Sync's two pairs,
+retired as reach**). **The feed is not empty.** On 2026-12-10 it holds 3 entries journalled on
+2026-12-07 under AECI-2347, waiting for their own run. No hold is active in the file. The AECI-1024 vendor half ran the same
 day through the new `ops:retract-vendor` lane (8 vendor rows), and Nemetschek Group followed on
 the same lane in the AECI-1020 window (1 vendor row). The daily audit is green.
 
@@ -1838,6 +1840,80 @@ No `POST /admin/purge` was run. The cached product page aged out on its 900 s TT
   `/products/kroo-data-syncers/integrations/procore-project-management` return **200 with
   `noindex`**. Expected: a retracted pair leaves a noindexed empty pair page (AECI-795).
 
+## What ran — 2026-12-01, 1 row (AECI-2320, Enlaye)
+
+**Recorded nine days late, from production.** This run was applied on 2026-12-01 in a session
+that wrote no record. The README, the PR history and Linear all missed it. AECI-2320 then
+read the run as not done and asked for it again. It was found on 2026-12-10 by reading the
+`audit_log` and the journal directly. The facts below come from those reads. The lines the
+session alone held are marked **not recorded**. Nothing was re-run.
+
+**Why.** Chris ruled on 2026-12-01 that the Enlaye ↔ Autodesk Forma edge had no evidence of a
+Forma Site Design flow. Enlaye's own Autodesk press release names only Build, Docs and ACC
+issues. The review app deleted the upstream record `rec7IFIFf6SZ6UHzP` at
+2026-12-01T02:23:06Z. It carried a `supabase_integration_id`, so the delete journalled entry
+`rec57TL0gyenk0Fmt`. This is journal mode, not ruling mode.
+
+The run used the standard pair of commands. They are reconstructed from the audit metadata,
+which names `consume.mjs`, and the `1 / 0 / 1` pin:
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 1
+```
+
+The dry-run output lines are **not recorded**.
+
+| Pair | Upstream record | Journal entry | Deleted | Claims |
+|---|---|---|---|--:|
+| Enlaye → Autodesk Forma | `rec7IFIFf6SZ6UHzP` | `rec57TL0gyenk0Fmt` | `d3c19204-1f59-40ce-b258-975886d40ed7` | 0 |
+
+The apply wrote **1 `integration.deleted` audit row**, `28c21321-2f38-4194-96a9-c1f253bb701c`,
+at **2026-12-01T02:29:51Z**. Its `metadata.source` is `'retraction-journal'` and its
+`before_state.cascade` is `0 claims, 0 attestations, 0 vendor links`. The journal shows the
+entry confirmed at 2026-12-01T02:30:04Z. The two affected products are `enlaye` and
+`autodesk-forma`. Enlaye's `integration_count` read 4 on 2026-12-10: Forma Build, Forma Data
+Management, Procore and SharePoint.
+
+**Not recorded:** the verify and confirm output lines, the table totals after the run, and the
+local rollback file name. The Time Travel bookmark for 2026-12-01T02:29:00Z, just before the
+delete, is `00001c0c-000039bf-00005134-b224bc4a3359a7fbbc5a0d446816e6ea`.
+
+### Why AECI-2320 thought the run had not happened
+
+The public Enlaye page, read at about 04:40Z on 2026-12-01, listed 4 integrations, Forma
+Build and Forma Data Management among them. The issue expected 3. **The deleted edge was
+neither of those.** It was the edge to Autodesk Forma itself. So 4 was the count after the run.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 1, inPairs: 0, inIntegrations: 1 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | not moved | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+**The pin reached `main` and was not reset by this run.** It rode into AECI-2312's squash merge
+(`af6400682`, #1576) about 40 minutes after the apply. AECI-2147's change (#1588) reset it to
+zero. This entry only adds the dated comment line above `EXPECTED`.
+
+### Algolia
+
+What the session ran is **not recorded**. On 2026-12-10, a `production_integrations` query
+for "enlaye" through the public search key returned exactly the 4 live edges. The deleted id
+is not indexed.
+
+### Cache
+
+No `POST /admin/purge` is recorded. The tags that cover this edge are `product:enlaye`,
+`product:autodesk-forma` and `pair:autodesk-forma__enlaye`.
+
+### Verification, live (2026-12-10, browser UA)
+
+- `/products/enlaye/integrations/autodesk-forma` and its mirror return **200 with `noindex`**.
+  Expected: a retracted pair leaves a noindexed empty pair page (AECI-795).
+- `/products/enlaye` returns 200 and does not carry the deleted id.
+
 ## What ran — 2026-12-01, 2 rows (AECI-2147, CDE Sync)
 
 **Why.** AECI-2147 re-checked CDE Sync's connector kind and ruled it an Integration platform.
@@ -1896,8 +1972,9 @@ bookmark for 2026-12-01T08:12:00Z, just before the delete, is
 | `HOLD` | `{}` | `{}` |
 
 **The file read `1 / 0 / 1` before this run, not zero.** AECI-2312's squash merge
-(`af6400682`) carried a commit titled "Retraction consumer: pin EXPECTED to 1 / 0 / 1". That
-pin belongs to no recorded run. The first dry run refused on it with `SHAPE MISMATCH`, which
+(`af6400682`) carried a commit titled "Retraction consumer: pin EXPECTED to 1 / 0 / 1". When
+this run was recorded, that pin belonged to no recorded run. It was the pin for the Enlaye
+run of 02:29Z the same day, recorded later under AECI-2320 above. The first dry run refused on it with `SHAPE MISMATCH`, which
 is the guard doing its job. This change resets it to zero.
 
 ### Algolia

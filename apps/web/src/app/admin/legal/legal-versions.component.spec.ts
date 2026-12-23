@@ -49,6 +49,7 @@ const entry = (over: Partial<AdminLegalUpcomingEntry> = {}): AdminLegalUpcomingE
   effective_on: '2027-01-15',
   effective_at: '2027-01-15T12:00:00.000Z',
   current_version: '1.3',
+  first_version: false,
   published: null,
   notice_sends: null,
   notice_deliveries: null,
@@ -64,6 +65,7 @@ const published = (over: Partial<LegalVersion> = {}): LegalVersion => ({
   requires_acceptance: true,
   summary: ['Claims end after 90 days without a seat.', 'The notice address moves.'],
   expedited_reason: null,
+  short_window_reason: null,
   pdf_key: 'legal/vendor-terms/v1.4.pdf',
   pdf_sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
   pdf_bytes: 146_448,
@@ -274,7 +276,11 @@ describe('AdminLegalVersions', () => {
     expect(radios).toHaveLength(2);
     expect(radio(c, 'vendor_terms', 'material', 'yes')).toBeNull();
     expect(text(c.querySelector('[data-testid="legal-agreement-notice"]'))).toBe(
-      'This agreement promises an email for every new version, so every version is a material change. Publishing emails every affected company at least 30 days before it takes effect.',
+      'This agreement promises an email for every new version, so every version is a material change. Publishing emails every affected company before it takes effect.',
+    );
+    // AECI-2478: a later version's card states the 30-day rule.
+    expect(text(c.querySelector('[data-testid="legal-window-notice"]'))).toBe(
+      'An earlier version of the Vendor Terms was already published, so this version must take effect at least 30 days after you publish it.',
     );
     expect(radios.some((r) => r.checked)).toBe(false);
     expect(publishButton(c).disabled).toBe(true);
@@ -480,7 +486,7 @@ describe('AdminLegalVersions', () => {
     ],
     [
       'too_soon',
-      'This version takes effect less than 30 days from now. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.',
+      "This version takes effect less than 30 days from now, and it is not the document's first version. Move its effective date, or for the Vendor Terms or a policy they include give an expedited reason.",
     ],
   ])('gives the window advice for reason %s', async (reason, expected) => {
     const ctx = await setup({
@@ -944,7 +950,7 @@ describe('AdminLegalVersions: the two policies (AECI-1969)', () => {
       expect(radio(c, doc, 'material', 'yes')).toBeNull();
       expect(c.querySelector('[data-testid="legal-acceptance-question"]')).toBeNull();
       expect(text(c.querySelector('[data-testid="legal-policy-notice"]'))).toBe(
-        'The Vendor Terms include this policy, so every version is a material change. Publishing emails every claimed company at least 30 days before it takes effect. A company the email does not reach stays on the version it accepted.',
+        'The Vendor Terms include this policy, so every version is a material change. Publishing emails every claimed company before it takes effect. A company the email does not reach stays on the version it accepted.',
       );
       expect(c.querySelector(`#admin-legal-${doc}-expedited-hint`)).not.toBeNull();
     }
@@ -997,5 +1003,55 @@ describe('AdminLegalVersions on the console recipe (AECI-2128)', () => {
     await openDialog(ctx, { material: 'yes', acceptance: 'no' });
     expect(dialogButton('Publish version').className).toContain('bg-(--status-error)');
     expect(dialogButton('Cancel').className).toContain('bg-transparent');
+  });
+});
+
+describe("AdminLegalVersions: a document's first version (AECI-2478)", () => {
+  const FIRST: AdminLegalVersionsResponse = {
+    publish_enabled: true,
+    upcoming: [entry({ first_version: true })],
+  };
+
+  it('says a first version needs only a future date, and does not offer an expedited reason', async () => {
+    const { el } = await setup({ data: FIRST });
+    const c = card(el, 'vendor_terms');
+    expect(text(c.querySelector('[data-testid="legal-window-notice"]'))).toBe(
+      'This is the first version of the Vendor Terms to be published. It only needs an effective date in the future, so it may take effect sooner than 30 days after you publish it. Every later version needs at least 30 days.',
+    );
+    expect(c.querySelector('#admin-legal-expedited-hint')).toBeNull();
+  });
+
+  it('still offers the expedited reason on a later Vendor Terms version', async () => {
+    const { el } = await setup();
+    expect(card(el, 'vendor_terms').querySelector('#admin-legal-expedited-hint')).not.toBeNull();
+  });
+
+  it('publishes a first version with no expedited reason and says why in the dialog', async () => {
+    const ctx = await setup({ data: FIRST });
+    await openDialog(ctx, { material: 'yes', acceptance: 'yes' });
+    expect(text(dialogEl()?.querySelector('[data-testid="legal-dialog-first"]'))).toBe(
+      "This is the first version of the Vendor Terms to be published, so it does not need 30 days' notice. It is never recorded as expedited.",
+    );
+    expect(text(dialogEl())).not.toContain('You gave an expedited reason');
+    dialogButton('Publish version').click();
+    await ctx.rerender();
+    expect(ctx.api.publish.mock.calls[0]?.[0]).not.toHaveProperty('expedited_reason');
+  });
+
+  it('shows why a published first version took effect inside 30 days, never as expedited', async () => {
+    const { el } = await setup({
+      data: {
+        publish_enabled: true,
+        upcoming: [
+          entry({
+            first_version: true,
+            published: published({ short_window_reason: 'first_version' }),
+          }),
+        ],
+      },
+    });
+    const pairs = pairsText(card(el, 'vendor_terms').querySelector('dl'));
+    expect(pairs).toContain('Less than 30 days because It is the first version of this document');
+    expect(pairs).not.toContain('Expedited');
   });
 });

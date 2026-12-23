@@ -112,6 +112,7 @@ const ZOD_FREE_API_MODULES = [
   'src/api/legal-moment.ts',
   'src/api/taxonomy-count.ts',
   'src/api/trade-publish.ts',
+  'src/api/vendor-performance-rules.ts',
 ];
 
 const NO_ZOD_IN_PUBLIC_API_MODULES = {

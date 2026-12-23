@@ -43,7 +43,7 @@ export function hasWhoItIsFor(p: ProductDetail): boolean {
     <section
       aecCard
       aria-labelledby="who-it-is-for-title"
-      class="space-y-6 p-6 md:p-8"
+      [class]="'space-y-6 p-6 md:p-8'"
       data-testid="product-who-it-is-for"
     >
       <div>

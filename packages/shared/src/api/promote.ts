@@ -234,6 +234,8 @@ export const PromoteVendorSchema = z.object({
   facebookUrl: z.string().nullish(),
   instagramUrl: z.string().nullish(),
   youtubeUrl: z.string().nullish(),
+  /** Accepted and ignored (AECI-2513): the column is retired and promote no longer stores
+   *  it. Kept so an existing review-app build keeps validating. */
   crunchbaseUrl: z.string().nullish(),
   wikiUrl: z.string().nullish(),
   /** Accepted and ignored (AECI-533): promote no longer stores it. */

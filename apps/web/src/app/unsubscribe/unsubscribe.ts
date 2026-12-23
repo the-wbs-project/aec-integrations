@@ -52,7 +52,7 @@ type UnsubscribeStatus = 'no-token' | 'idle' | 'unsubscribing' | 'done' | 'inval
 
       <!-- One shared card whose inner content swaps by status, so the layout does
            not shift between confirm and result. -->
-      <div aecCard class="mt-4 p-6 sm:p-8 md:p-10">
+      <div aecCard [class]="'mt-4 p-6 sm:p-8 md:p-10'">
         @switch (status()) {
           @case ('done') {
             <h1
@@ -70,7 +70,12 @@ type UnsubscribeStatus = 'no-token' | 'idle' | 'unsubscribing' | 'done' | 'inval
               You won't receive any more mailing-list updates from AEC Integrations. You can rejoin
               any time from the site.
             </p>
-            <a aecButton routerLink="/products" class="mt-6" i18n="@@app.unsubscribe.done.browse">
+            <a
+              aecButton
+              routerLink="/products"
+              [class]="'mt-6'"
+              i18n="@@app.unsubscribe.done.browse"
+            >
               Browse integrations
             </a>
           }
@@ -117,7 +122,7 @@ type UnsubscribeStatus = 'no-token' | 'idle' | 'unsubscribing' | 'done' | 'inval
             <button
               aecButton
               type="button"
-              class="mt-6"
+              [class]="'mt-6'"
               [disabled]="status() === 'unsubscribing'"
               (click)="onConfirm()"
             >

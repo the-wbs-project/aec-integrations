@@ -431,8 +431,7 @@
                       <button
                         aecButton
                         [id]="'contest-' + c.id + '-protest-uphold-open'"
-                        (click)="openProtestForm(c.id, 'uphold')"
-                        [disabled]="pendingActionId() === c.id || protestFormOpenId() === c.id"
+                        (click)="openDialog(c, 'uphold')"
                         [attr.aria-describedby]="'protest-' + c.id + '-help'"
                         i18n="@@admin.contests.protest.uphold"
                       >
@@ -442,8 +441,7 @@
                         aecButton
                         variant="secondary"
                         [id]="'contest-' + c.id + '-protest-reject-open'"
-                        (click)="openProtestForm(c.id, 'reject')"
-                        [disabled]="pendingActionId() === c.id || protestFormOpenId() === c.id"
+                        (click)="openDialog(c, 'reject')"
                         [attr.aria-describedby]="'protest-' + c.id + '-help'"
                         i18n="@@admin.contests.protest.reject"
                       >
@@ -465,91 +463,7 @@
                       }
                     </p>
 
-                    @if (protestFormOpenId() === c.id) {
-                    <form
-                      method="dialog"
-                      novalidate
-                      (aecSubmit)="confirmProtest(c.id, protestMode() ?? 'reject')"
-                      (keydown.escape)="dismissProtestForm(c.id)"
-                      [class]="formClass"
-                      class="mt-4"
-                    >
-                      <label [attr.for]="'protest-note-' + c.id" [class]="labelClass">
-                        @if (protestMode() === 'uphold') {
-                        <span i18n="@@admin.contests.protest.note.uphold"
-                          >Why you agree with the submitter (required)</span
-                        >
-                        } @else {
-                        <span i18n="@@admin.contests.protest.note.reject"
-                          >Why you agree with the owner (required)</span
-                        >
-                        }
-                      </label>
-                      <p
-                        [id]="'protest-note-' + c.id + '-help'"
-                        [class]="hintClass"
-                        i18n="@@admin.contests.protest.note.help"
-                      >
-                        Shown to both vendors. It is the whole of what your answer gives them, so
-                        say what decided it.
-                      </p>
-                      <textarea
-                        [id]="'protest-note-' + c.id"
-                        rows="3"
-                        maxlength="2000"
-                        required
-                        [attr.aria-invalid]="protestNoteMissing() ? 'true' : null"
-                        [attr.aria-describedby]="'protest-note-' + c.id + '-help' + (protestNoteMissing() ? ' protest-note-' + c.id + '-error' : '')"
-                        [value]="protestNote()"
-                        (input)="onProtestNote($event)"
-                        [class]="inputClass"
-                        class="min-h-24 resize-y py-3"
-                      ></textarea>
-                      @if (protestNoteMissing()) {
-                      <p
-                        [id]="'protest-note-' + c.id + '-error'"
-                        role="alert"
-                        [class]="errorClass"
-                        i18n="@@admin.contests.protest.note.missing"
-                      >
-                        Write a note before you record the answer.
-                      </p>
-                      }
-                      <div class="mt-2 flex flex-wrap gap-3">
-                        <button
-                          aecButton
-                          compact
-                          type="submit"
-                          [disabled]="pendingActionId() === c.id"
-                        >
-                          @if (pendingActionId() === c.id) {
-                          <span i18n="@@admin.contests.protest.recording">Recording…</span>
-                          } @else {
-                          <span i18n="@@admin.contests.protest.record">Record the answer</span>
-                          }
-                        </button>
-                        <button
-                          aecButton
-                          variant="ghost"
-                          (click)="dismissProtestForm(c.id)"
-                          [disabled]="pendingActionId() === c.id"
-                          i18n="@@admin.contests.protest.cancel"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                    } @if (failedActionId() === c.id) {
-                    <p
-                      [id]="'contest-' + c.id + '-protest-failed'"
-                      tabindex="-1"
-                      [class]="failedClass"
-                      class="mt-3"
-                      role="alert"
-                    >
-                      {{ failedActionMessage() }}
-                    </p>
-                    } }
+                    }
                   </div>
                   }
                 </div>
@@ -592,8 +506,8 @@
 
                   <!-- Decisions (open AECi rows only) -->
                   @if (isActionable(c)) {
-                  <!-- AECI-2104: Decline is the shared danger form. It opens under its
-                       opener. Accept keeps its own form below: it approves. -->
+                  <!-- AECI-2549: each opener opens the section's dialog below. Decline
+                       is the shared danger form in it; Accept keeps its own form: it approves. -->
                   <p
                     [id]="'contest-' + c.id + '-accept-help'"
                     [class]="helpClass"
@@ -608,8 +522,8 @@
                     <button
                       aecButton
                       [id]="'contest-' + c.id + '-accept-open'"
-                      (click)="openForm(c.id, 'accept')"
-                      [disabled]="pendingActionId() === c.id || formOpenId() === c.id || c.value_stale"
+                      (click)="openDialog(c, 'accept')"
+                      [disabled]="c.value_stale"
                       [attr.aria-describedby]="
                         'contest-' + c.id + '-accept-help' + (c.value_stale ? ' contest-' + c.id + '-stale' : '')
                       "
@@ -617,186 +531,16 @@
                     >
                       Accept
                     </button>
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="declineCopy.opener"
-                      [confirmLabel]="declineCopy.confirm"
-                      [busyLabel]="declineCopy.busy"
-                      [reasonLabel]="declineCopy.label"
-                      [reasonHelp]="declineCopy.help"
-                      [reasonRequired]="null"
-                      [maxLength]="declineMax"
-                      [cancelLabel]="declineCopy.cancel"
-                      [openerDisabled]="declineBlocked(c.id)"
-                      [busy]="pendingActionId() === c.id"
-                      [open]="formOpenId() === c.id && formMode() === 'decline'"
-                      (openChange)="onDeclineOpen(c.id, $event)"
-                      (confirmed)="confirm(c.id, 'decline', $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      [id]="'contest-' + c.id + '-decline-open'"
+                      (click)="openDialog(c, 'decline')"
+                    >
+                      {{ declineCopy.opener }}
+                    </button>
                   </div>
-
-                  @if (formOpenId() === c.id && formMode() === 'accept') {
-                  <form
-                    method="dialog"
-                    novalidate
-                    (aecSubmit)="confirm(c.id, 'accept')"
-                    (keydown.escape)="dismissForm(c.id)"
-                    [class]="formClass"
-                  >
-                    <label [attr.for]="'contest-note-' + c.id" [class]="labelClass">
-                      @if (acceptNoteRequired(c)) {
-                      <span i18n="@@admin.contests.accept.vendorLabelRequired"
-                        >Reason shown to the vendor (required)</span
-                      >
-                      } @else {
-                      <span i18n="@@admin.contests.accept.label"
-                        >Note for the review issue (optional)</span
-                      >
-                      }
-                    </label>
-                    <p [id]="'contest-note-' + c.id + '-help'" [class]="hintClass">
-                      @if (acceptNoteRequired(c)) {
-                      <span i18n="@@admin.contests.accept.vendorHelpRequired"
-                        >The owner holds this integration, so accepting changes their listing. The
-                        owner and the vendor that filed the contest both read this in their portal
-                        messages. It is also recorded in the audit trail and copied into the Linear
-                        issue.</span
-                      >
-                      } @else {
-                      <span i18n="@@admin.contests.accept.noteHelp"
-                        >Copied into the Linear issue and shown to the vendor that filed the
-                        contest.</span
-                      >
-                      }
-                    </p>
-                    <textarea
-                      [id]="'contest-note-' + c.id"
-                      rows="3"
-                      maxlength="2000"
-                      [required]="acceptNoteRequired(c)"
-                      [attr.aria-invalid]="noteMissing() ? 'true' : null"
-                      [attr.aria-describedby]="'contest-note-' + c.id + '-help' + (noteMissing() ? ' contest-note-' + c.id + '-error' : '')"
-                      [value]="formText()"
-                      (input)="onFormInput($event)"
-                      [class]="inputClass"
-                      class="min-h-24 resize-y py-3"
-                    ></textarea>
-                    @if (noteMissing()) {
-                    <p
-                      [id]="'contest-note-' + c.id + '-error'"
-                      role="alert"
-                      [class]="errorClass"
-                      i18n="@@admin.contests.accept.vendorReasonMissing"
-                    >
-                      Write a reason for the vendor before you accept. The owner holds this
-                      integration.
-                    </p>
-                    }
-                    <!-- AECI-1628: the accept writes the owner's value here, so the listing shows it
-                         as AEC Integrations' correction with this link as its source. -->
-                    @if (acceptSourceRequired(c)) {
-                    <label
-                      [attr.for]="'contest-source-' + c.id"
-                      [class]="labelClass"
-                      class="pt-2"
-                      i18n="@@admin.contests.accept.sourceLabel"
-                    >
-                      Source link (required)
-                    </label>
-                    <p
-                      [id]="'contest-source-' + c.id + '-help'"
-                      [class]="hintClass"
-                      i18n="@@admin.contests.accept.sourceHelp"
-                    >
-                      Where you read the accepted value. The listing shows this change as corrected
-                      by AEC Integrations, with this link as its source.
-                    </p>
-                    <input
-                      [id]="'contest-source-' + c.id"
-                      type="url"
-                      inputmode="url"
-                      autocomplete="off"
-                      maxlength="2048"
-                      required
-                      placeholder="https://"
-                      [attr.aria-invalid]="sourceProblem() ? 'true' : null"
-                      [attr.aria-describedby]="'contest-source-' + c.id + '-help' + (sourceProblem() ? ' contest-source-' + c.id + '-error' : '')"
-                      [value]="sourceUrl()"
-                      (input)="onSourceInput($event)"
-                      [class]="inputClass"
-                    />
-                    @if (sourceProblem() === 'missing') {
-                    <p
-                      [id]="'contest-source-' + c.id + '-error'"
-                      role="alert"
-                      [class]="errorClass"
-                      i18n="@@admin.contests.accept.sourceMissing"
-                    >
-                      Add the link where you read this value before you accept.
-                    </p>
-                    } @else if (sourceProblem() === 'invalid') {
-                    <p
-                      [id]="'contest-source-' + c.id + '-error'"
-                      role="alert"
-                      [class]="errorClass"
-                      i18n="@@admin.contests.accept.sourceInvalid"
-                    >
-                      Use an https:// link with no username or password.
-                    </p>
-                    } }
-                    <label
-                      [attr.for]="'contest-internal-note-' + c.id"
-                      [class]="labelClass"
-                      class="pt-2"
-                      i18n="@@admin.contests.accept.internalNoteLabel"
-                    >
-                      Internal note (optional, never shown to the vendor)
-                    </label>
-                    <textarea
-                      [id]="'contest-internal-note-' + c.id"
-                      rows="2"
-                      [attr.maxlength]="internalNoteMax"
-                      [value]="internalNote()"
-                      (input)="onInternalNoteInput($event)"
-                      [class]="inputClass"
-                      class="min-h-20 resize-y py-3"
-                    ></textarea>
-                    <div class="mt-2 flex flex-wrap gap-3">
-                      <button
-                        aecButton
-                        compact
-                        type="submit"
-                        [disabled]="pendingActionId() === c.id"
-                      >
-                        @if (pendingActionId() === c.id) {
-                        <span i18n="@@admin.contests.accepting">Accepting…</span>
-                        } @else {
-                        <span i18n="@@admin.contests.accept.confirm"
-                          >Accept and file the issue</span
-                        >
-                        }
-                      </button>
-                      <button
-                        aecButton
-                        variant="ghost"
-                        (click)="dismissForm(c.id)"
-                        [disabled]="pendingActionId() === c.id"
-                        i18n="@@admin.contests.form.cancel"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                  } @if (failedActionId() === c.id) {
-                  <p
-                    [id]="'contest-' + c.id + '-failed'"
-                    tabindex="-1"
-                    [class]="failedClass"
-                    role="alert"
-                  >
-                    {{ failedActionMessage() }}
-                  </p>
-                  } }
+                  }
                 </div>
               </div>
             </div>
@@ -807,6 +551,254 @@
     </table>
   </div>
   }
+  <!-- AECI-2549: the section's one decision dialog, outside the rows, so a reload or
+       the decided row's removal cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogFor() ? pairLabel(dialogFor()!.row) : null"
+    [subtitleDetail]="dialogFor() ? fieldLabel(dialogFor()!.row.field) : null"
+    [busy]="pendingActionId() !== null"
+    [wide]="dialogFor()?.mode === 'accept'"
+    testId="contest-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogFor(); as d) { @let c = d.row; @switch (d.mode) { @case ('accept') {
+      <form method="dialog" novalidate (aecSubmit)="confirm(c.id, 'accept')" [class]="formClass">
+        <label [attr.for]="'contest-note-' + c.id" [class]="labelClass">
+          @if (acceptNoteRequired(c)) {
+          <span i18n="@@admin.contests.accept.vendorLabelRequired"
+            >Reason shown to the vendor (required)</span
+          >
+          } @else {
+          <span i18n="@@admin.contests.accept.label">Note for the review issue (optional)</span>
+          }
+        </label>
+        <p [id]="'contest-note-' + c.id + '-help'" [class]="hintClass">
+          @if (acceptNoteRequired(c)) {
+          <span i18n="@@admin.contests.accept.vendorHelpRequired"
+            >The owner holds this integration, so accepting changes their listing. The owner and the
+            vendor that filed the contest both read this in their portal messages. It is also
+            recorded in the audit trail and copied into the Linear issue.</span
+          >
+          } @else {
+          <span i18n="@@admin.contests.accept.noteHelp"
+            >Copied into the Linear issue and shown to the vendor that filed the contest.</span
+          >
+          }
+        </p>
+        <textarea
+          [id]="'contest-note-' + c.id"
+          rows="3"
+          maxlength="2000"
+          [required]="acceptNoteRequired(c)"
+          [attr.aria-invalid]="noteMissing() ? 'true' : null"
+          [attr.aria-describedby]="'contest-note-' + c.id + '-help' + (noteMissing() ? ' contest-note-' + c.id + '-error' : '')"
+          [value]="formText()"
+          (input)="onFormInput($event)"
+          [class]="inputClass"
+          class="min-h-24 resize-y py-3"
+        ></textarea>
+        @if (noteMissing()) {
+        <p
+          [id]="'contest-note-' + c.id + '-error'"
+          role="alert"
+          [class]="errorClass"
+          i18n="@@admin.contests.accept.vendorReasonMissing"
+        >
+          Write a reason for the vendor before you accept. The owner holds this integration.
+        </p>
+        }
+        <!-- AECI-1628: the accept writes the owner's value here, so the listing shows it
+             as AEC Integrations' correction with this link as its source. -->
+        @if (acceptSourceRequired(c)) {
+        <label
+          [attr.for]="'contest-source-' + c.id"
+          [class]="labelClass"
+          class="pt-2"
+          i18n="@@admin.contests.accept.sourceLabel"
+        >
+          Source link (required)
+        </label>
+        <p
+          [id]="'contest-source-' + c.id + '-help'"
+          [class]="hintClass"
+          i18n="@@admin.contests.accept.sourceHelp"
+        >
+          Where you read the accepted value. The listing shows this change as corrected by AEC
+          Integrations, with this link as its source.
+        </p>
+        <input
+          [id]="'contest-source-' + c.id"
+          type="url"
+          inputmode="url"
+          autocomplete="off"
+          maxlength="2048"
+          required
+          placeholder="https://"
+          [attr.aria-invalid]="sourceProblem() ? 'true' : null"
+          [attr.aria-describedby]="'contest-source-' + c.id + '-help' + (sourceProblem() ? ' contest-source-' + c.id + '-error' : '')"
+          [value]="sourceUrl()"
+          (input)="onSourceInput($event)"
+          [class]="inputClass"
+        />
+        @if (sourceProblem() === 'missing') {
+        <p
+          [id]="'contest-source-' + c.id + '-error'"
+          role="alert"
+          [class]="errorClass"
+          i18n="@@admin.contests.accept.sourceMissing"
+        >
+          Add the link where you read this value before you accept.
+        </p>
+        } @else if (sourceProblem() === 'invalid') {
+        <p
+          [id]="'contest-source-' + c.id + '-error'"
+          role="alert"
+          [class]="errorClass"
+          i18n="@@admin.contests.accept.sourceInvalid"
+        >
+          Use an https:// link with no username or password.
+        </p>
+        } }
+        <label
+          [attr.for]="'contest-internal-note-' + c.id"
+          [class]="labelClass"
+          class="pt-2"
+          i18n="@@admin.contests.accept.internalNoteLabel"
+        >
+          Internal note (optional, never shown to the vendor)
+        </label>
+        <textarea
+          [id]="'contest-internal-note-' + c.id"
+          rows="2"
+          [attr.maxlength]="internalNoteMax"
+          [value]="internalNote()"
+          (input)="onInternalNoteInput($event)"
+          [class]="inputClass"
+          class="min-h-20 resize-y py-3"
+        ></textarea>
+        @if (formError(); as message) {
+        <p [id]="'contest-' + c.id + '-failed'" tabindex="-1" [class]="failedClass" role="alert">
+          {{ message }}
+        </p>
+        }
+        <div class="mt-2 flex flex-wrap gap-3">
+          <button aecButton compact type="submit" [disabled]="pendingActionId() === c.id">
+            @if (pendingActionId() === c.id) {
+            <span i18n="@@admin.contests.accepting">Accepting…</span>
+            } @else {
+            <span i18n="@@admin.contests.accept.confirm">Accept and file the issue</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            (click)="dlg.close()"
+            [disabled]="pendingActionId() === c.id"
+            i18n="@@admin.contests.form.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } @case ('decline') {
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="declineCopy.opener"
+        [confirmLabel]="declineCopy.confirm"
+        [busyLabel]="declineCopy.busy"
+        [reasonLabel]="declineCopy.label"
+        [reasonHelp]="declineCopy.help"
+        [reasonRequired]="null"
+        [maxLength]="declineMax"
+        [cancelLabel]="declineCopy.cancel"
+        [busy]="pendingActionId() === c.id"
+        [error]="formError()"
+        (cancelled)="dlg.close()"
+        (confirmed)="confirm(c.id, 'decline', $event)"
+      />
+      } @default {
+      <form
+        method="dialog"
+        novalidate
+        (aecSubmit)="confirmProtest(c.id, d.mode === 'uphold' ? 'uphold' : 'reject')"
+        [class]="formClass"
+      >
+        <label [attr.for]="'protest-note-' + c.id" [class]="labelClass">
+          @if (d.mode === 'uphold') {
+          <span i18n="@@admin.contests.protest.note.uphold"
+            >Why you agree with the submitter (required)</span
+          >
+          } @else {
+          <span i18n="@@admin.contests.protest.note.reject"
+            >Why you agree with the owner (required)</span
+          >
+          }
+        </label>
+        <p
+          [id]="'protest-note-' + c.id + '-help'"
+          [class]="hintClass"
+          i18n="@@admin.contests.protest.note.help"
+        >
+          Shown to both vendors. It is the whole of what your answer gives them, so say what decided
+          it.
+        </p>
+        <textarea
+          [id]="'protest-note-' + c.id"
+          rows="3"
+          maxlength="2000"
+          required
+          [attr.aria-invalid]="protestNoteMissing() ? 'true' : null"
+          [attr.aria-describedby]="'protest-note-' + c.id + '-help' + (protestNoteMissing() ? ' protest-note-' + c.id + '-error' : '')"
+          [value]="protestNote()"
+          (input)="onProtestNote($event)"
+          [class]="inputClass"
+          class="min-h-24 resize-y py-3"
+        ></textarea>
+        @if (protestNoteMissing()) {
+        <p
+          [id]="'protest-note-' + c.id + '-error'"
+          role="alert"
+          [class]="errorClass"
+          i18n="@@admin.contests.protest.note.missing"
+        >
+          Write a note before you record the answer.
+        </p>
+        } @if (formError(); as message) {
+        <p
+          [id]="'contest-' + c.id + '-protest-failed'"
+          tabindex="-1"
+          [class]="failedClass"
+          role="alert"
+        >
+          {{ message }}
+        </p>
+        }
+        <div class="mt-2 flex flex-wrap gap-3">
+          <button aecButton compact type="submit" [disabled]="pendingActionId() === c.id">
+            @if (pendingActionId() === c.id) {
+            <span i18n="@@admin.contests.protest.recording">Recording…</span>
+            } @else {
+            <span i18n="@@admin.contests.protest.record">Record the answer</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            (click)="dlg.close()"
+            [disabled]="pendingActionId() === c.id"
+            i18n="@@admin.contests.protest.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } } }
+    </ng-template>
+  </aec-admin-form-dialog>
   <!-- AECI-2042: Sync Service pair reports, their reviews, and endpoint removals. -->
   <aec-admin-pair-rights />
 </section>

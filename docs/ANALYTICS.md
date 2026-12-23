@@ -59,7 +59,7 @@ eventually it will be.
 | Request / correction description text | `request_id`, `target_type`, `slug` | Same as review bodies. The description frequently names individuals at a vendor. |
 | Vendor contact names, phone numbers | `vendor_id` | Direct identifiers with no analytical use. |
 | Anything from a form the user typed | the outcome of the submission | If you find yourself wanting the input, what you actually want is a funnel step. |
-| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It also removes a `token` held inside the path of a `return` or `next` parameter, which is how the claim offer sign-in round trip carries it (AECI-2428). It also strips every `ng.form*` parameter, the name Signal Forms gives a field, so a form answer that reached the address never reaches PostHog (AECI-1919). It does not scrub a URL you put in a property of your own. |
+| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It also removes a `token` held inside the path of a `return` or `next` parameter, which is how the claim offer sign-in round trip carries it (AECI-2428). It also strips every `ng.form*` parameter, the name Signal Forms gives a field, so a form answer that reached the address never reaches PostHog (AECI-1919). A `return` or `next` value that is a bare product page becomes `/products/:slug`, because only the signed-out "Add to my stack" button sends one (AECI-2550, §4 "My stack events and the page address"). It does not scrub a URL you put in a property of your own. |
 
 **The "How did you find us?" follow-up is form input (AECI-1063).** The channel
 enum may ride an event as `found_via`. The free-text answer (`found_via_detail`)
@@ -109,9 +109,11 @@ here** — see §7.
 | `$pageview` | automatic (`capture_pageview: 'history_change'`) | PostHog defaults + the two super-properties | Covers SPA navigations, because the Angular Router drives `history.pushState`. Consented visitors only. |
 | `$identify` | automatic, on `identify(user.id)` after consented sign-in (AECI-649) | PostHog defaults | The Supabase user id and nothing else — **never** the email (§2). Consent-gated: a signed-in visitor who declined, or who sends DNT/GPC, stays anonymous. |
 | `$groupidentify` | automatic, on `group('vendor', vendor_id, { name })` at vendor-dashboard entry | `vendor_id`, `name` | The B2B piece — it is what makes "how many **vendors** activated" answerable. One vendor with four seats is one activated vendor. |
-| `app_started` | app bootstrap (AECI-643) | the two dimensions | **Tier 2** — fires for *every* visitor, consented or not. A liveness beacon: it is how you tell "nobody visited" from "the bundle is broken". **Read back by the 05:00 digest and `/admin/overview?recompute=1` from AECI-870 until AECI-1460 removed both reads on 2026-10-23** — see the note below. |
+| ~~`app_started`~~ | **Retired 2026-12-17 (AECI-2568). Not sent at any tier.** Was: app bootstrap (AECI-643) | the two dimensions | Was **Tier 2**: it fired for every visitor before consent and under DNT/GPC, carrying the page address and referrer. The Privacy Policy limits pre-consent telemetry to error reports and performance measurements, and this was neither. No reader was left: AECI-1460 removed the digest and `/admin/overview` reads on 2026-10-23. Production holds rows from 2026-09-07 until this change was promoted to production, and none after. The note below is history. |
 
 **`app_started` was read back, and what it means is narrower than it looks (AECI-870).**
+History only: the event was retired on 2026-12-17 (AECI-2568), so nothing below describes a live signal.
+For "does the bundle run in real browsers", read D1 `page_views.browser_evidence` (`ran` / `interacted`, AECI-1713).
 As-built 2026-10-23 (AECI-1460): neither the digest nor `/admin/overview` reads it any more, and
 `posthog-query.ts` and `posthog-browser-starts.ts` are deleted. Read it in PostHog. What it means, below, still holds.
 `apps/api/src/lib/posthog-query.ts` counts it for the digest's UTC day and this
@@ -146,15 +148,15 @@ summed with it.
 | `autocomplete_searched` | `autocomplete-controller.ts` via `search-autocomplete.ts`, once per debounced Algolia round-trip from the header search box (AECI-717) | `status`, `duration_ms`, `results_bucket`, `superseded` | Restores the autocomplete half of the retired `aeci.search.query` RUM action, which `search_performed` never covered. A distinct event so `search_performed` still counts one `/search` search, the funnel's first step (§6). Tier 3: consented slice only. **No `query`**: the §2 exception is `search_performed.query` alone. `duration_ms` is the **client round-trip** around the Algolia call, not `processingTimeMS`, so it is not comparable with `search_performed.duration_ms`. It is `0` on error. `results_bucket` buckets the true total `nbHits`, not the five-per-entity suggestion lists. A response that was never shown still fires, with `superseded: true`, because it was a real query with real latency. That covers a newer query overtaking it, a cleared box, and leaving the page. Filter `superseded = false` for the suggestions a visitor saw. Volume is about one event per typing pause, not per keystroke (180 ms debounce). |
 | `product_viewed` | `products/product-detail.ts` (`afterNextRender`) | `product_id`, `source` | `source` is `search` / `browse` / `direct`, derived from the previous in-app route. |
 | `integration_viewed` | `products/products-pair.ts` (`afterNextRender`), once per pair-page render (AECI-935) | `product_a_id`, `product_b_id`, `source` | The pair page's view event. The two ids are in canonical order (`canonicalPairIds`), so both URL orientations emit the same pair, and `product_a_id:product_b_id` equals the pair `source_entity_id` on `external_link_clicked`. `source` is derived like `product_viewed`'s. It is the consented-slice denominator for pair-page outbound clicks, **never a total**: pair-page volume comes from `page_views`. Events before AECI-935 do not exist; the old `integration_id` shape never fired after AECI-294. |
-| `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. |
+| `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. Since AECI-940 a GitHub Actions job exports the event daily, as totals only, to `outbound_click_daily` in D1 for the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §3.8). It counts production (`$host` = `www.aecintegrations.com`), PostHog's bot verdict and the §9 internal-user filter, which removes the operator only. Vendor staff clicking their own links stay in the count. The project key is public, so anyone can send this event with any properties. The export bounds it (malformed groups fold into `unattributed`, a day is cut at 5,000 rows, a row naming an id not in the catalog is dropped), and click totals are never presented as unforgeable the way server-counted views are. |
 | `review_submitted` | `reviews/review-form.ts` on submit success | `product_id` | Body text deliberately absent (§2). |
 | `review_update_submitted` | the "Add an update" form on `/account`, on submit success (AECI-1613) | `product_id`, `rerated` | `rerated` is `true` when the update carries new ratings. Body text deliberately absent (§2), as for `review_submitted`. A consented-slice count: `review_updates` is the full count. |
-| `stack_item_added` | `account/stack/my-stack-store.ts`, when a My stack save succeeds: "Add to my stack" in the product hero, or "Add a product" on `/account/stack` (AECI-2218) | `surface`, `first_save`, `item_count`, `group_count` | `surface` is `product_page` or `stack_page`. `first_save` is `true` when the first-save notice showed with this save (`MY_STACK_SPEC.md` §6). The counts are the list's size after the save. **Counts only:** never the product id, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). `Analytics` copies each key by name, so a wider object cannot leak one. A consented-slice count: `stack_items` is the full count, read as counts only (§4.2). |
-| `stack_edited` | `account/stack/my-stack-page.ts`, when an edit on `/account/stack` succeeds (AECI-2218) | `change`, `item_count`, `group_count` | `change` is `item_removed`, `item_moved`, `group_created`, `group_renamed`, `group_deleted` or `groups_reordered`. The counts are the list's size after the edit. Counts only, as `stack_item_added`. Never the label typed or the group moved. |
+| `stack_item_added` | `account/stack/my-stack-store.ts`, when a My stack save succeeds: "Add a product" on `/account/stack` (AECI-2218), and each item its Undo saves again. **Since AECI-2550 (2026-12-15) a save from the product hero sends nothing**, nor does the hero's save after sign-in: see "My stack events and the page address" below | `surface`, `first_save`, `item_count`, `group_count` | `surface` is `stack_page`. `product_page` events before 2026-12-15 came from staging only, and none reached PostHog (My stack was off on demo and production). `first_save` is `true` when the first-save notice showed with this save (`MY_STACK_SPEC.md` §6). The counts are the list's size after the save. **Counts only:** never the product id, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). `Analytics` copies each key by name, so a wider object cannot leak one. A consented-slice count: `stack_items` is the full count, read as counts only (§4.2). |
+| `stack_edited` | `account/stack/my-stack-page.ts`, when an edit on `/account/stack` succeeds (AECI-2218). The product hero's "Remove from my stack" and its group moves (`item_removed`, `item_moved`, AECI-2508, AECI-2565) call it too, but send nothing since AECI-2550 | `change`, `item_count`, `group_count` | `change` is `item_removed`, `item_moved`, `group_created`, `group_renamed`, `group_deleted` or `groups_reordered`. The counts are the list's size after the edit. Counts only, as `stack_item_added`. Never the label typed or the group moved. |
 | `stack_deleted` | `account/stack/my-stack-page.ts`, when "Delete my stack" is confirmed and succeeds (AECI-2218) | `item_count`, `group_count` | The counts are what was deleted. Counts only. |
 | `stack_downloaded` | `account/stack/my-stack-page.ts`, on a click of "Download CSV" or "Download JSON" (AECI-2218) | `format`, `item_count`, `group_count` | `format` is `csv` or `json`. It counts clicks, not completed downloads. Counts only. |
-| `stack_totals_switch_changed` | `account/account.ts`, when "Leave my stack out of vendor totals" saves (AECI-2218) | `excluded` | `excluded` is the switch's new value. `profiles.stack_excluded_from_totals` is the full state. |
-| `stack_filter_changed` | `account/stack/stack-browse-filter.ts`, when "Works with my stack" on `/products` or a taxonomy page is turned on or off, or its scope changes (AECI-2219) | `enabled`, `scope`, `item_count`, `group_count` | `enabled` is the filter's new state. `scope` is `stack` or `group`: whether it matches against the whole stack or one group, never which group. The counts are the list's size. **Counts and on/off only:** never a product id from the list or the match set, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). The match count each row shows sends nothing. `Analytics` copies each key by name. |
+| `stack_totals_switch_changed` | `account/stack/stack-totals-control.ts`, when the vendor-totals control ("Leave me out" / "Count me in") saves (AECI-2218, AECI-2501) | `excluded` | `excluded` is the new value. The name predates the control, which replaced a switch. `profiles.stack_excluded_from_totals` is the full state. |
+| `stack_filter_changed` | `account/stack/stack-browse-filter.ts`, when "Works with my stack" on `/products` or a taxonomy page is turned on or off, or a group is ticked or unticked (AECI-2219, AECI-2564) | `enabled`, `scope`, `item_count`, `group_count` | `enabled` is the filter's new state. `scope` is `stack`, `group` or, since AECI-2564 (2026-12-16), `groups`: whether it matches against the whole stack, one group or several, never which groups or how many. The "any" or "all" choice and the "Most matches with my stack" sort send nothing. The counts are the list's size. **Counts and on/off only:** never a product id from the list or the match set, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). The match count each row shows sends nothing. `Analytics` copies each key by name. |
 | `onboarding_completed` | `welcome/welcome.ts` on save, and `account/account.ts` on the first "About you" save while onboarding is pending (AECI-1296) | `source`, `company_type`, `company_size`, `primary_role`, `audience_count`, `found_via` | `source` is `welcome` or `account`. **Since AECI-2208 (2026-11-26)** it carries `found_via`: the "How did you find us?" channel from the About you form, on `/welcome` or `/account`, or `null`. Never the follow-up text (§11b). The answers are the stored slugs (`ACCOUNT_ONBOARDING_SPEC.md` §2.1) or `null`. `undisclosed` ("I'd rather not say") is a legal slug and differs from `null` (not answered). **The firm name and LinkedIn URL are never sent** (§2): `Analytics.onboardingCompleted` copies the allowed keys only. A consented-slice count: `profile_details.onboarding_completed_at` is the full count. |
 | `onboarding_skipped` | "Skip for now" on `/welcome`, and "Not now" on the `/account` onboarding card (AECI-1296) | Same keys as `onboarding_completed` | The answers are `null` and `audience_count` is 0, because a skip stores none. `profile_details.onboarding_skipped_at` is the full count. |
 | `claim_requested` | `requests/request-form-body.ts` (the claim page and drawer) and `shared/claim-dialog/claim-dialog-flow.ts` (the claim dialog, AECI-1293), on submit success | `target_type`, `slug`, `request_id`, `confirmation_required`, `found_via` | See the deviation note below. From AECI-1293 to AECI-1365 (2026-10-12 to 2026-10-15) the event also carried `plan_interest` (`free`, `managed`, `not_sure` or `none`). AECI-1365 removed the plan question, so events after it carry no key. **Since AECI-1435 (2026-10-21)** it carries `confirmation_required`. `true` means the claim waits on the emailed link, so the event counts a submit, not a sent claim, and `request_id` is the pending id the claim takes on confirm. `claim_confirmed` counts the clicks. Events before 2026-10-21 carry no key and were all sent claims. **Since AECI-1063 (2026-10-29)** it carries `found_via`: the "How did you find us?" channel, or `null` when not answered. Only the allow-listed enum is copied, never the follow-up text (§11b). Events before 2026-10-29 carry no key. |
@@ -177,6 +179,78 @@ holds only `(target_type, slug)` by design and the submit response returns only
 client-available identifier. The slug is 1:1 with the entity and joins back
 fine; resolving the UUID would cost a round-trip for no analytical gain.
 
+### My stack events and the page address (AECI-2550)
+
+The Privacy Policy says "neither your list nor your group names are sent to our search
+provider or our analytics provider". The `stack_*` properties are counts, but posthog-js
+adds the page address to every event (`$current_url`, `$pathname`, `$referrer`, the
+`$session_entry_*` and `$initial_*` copies). Until AECI-2550 a save on `/products/<slug>`
+therefore told PostHog which product the reader saved. These rules keep the sentence true.
+
+1. **A `stack_*` event is sent only from a page that shows no single product.** The
+   allowlist is `/account/stack`, `/account`, `/products` and the four taxonomy browse
+   pages (`/categories/:slug`, `/audiences/:slug`, `/phases/:slug`, `/trades/:slug`).
+   Anywhere else the `before_send` step `scrubStackEvent`
+   (`apps/web/src/app/analytics/posthog-stack-scrubber.ts`) drops it. Scrubbing the
+   address on a product page is not enough. The `$pageview` and `product_viewed` a second
+   earlier name the product, and `$pageview_id`, `$session_id` and the time join them.
+2. **An allowed stack event reports a route template.** `$current_url` and `$pathname`
+   become the template with no query string (`/categories/:slug`). The referrer,
+   session-entry, previous-page and first-touch URLs are removed from it.
+3. **Every stack event goes through `Analytics.captureStack`, and its name starts with
+   `stack_`.** The scrubber keys on the name. `posthog-stack-scrubber.spec.ts` reads the
+   source and fails when a `stack*` method, or My stack code, skips that path.
+4. **A return path to a product page is a template.** A signed-out "Add to my stack"
+   opens the sign-in dialog over the product page (AECI-2477). The dialog sends no event
+   and does not change the address. Its methods come back through
+   `/auth/callback?return=/products/<slug>`. With no script the button is a link to
+   `/auth/login?return=/products/<slug>`, and so is the product page's "Sign in again"
+   after a session ended (AECI-2551). The header "Sign in" on a product page sends the
+   same `return`. The URL sanitizer reports every `return` (or `next`) value that is a
+   bare product page as `/products/:slug`, on whichever page carries it. The dialog
+   opened from "Add to my stack" names the product, so its panel carries `ph-no-capture`.
+5. **No automatic capture can see a stack control.** Heatmaps and dead clicks are off
+   before consent. They record where a visitor clicked, which is usage data, and the
+   Privacy Policy says that depends on consent. Until AECI-2550 nothing held them back,
+   so the production project's setting sent them for every visitor. `TIER_2_OPERATIONAL_CONFIG`
+   sets both to `false`, and `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets both to `null`, which
+   hands them back to the project setting (posthog-js's `set_config` skips `undefined`,
+   so `null` it must be). After consent they follow the project setting (production
+   has heatmaps on), except on a product page
+   (`/products/:slug`) and `/account/stack`. There the `before_send` step
+   `scrubPrivatePageCapture` (`posthog-heatmap-scrubber.ts`) drops them. A heatmap
+   ignores `ph-no-capture`, so the page is the test. This rests on `posthog-js@1.393.0`
+   (`src/heatmaps.ts`): each point is buffered under the page address it was taken on,
+   and the buffer leaves only as one `$$heatmap` event through `capture()`, so
+   `before_send` sees it. The step removes each private-page entry from
+   `$heatmap_data`, drops the event when none is left, and scrubs each kept address as
+   the URL sanitizer scrubs `$current_url`. It drops a `$dead_click`, `$rageclick` or
+   `$autocapture` whose `$pathname` is a private page. The SDK's own dead-click check
+   also skips anything inside `ph-no-capture`. A posthog-js upgrade that changes how
+   heatmaps are sent must re-check this, and `my-stack-analytics.spec.ts` fails if a
+   private page's point gets through. Autocapture and replay were already pinned off.
+   Every My stack control and the whole `/account/stack` page carry `ph-no-capture`.
+   A web-vitals target inside that class is left out of `$web_vitals`. One gap is known.
+   A mouse-move point is taken 500 ms after the mouse stops, under the address at that
+   moment. A reader who leaves a product page within that time leaves one mouse-move
+   point under the next page. It is a position, not a click, and names no control.
+6. **The server forwards no item write.** `stack.item_added`, `stack.item_removed`,
+   `stack.item_moved` and `stack.notice_seen` stay in D1 and are not forwarded to PostHog
+   Logs (`STACK_UNFORWARDED_ACTIONS` in `apps/api/src/routes/my-stack.ts`). The forward
+   carries the reader's id and the time, which would pair with the product page view.
+
+**What is still sent, on purpose.** A signed-in reader's page view of `/products/<slug>`
+and its `product_viewed` are ordinary browsing, which the policy covers under "Usage and
+analytics data". They say the reader looked at the product, not that it is on a list.
+
+**Residual inference, open for a ruling (AECI-2550).** Two navigation sequences still
+hint at a list. First, a signed-out save goes through sign-in and comes back to the
+product page. The callback page view no longer names the product, but the next page view
+does. The header "Sign in" on a product page makes the same sequence, so the sequence
+alone does not say the reader pressed "Add to my stack". Second, a click on a product from `/account/stack` is a page
+view of that product right after the stack page. Rows there link to products on the list
+and to products that work with it. Neither sequence carries a list action or a count.
+
 ## 5. Consent shapes every number
 
 AECi runs a **two-mode** PostHog client (AECI-643 / §3.3). This is the single
@@ -185,13 +259,13 @@ most important thing to understand before reading any chart here.
 | Tier | Runs for | Carries | Persistence |
 |---|---|---|---|
 | **1 — server** | always, no consent concept | Worker logs, all metrics, audit forwards, deploy markers | n/a |
-| **2 — browser operational** | **every visitor, including DNT/GPC** | errors, `$web_vitals`, `app_started` | **memory only** — no identifier, no localStorage, no cookie |
+| **2 — browser operational** | **every visitor, including DNT/GPC** | errors (`$exception`) and `$web_vitals`, and nothing else. These are the Privacy Policy's "error reports" and "performance measurements". AECI-2568 retired `app_started` from this tier on 2026-12-17 | **memory only** — no identifier, no localStorage, no cookie |
 | **3 — product analytics** | consented visitors only; DNT/GPC are a hard deny | `$pageview` + the event catalogue above, `identify`, groups | localStorage |
 | **`page_views` (D1, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts, and the browser report (`browser_evidence`, AECI-1713), which is a column on this row and never a PostHog event. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token, browser report or raw envelope | none in the browser |
 
 Consequences you must hold in your head when reading a number:
 
-- **Every event in §4 except `app_started` and `deployment` is a
+- **Every event in §4 except `deployment` is a
   consented-slice count, not a total.** It is a funnel, not a census.
 - The authoritative counts live elsewhere: page views in the `page_views` D1
   table, mailing-list signups in the `mailing_list` table, reviews and requests in
@@ -284,7 +358,8 @@ Consequences you must hold in your head when reading a number:
   - **Three gates, all checked before any post.** (1) The tier's switch: the SSR
     Worker injects `window.__AECI_BROWSER_EVIDENCE__ = { enabled: true }` only when the
     wrangler var `BROWSER_EVIDENCE_ENABLED` is `"true"` (`docs/environments.md`).
-    Production is `"false"` until Privacy Policy 1.1 is in force (AECI-1715). (2) No
+    It is `"true"` on every tier. Production turned on only after Privacy Policy 1.2
+    was in force (AECI-1715). (2) No
     DNT or GPC signal. (3) No `Server-Timing: geo;desc="eu"` stamp, so nothing is sent
     from the EEA, the UK or Switzerland (ruling 21). A browser that exposes no
     `serverTiming` sends nothing. The DNT/GPC and region checks are the same functions
@@ -300,6 +375,17 @@ Consequences you must hold in your head when reading a number:
   is the accepted price of running ops telemetry without asking permission.
 - **Session replay is off** (D5). Enabling it is a separate privacy review, not
   a config toggle.
+- **Heatmaps and dead clicks are Tier 3 only** (AECI-2563). They record where a
+  visitor clicked, which is usage data, and the Privacy Policy says that depends on
+  consent. `TIER_2_OPERATIONAL_CONFIG` sets `capture_heatmaps` and
+  `capture_dead_clicks` to `false`. On consent, `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets
+  both to `null`, which hands them back to the project setting. It must be `null`:
+  posthog-js's `set_config` skips `undefined`. Production's project has heatmaps on.
+  Before this fix nothing in the client held them back, so the production client sent
+  heatmap points for visitors who had not consented, from the Tier 2 launch until
+  AECI-2563. A project setting never decides what runs before consent: the Tier 2
+  config does. `e2e/analytics-consent.spec.ts` runs the production project config and
+  fails on any pre-consent request that is not an operational event.
 - **Who uses the product, per signed-in user per day, is first-party D1, not
   PostHog** (AECI-1208). `user_activity_daily` (`DATABASE_SCHEMA.md` §9.11) records
   each signed-in user's days, surfaces and arrival `utm_source` / `utm_campaign` /
@@ -505,8 +591,8 @@ a personal key in a Worker (ADR 0024). AECI-2240 revisits it.
   the only tier on `aec-integrations` (354071). Events in 354071 from **before**
   that change carry mixed tiers — filter by `$host` when reading history.
 - **The digest excluded the operator itself, with a `$identify` retro-join
-  (AECI-870). The read was removed by AECI-1460 on 2026-10-23. The trap below still applies to any
-  HogQL read of `app_started`.** The project-level "filter internal and test users" setting above
+  (AECI-870). The read was removed by AECI-1460 on 2026-10-23, and the event itself by AECI-2568 on
+  2026-12-17. The trap below still applies to any HogQL read of the historical `app_started` rows.** The project-level "filter internal and test users" setting above
   governs the PostHog UI; it does not govern a HogQL read through the query API.
   So `fetchPosthogBrowserStarts` does the exclusion in the query: it resolves the
   PostHog persons behind the Supabase user ids of every `profiles` row with
@@ -715,7 +801,8 @@ is a 400 before that point and writes nothing.
 - `cf` is the whole `request.cf`. `headers` is every header the API received, minus the ones below.
 - `eyeball_url` is set for arrival writes only. For `browser-spa` it is null and the page URL is
   `headers.referer`.
-- `derived` holds what the API worked out at ingest: user-agent hash, bot flags, referrer source and
+- `derived` holds what the API worked out at ingest: user-agent hash, bot flags, the bot's purpose
+  (`bot_purpose`, AECI-762, absent on envelopes written before it), referrer source and
   host, client signals, dedupe keys, operator and owner flags, the resolved entity ids, the locale and
   `turnstile_verdict` (AECI-1457). That verdict is set only on a `browser-spa` capture that carried a
   token. A landing view's verdict arrives later by UPDATE on the D1 row, so it is never in an envelope.
@@ -1084,6 +1171,15 @@ re-hydrates the stored ranking (AECI-2379).
 **When it changes.** The 00:45 `traffic-classify` run rebuilds the 32 closed days ending yesterday. A
 classification backfill rebuilds each day it classifies. Between rebuilds, a late row and a new
 operator anchor reach the raw read first and the rollup the next night.
+
+**In-app navigation counts (AECI-940, ruled 2026-12-16).** From the AECI-940 deploy, an in-app
+(SPA) view of a product or vendor page carries its `product_id` or `vendor_id`, resolved at ingest
+by the slug in its path, as an arrival's is. Before it, ingest named the product on arrivals only,
+so this rollup, "Most viewed" and trending counted an in-app view of a product page for nobody.
+Pair-page views were never affected. Per-product counts therefore rise from the deploy day with no
+change in traffic, and `POST_LAUNCH_MONITORING.md` §3d dates it per tier. The SPA backfill in
+`scripts/ops/2026-12-spa-entity-backfill/` fills older rows. The nightly rebuild then picks them up
+for the last 32 days, and its README says how to rebuild older days.
 
 **What still reads raw.** The per-day series, the digest, the `/admin/traffic` panels and vendor
 performance (AECI-2262's later slices). Distinct visitors and the ASN and country filters stay live

@@ -3,21 +3,23 @@ title: Signing in
 description: How to sign in with Microsoft, LinkedIn, Google or an emailed link, what to do when sign-in does not work, and how to sign out.
 section: account
 order: 1
-last_updated: December 7, 2026
+last_updated: December 15, 2026
 ---
 
 You need an account to write a review. Vendors need one to use the vendor portal. Browsing the directory needs no account. There is no password. You sign in with your Microsoft, LinkedIn or Google account, or with a link we email you.
 
 ## Sign in
 
-Choose **Sign in** at the top right of any page. On a phone, open the menu (**Menu**, at the top right) and choose Sign in at the bottom of it. The sign-in page offers four ways in:
+Choose **Sign in** at the top right of any page. On a phone, open the menu (**Menu**, at the top right) and choose Sign in at the bottom of it. A sign-in box opens over the page you are on. **Sign in to review** and **Add to my stack** on a product page open the same box. It offers four ways in:
 
 - **Sign in with Microsoft.** Microsoft asks you to approve, then sends you back to us. Work, school and personal Microsoft accounts all work.
 - **Sign in with LinkedIn.** LinkedIn asks you to approve, then sends you back to us.
 - **Sign in with Google.** Google asks you to approve, then sends you back to us.
-- **Email me a sign-in link.** Enter your email address under **Email** and choose the button. The page changes to "Check your email". Open the link in that email to finish.
+- **Email me a sign-in link.** Enter your email address under **Email** and choose the button. The box or page changes to "Check your email". Open the link in that email to finish.
 
-Whichever you choose, you come back to the page you were on when you chose Sign in.
+Whichever you choose, you come back to the page you were on when you chose Sign in. After **Add to my stack**, the product is saved when you come back. After **Sign in to review**, you come back to the review form. To close the box without signing in, choose **Cancel** or press Escape.
+
+The full sign-in page is still at [/auth/login](/auth/login). You land there when an emailed link has expired, when your sign-in has fully ended, or when you open a page that needs an account. It offers the same four ways in.
 
 ## Your first sign-in
 

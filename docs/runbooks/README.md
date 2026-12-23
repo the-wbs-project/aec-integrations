@@ -6,27 +6,28 @@ them by name.
 
 | File | Open it when |
 |---|---|
-| [`alerts.md`](./alerts.md) | An alert, a failed-job email, or the CI liveness sweep paged you. Its "Alert → runbook" table maps every signal to a section |
+| [`alerts.md`](./alerts.md) | An alert, a failed-job email, or the CI liveness sweep paged you. Its "Alert → runbook" table maps every signal to a section. It also holds the first-time setup of the outbound click export |
 | [`catalog.md`](./catalog.md) | A promote job failed or stuck, the strand audit is red, retractions are pending, you retracted a product or vendor by hand, you promote a connector and its pairs or withdraw one, the review-app mirror drifted, someone asked for a removal, a data flow on a Sync Service integration is wrong, a live slug must change, a deploy added an Algolia record field, or an integration must move to another product |
 | [`catalog-freshness.md`](./catalog-freshness.md) | It is the first week of the month. The monthly check for live products that were retired, discontinued, renamed, merged or pivoted out of AEC |
 | [`help-docs-audit.md`](./help-docs-audit.md) | It is the first week of the month, or a large epic just merged. The check for help pages under `/docs/*` that the code has made wrong |
 | [`subscriptions.md`](./subscriptions.md) | A Stripe refund, opt-out, webhook or reconcile issue, a pilot or granted term, or a vendor must be suspended or ended |
-| [`legal.md`](./legal.md) | A data breach, an accessibility barrier report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, an employer asks us to delete its staff's software lists ("Employer asks us to delete its staff's software lists"), you restored the app database with D1 Time Travel and must re-run recorded deletions ("After a D1 Time Travel restore: re-run recorded deletions"), a matter that needs a litigation hold, a request to show a plan did not change a product's ranking or that an acceptance was not edited, a legal change notice that did not go out, a check that the day-of notice went out when the first versions took effect, a company stuck on the acceptance screen, or a digest report about a legal version |
+| [`legal.md`](./legal.md) | A data breach, an accessibility barrier report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, an employer asks us to delete its staff's software lists ("Employer asks us to delete its staff's software lists"), you restored the app database with D1 Time Travel and must re-run recorded deletions ("After a D1 Time Travel restore: re-run recorded deletions"), a matter that needs a litigation hold, a request to show a plan did not change a product's ranking or that an acceptance was not edited, a legal change notice that did not go out, the launch-day order and publish answers for the first in-force versions ("The first effective date: launch-day order"), a check that the day-of notice went out when the first versions took effect, a company stuck on the acceptance screen, or a digest report about a legal version |
 | [`listing-submissions.md`](./listing-submissions.md) | Someone asked to be listed: who may list what, identity proof, reply templates; a Sync Service integration veto that arrives by email (§6b) |
 | [`review-withdrawal.md`](./review-withdrawal.md) | A reviewer emailed to take down their own review |
 | [`account-requests.md`](./account-requests.md) | A person we banned emailed to ask us to delete their account. After any account deletion, or an emailed deletion request: remove their details from Linear and the support mailbox, and delete their person in PostHog. Weekly: check last week's self-deletions. A seat was refused for a sign-in we could not confirm (the `seat-login-refused-alert` email, AECI-2405) |
-| [`claim-offers.md`](./claim-offers.md) | You want to invite a vendor to claim a company with a link: make an offer, copy the link, cancel it, read the results per label, or an approve offer fell back to the queue |
+| [`claim-offers.md`](./claim-offers.md) | You want to invite a vendor to claim a company with a link: make an offer (in admin or from Claude through the admin MCP server), copy the link, cancel it, read the results per label, or an approve offer fell back to the queue |
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
 | [`hosts-and-keys.md`](./hosts-and-keys.md) | A hostname starts or stops serving the app and must be added to or removed from the WAF rules, or `INDEXNOW_KEY` must be rotated |
 | [`launch-cutover.md`](./launch-cutover.md) | Historical. The record of the one-time 2026-07 go-live. Do not run it again as written |
 
-## Two procedures with no file of their own
+## Procedures with no file of their own
 
-One lives beside the code it drives. The other is a section of a broader runbook.
+One lives beside the code it drives. The rest are sections of a broader runbook.
 
 | What you need to do | Procedure |
 |---|---|
 | Publish a new version of a legal agreement or policy on `/admin/legal` | `apps/web/src/content/legal/README.md` "Publishing an upcoming agreement version (AECI-1688)", with "Publishing a Terms or Privacy version (AECI-1637)" and "Publishing a policy version (AECI-1969, counsel Q68, ruling 54)". Screen: `docs/ADMIN_PANEL_SPEC.md` §5.22 |
+| Set up the outbound click export for the first time, or rotate its PostHog key or ingest token | `alerts.md` "Outbound click export: first-time setup". Its triage is `alerts.md` "Outbound click export failed or stale" |
 | Retract a vendor by hand (`pnpm --filter @aeci/api ops:retract-vendor`) | `catalog.md` "Retracting a product or vendor by hand". It refuses a vendor that still has a product |
 
 ## Sync Service events

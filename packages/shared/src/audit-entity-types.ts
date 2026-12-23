@@ -41,6 +41,7 @@ export const AUDIT_ENTITY_TYPES: readonly string[] = [
   'listing_request',
   'litigation_hold',
   'notification_setting',
+  'oauth_client',
   'product',
   'product_proposal',
   'product_request',

@@ -10,11 +10,14 @@
  * (either slug unknown or the two equal) sets `RESPONSE_INIT.status = 404` on the
  * server and renders the NotFound shell.
  *
- * Two pair-specific rules (§7.3):
- *   - **Canonical is always the alphabetically-first orientation** — both URLs
- *     of a pair canonicalise to one indexable page.
+ * Pair-specific rules (§7.3 as superseded by §11.2, AECI-340):
+ *   - **A pair with an integration is indexable in both orientations.** Each URL
+ *     carries a self-referential canonical and its own direction-framed title,
+ *     description and intro (`pair-intro.ts`), so the two pages are not mirrors.
  *   - **An empty pair (no integrations) is `noindex`** — it still renders (the
- *     API returns 200 `mechanisms: []`), but thin content isn't indexed.
+ *     API returns 200 `mechanisms: []`), but thin content isn't indexed. Its
+ *     canonical stays the alphabetically-first orientation, as do the 404 and 301
+ *     branches, which have no frame of their own.
  *   - **JSON-LD rides the same `noindex` decision** (AECI-518, §9.2's deferral
  *     resolved): a `WebPage` naming both endpoints in `about` plus the visible
  *     breadcrumb trail, emitted only when the page is indexable.
@@ -116,6 +119,7 @@
 import { isPlatformServer } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import {
+  LOCALE_ID,
   PLATFORM_ID,
   REQUEST_CONTEXT,
   RESPONSE_INIT,
@@ -148,6 +152,7 @@ import { canonicalUrl } from '../core/canonical';
 import { META_DESCRIPTION_MAX } from '../core/meta.helpers';
 import { MetaService } from '../core/meta.service';
 import { integrationsZeroCaveat } from '../shared/figure/figure';
+import { pairIntroDescription } from './pair-intro';
 
 /**
  * `Cache-Control` for the moved-pair 301 (AECI-953).
@@ -203,11 +208,15 @@ function retiredPairCacheTags(
   return [...new Set(tags)].join(',');
 }
 
-/** `<title>` name — "{context} and {other} integrations". */
+/**
+ * `<title>` name, framed from the context product (AECI-340, §11.2; wording ruled by
+ * Chris 2026-12-16): "{context} integrations with {other}". The reverse orientation
+ * reads from the other side, so the two titles answer two different questions.
+ */
 function pairMetaName(pair: ProductPairResponse): string {
   const context = pair.context_product.name;
   const other = pair.other_product.name;
-  return $localize`:@@pair.meta.title:${context}:context: and ${other}:other: integrations`;
+  return $localize`:@@pair.meta.title.directional:${context}:context: integrations with ${other}:other:`;
 }
 
 /**
@@ -221,16 +230,17 @@ function pairMetaTitleFallbacks(pair: ProductPairResponse): string[] {
   const context = pair.context_product.name;
   const other = pair.other_product.name;
   return [
-    $localize`:@@pair.meta.titleShort:${context}:context: + ${other}:other: integration`,
+    $localize`:@@pair.meta.titleShort.directional:${context}:context: + ${other}:other: integrations`,
     $localize`:@@pair.meta.titleNames:${context}:context: + ${other}:other:`,
   ];
 }
 
-/** Meta description — honest one-liner about the pair. */
-function pairMetaDescription(pair: ProductPairResponse): string {
-  const context = pair.context_product.name;
-  const other = pair.other_product.name;
-  return $localize`:@@pair.meta.description:How ${context}:context: and ${other}:other: exchange data across their integrations.`;
+/**
+ * Meta description: the page's data-derived intro (AECI-340, §11.2), whole sentences
+ * while they fit. It differs by orientation because the counts are context-relative.
+ */
+function pairMetaDescription(pair: ProductPairResponse, locale: string): string {
+  return pairIntroDescription(pair, locale, META_DESCRIPTION_MAX);
 }
 
 /**
@@ -271,6 +281,7 @@ export const productsPairResolver: ResolveFn<ProductPairResponse | null> = async
   const platformId = inject(PLATFORM_ID);
   const transferState = inject(TransferState);
   const meta = inject(MetaService);
+  const locale = inject(LOCALE_ID);
 
   // ── The §9 version selection ─────────────────────────────────────────────
   // The requested selection is forwarded unconditionally and the API is the
@@ -290,11 +301,14 @@ export const productsPairResolver: ResolveFn<ProductPairResponse | null> = async
   const stateKey = makeStateKey<ProductPairResponse | null>(
     `aeci.product-pair:${contextSlug}|${otherSlug}|${selectionKey}`,
   );
-  // The canonical stays orientation-independent: both URLs of a pair canonicalise to
-  // the alphabetically-first one, and `MetaService` strips the query besides — so a
-  // version selection never reaches it.
+  // AECI-340 (§11.2): a pair with an integration canonicalises to its OWN orientation;
+  // an empty pair, a 404 and a 301 to the alphabetically-first one. Both are built
+  // here because `canonicalUrl` injects `REQUEST`, and the first `await` below ends the
+  // injection context. `MetaService` strips the query, so a version selection never
+  // reaches either. The cache tags stay orientation-independent (`minSlug`/`maxSlug`).
   const [minSlug, maxSlug] = orderedPairSlugs(contextSlug, otherSlug);
   const canonical = canonicalUrl(`/products/${minSlug}/integrations/${maxSlug}`);
+  const selfCanonical = canonicalUrl(`/products/${contextSlug}/integrations/${otherSlug}`);
 
   const applyResolvedMeta = (pair: ProductPairResponse): void => {
     // Two independent reasons not to index, OR'd:
@@ -311,14 +325,15 @@ export const productsPairResolver: ResolveFn<ProductPairResponse | null> = async
     // AECI-1827: an empty pair's title and description carry the caveat. No fallbacks, so
     // `fitTitle` emits the caveat title whole rather than a shorter rung without it.
     const name = empty ? emptyPairMetaTitle(pair) : pairMetaName(pair);
-    const description = empty ? emptyPairMetaDescription(pair) : pairMetaDescription(pair);
+    const description = empty ? emptyPairMetaDescription(pair) : pairMetaDescription(pair, locale);
+    const pageCanonical = empty ? canonical : selfCanonical;
 
     meta.setEntityMeta({
       entity: 'integration',
       name,
       titleFallbacks: empty ? [] : pairMetaTitleFallbacks(pair),
       description,
-      canonical,
+      canonical: pageCanonical,
       // Pairs have no own logo; OG falls back to the site default.
       ogImage: undefined,
       noindex,
@@ -339,7 +354,7 @@ export const productsPairResolver: ResolveFn<ProductPairResponse | null> = async
     // the same reason.
     if (!noindex) {
       meta.setPairJsonLd({
-        canonical,
+        canonical: pageCanonical,
         name,
         description,
         homeLabel: $localize`:@@pair.breadcrumb.home:Home`,

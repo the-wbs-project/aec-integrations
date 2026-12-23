@@ -30,6 +30,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
+import {
+  attachConsoleCapture,
+  expectConsoleClean,
+  waitForHydrationSettle,
+} from './console-capture';
 import { untilHydrated } from './hydration';
 
 const CLAIM_PAGES = [
@@ -277,6 +282,53 @@ test.describe('early input survives hydration (AECI-1720)', () => {
     await expect.poll(() => guard.sent.length).toBe(1);
     expect(guard.sent[0].body).toMatchObject({ email: 'jane@procore.com' });
     expectClean(guard);
+  });
+
+  /**
+   * AECI-2583: a browser extension that drops a node beside the email field before the
+   * app hydrates (an autofill or password-manager icon) shifted hydration's sibling walk,
+   * so Angular took the injected node for the Subscribe button and threw
+   * "Cannot set properties of null (setting '__ngContext__')". The email input sits alone
+   * in a wrapper, so a node added after it stays inside the wrapper.
+   */
+  async function subscribeWithInjectedNode(
+    page: Page,
+    baseURL: string | undefined,
+    where: 'beforebegin' | 'afterend',
+  ): Promise<void> {
+    const form = '[data-testid="mailing-list-card"] form';
+    const guard = await holdScripts(page, new URL(baseURL!).origin, '/api/subscribe');
+    const capture = attachConsoleCapture(page);
+    await openHeld(page, '/products', form);
+    await page
+      .locator('#mailing-list-email')
+      .evaluate((el, pos) => el.insertAdjacentHTML(pos, '<span data-ext></span>'), where);
+    await hydrate(page, guard, form);
+    await waitForHydrationSettle(page);
+    expectConsoleClean(capture, `/products, node injected ${where} the email input`);
+    await page.locator('#mailing-list-email').fill('jane@procore.com');
+    await page.locator(`${form} button[type="submit"]`).click();
+    await expect.poll(() => guard.sent.length).toBe(1);
+    expect(guard.sent[0].body).toMatchObject({ email: 'jane@procore.com' });
+    expectClean(guard);
+  }
+
+  test('/products: a node an extension adds after the email field does not break hydration', async ({
+    page,
+    baseURL,
+  }) => {
+    await subscribeWithInjectedNode(page, baseURL, 'afterend');
+  });
+
+  // Known gap (AECI-2583). A node added before the input lands inside the wrapper, where
+  // hydration expects the input, so `[formField]` meets the wrong node and Signal Forms
+  // throws NG01914. Remove `fail` if this starts passing.
+  test('/products: a node an extension adds before the email field is a known gap', async ({
+    page,
+    baseURL,
+  }) => {
+    test.fail(true, 'AECI-2583: a node added before the email input still breaks hydration');
+    await subscribeWithInjectedNode(page, baseURL, 'beforebegin');
   });
 
   test('/vendor-program: the claim dialog has no form before hydration, so nothing is lost', async ({

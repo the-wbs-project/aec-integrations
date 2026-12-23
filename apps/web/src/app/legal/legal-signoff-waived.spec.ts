@@ -16,19 +16,16 @@ import { describe, expect, it } from 'vitest';
 const LEGAL = join(process.cwd(), 'src', 'content', 'legal');
 const read = (file: string) => readFileSync(join(LEGAL, file), 'utf8');
 
-const DRAFT_NOTICE =
-  '> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.';
-
 /** Reader-visible wording that claims or promises a lawyer's review or approval. */
 const COUNSEL_CLAIM = /approved by counsel|counsel|legal review|lawyer|attorney/i;
 
 const PAGES = [
-  { file: 'terms-of-service.md', ruling: 95, notice: DRAFT_NOTICE },
-  { file: 'privacy-policy.md', ruling: 95, notice: null },
-  { file: 'vendor-terms.md', ruling: 95, notice: DRAFT_NOTICE },
-  { file: 'managed-plan-agreement.md', ruling: 95, notice: DRAFT_NOTICE },
-  { file: 'listing-accuracy-policy.md', ruling: 73, notice: DRAFT_NOTICE },
-  { file: 'review-guidelines.md', ruling: 78, notice: DRAFT_NOTICE },
+  { file: 'terms-of-service.md', ruling: 95 },
+  { file: 'privacy-policy.md', ruling: 95 },
+  { file: 'vendor-terms.md', ruling: 95 },
+  { file: 'managed-plan-agreement.md', ruling: 95 },
+  { file: 'listing-accuracy-policy.md', ruling: 73 },
+  { file: 'review-guidelines.md', ruling: 78 },
 ] as const;
 
 /** The body a reader sees: everything after the frontmatter block. */
@@ -38,12 +35,8 @@ describe('no counsel sign-off wording on the legal pages (ruling 95)', () => {
   it.each(PAGES)('$file claims no counsel review and says the read was waived', (page) => {
     const raw = read(page.file);
     const text = body(raw);
-    if (page.notice) {
-      expect(raw).toContain(page.notice);
-    } else {
-      // No notice: the body opens straight into the policy text.
-      expect(text.trimStart().startsWith('>')).toBe(false);
-    }
+    // In force since AECI-2479: no draft notice, the body opens straight into the text.
+    expect(text.trimStart().startsWith('>')).toBe(false);
     expect(text).not.toMatch(COUNSEL_CLAIM);
     expect(raw).toContain(
       'counsel_approved_by: not approved; final attorney read waived by Chris Walton',
@@ -51,7 +44,7 @@ describe('no counsel sign-off wording on the legal pages (ruling 95)', () => {
     expect(raw).toContain(`(ruling ${page.ruling})`);
     expect(raw).toMatch(/^counsel_approved_on: not approved; waived [A-Z][a-z]+ \d{1,2}, \d{4}$/m);
     expect(raw).not.toContain('pending sign-off');
-    // Ruling 95 sets no effective date.
-    expect(raw).toMatch(/^effective_date:\s*$/m);
+    // Ruling 95 set no date. The first effective date is ruling 74's one day (AECI-2479).
+    expect(raw).toMatch(/^effective_date: December 16, 2026$/m);
   });
 });

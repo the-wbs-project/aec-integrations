@@ -231,9 +231,6 @@ export function rateLimit<E extends { Bindings: Env }>(
   bucket: RateLimitBucket,
   options: RateLimitOptions = {},
 ): MiddlewareHandler<E> {
-  const spec = RATE_LIMIT_BUCKETS[bucket];
-  const by = options.by ?? 'user';
-
   return async (c, next) => {
     // The implementation touches `Bindings` plus two optional `Variables` slots
     // the generic `E` cannot promise. One documented cast, the same posture as
@@ -246,64 +243,95 @@ export function rateLimit<E extends { Bindings: Env }>(
     // shapes — `requireAuth`/`requireAdmin`/`requireVendor` set `auth`, while
     // `requireUserAuth` sets `user` — and `index.ts` registers both.
     const session = vars.get('auth');
-    const userId = session?.userId ?? vars.get('user')?.userId ?? null;
-
-    const { key, source } = rateLimitKey({
-      envLabel: c.env.ENV ?? 'development',
-      by,
-      userId,
-      vendorId: session?.vendorId ?? null,
-      clientIp: c.req.header('cf-connecting-ip'),
-      tag: options.tag,
-    });
-
-    // Refuse to guess. The `write` bucket composes AFTER an authz guard that has
-    // already thrown 401/403 without a verified `sub`, so no principal here means
-    // the registration order is wrong. Falling back to IP would quietly turn a
-    // per-user cap into a per-NAT cap; failing open would be a protection that
-    // covers nothing (AECI-659); failing closed would 429 every authenticated
-    // write on a wiring bug, which is the worse outage. A 500 is the honest
-    // answer: a server fault, loud, and impossible under correct wiring.
-    if (bucket === 'write' && source !== 'user' && source !== 'vendor') {
-      throw new ApiError(500, ApiErrorCode.INTERNAL_ERROR, 'Internal server error');
-    }
-
-    const limiter = c.env[spec.binding];
-    if (!limiter) {
-      if (!announced.has(spec.binding)) {
-        announced.add(spec.binding);
-        console.warn(
-          `rateLimit: ${spec.binding} is not bound — ${bucket} limiting is INACTIVE on this deployment`,
-        );
-        emit(c.executionCtx, c.env, c.req.raw, bucket, 'unconfigured', source);
-      }
-      return next();
-    }
-
-    const { success } = await limiter.limit({ key });
-    if (success) {
-      // Nothing is emitted on the allow path. Not one metric, not one log. This
-      // is the invariant a future refactor is most likely to break, and the
-      // spec asserts it.
-      return next();
-    }
-
-    // Workers Observability logs are enabled on this Worker, so a `console.warn`
-    // costs no outbound connection where `logToPosthog` would cost one on the
-    // trip path. Deliberately NOT the key: it holds a user id or a client IP.
-    console.warn('rateLimit: limit tripped', {
-      bucket,
+    await enforceRateLimit(bucket, options, {
+      env: c.env,
+      executionCtx: c.executionCtx,
+      request: c.req.raw,
       path: c.req.path,
-      method: c.req.method,
-      key_source: source,
+      userId: session?.userId ?? vars.get('user')?.userId ?? null,
+      vendorId: session?.vendorId ?? null,
     });
-    emit(c.executionCtx, c.env, c.req.raw, bucket, 'limited', source);
-
-    throw new ApiError(429, ApiErrorCode.RATE_LIMITED, 'Too many requests. Try again shortly.', {
-      // The window is fixed rather than sliding, and a DENIED request does not
-      // increment the counter, so the full period is a correct upper bound: the
-      // true wait may be shorter, never longer.
-      retryAfterSeconds: spec.period,
-    });
+    return next();
   };
+}
+
+/**
+ * The check behind {@link rateLimit}, for a write that is not a Hono route: the admin
+ * MCP server's write tools (AECI-2574) call it with the caller they verified. Resolves
+ * when the call may go ahead and throws `429 RATE_LIMITED` when it may not. The same
+ * rules as the middleware: a `write` with no principal is a wiring bug (500).
+ */
+export async function enforceRateLimit(
+  bucket: RateLimitBucket,
+  options: RateLimitOptions,
+  caller: {
+    env: Env;
+    executionCtx: { waitUntil(promise: Promise<unknown>): void };
+    request: Request;
+    path: string;
+    userId: string | null;
+    vendorId: string | null;
+  },
+): Promise<void> {
+  const spec = RATE_LIMIT_BUCKETS[bucket];
+  const by = options.by ?? 'user';
+  const { env, executionCtx, request } = caller;
+
+  const { key, source } = rateLimitKey({
+    envLabel: env.ENV ?? 'development',
+    by,
+    userId: caller.userId,
+    vendorId: caller.vendorId,
+    clientIp: request.headers.get('cf-connecting-ip'),
+    tag: options.tag,
+  });
+
+  // Refuse to guess. The `write` bucket composes AFTER an authz guard that has
+  // already thrown 401/403 without a verified `sub`, so no principal here means
+  // the registration order is wrong. Falling back to IP would quietly turn a
+  // per-user cap into a per-NAT cap; failing open would be a protection that
+  // covers nothing (AECI-659); failing closed would 429 every authenticated
+  // write on a wiring bug, which is the worse outage. A 500 is the honest
+  // answer: a server fault, loud, and impossible under correct wiring.
+  if (bucket === 'write' && source !== 'user' && source !== 'vendor') {
+    throw new ApiError(500, ApiErrorCode.INTERNAL_ERROR, 'Internal server error');
+  }
+
+  const limiter = env[spec.binding];
+  if (!limiter) {
+    if (!announced.has(spec.binding)) {
+      announced.add(spec.binding);
+      console.warn(
+        `rateLimit: ${spec.binding} is not bound — ${bucket} limiting is INACTIVE on this deployment`,
+      );
+      emit(executionCtx, env, request, bucket, 'unconfigured', source);
+    }
+    return;
+  }
+
+  const { success } = await limiter.limit({ key });
+  if (success) {
+    // Nothing is emitted on the allow path. Not one metric, not one log. This
+    // is the invariant a future refactor is most likely to break, and the
+    // spec asserts it.
+    return;
+  }
+
+  // Workers Observability logs are enabled on this Worker, so a `console.warn`
+  // costs no outbound connection where `logToPosthog` would cost one on the
+  // trip path. Deliberately NOT the key: it holds a user id or a client IP.
+  console.warn('rateLimit: limit tripped', {
+    bucket,
+    path: caller.path,
+    method: request.method,
+    key_source: source,
+  });
+  emit(executionCtx, env, request, bucket, 'limited', source);
+
+  throw new ApiError(429, ApiErrorCode.RATE_LIMITED, 'Too many requests. Try again shortly.', {
+    // The window is fixed rather than sliding, and a DENIED request does not
+    // increment the counter, so the full period is a correct upper bound: the
+    // true wait may be shorter, never longer.
+    retryAfterSeconds: spec.period,
+  });
 }

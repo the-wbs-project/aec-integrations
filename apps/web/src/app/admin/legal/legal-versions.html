@@ -148,6 +148,12 @@
       } @if (p.expedited_reason) {
       <dt [class]="dtClass" i18n="@@admin.legal.field.expedited">Expedited because</dt>
       <dd [class]="c.pairValue">{{ expeditedLabel(p.expedited_reason) }}</dd>
+      } @if (p.short_window_reason === 'first_version') {
+      <!-- AECI-2478: why a first version took effect inside 30 days. Never "expedited". -->
+      <dt [class]="dtClass" i18n="@@admin.legal.field.shortWindow">Less than 30 days because</dt>
+      <dd [class]="c.pairValue" i18n="@@admin.legal.field.shortWindowFirst">
+        It is the first version of this document
+      </dd>
       }
       <dt [class]="dtClass" i18n="@@admin.legal.field.publishedAt">Published</dt>
       <dd [class]="c.pairValue">
@@ -355,12 +361,25 @@
     </div>
     } @else {
     <form method="dialog" novalidate [class]="c.form" (aecSubmit)="openPublish(entry)">
-      @if (isPolicy(entry.document)) {
+      <!-- AECI-2478 (ruling 97): the notice window. A document's first version needs only a
+           future date; every later version needs 30 days. The API decides which from data. -->
+      @if (entry.first_version) {
+      <p data-testid="legal-window-notice" [class]="c.caption" i18n="@@admin.legal.window.first">
+        This is the first version of the {{ documentTitle(entry.document) }} to be published. It
+        only needs an effective date in the future, so it may take effect sooner than 30 days after
+        you publish it. Every later version needs at least 30 days.
+      </p>
+      } @else {
+      <p data-testid="legal-window-notice" [class]="c.caption" i18n="@@admin.legal.window.later">
+        An earlier version of the {{ documentTitle(entry.document) }} was already published, so this
+        version must take effect at least 30 days after you publish it.
+      </p>
+      } @if (isPolicy(entry.document)) {
       <!-- AECI-1969 (ruling 54): no material question. Every policy version is emailed. -->
       <p data-testid="legal-policy-notice" [class]="c.caption" i18n="@@admin.legal.policy.notice">
         The Vendor Terms include this policy, so every version is a material change. Publishing
-        emails every claimed company at least 30 days before it takes effect. A company the email
-        does not reach stays on the version it accepted.
+        emails every claimed company before it takes effect. A company the email does not reach
+        stays on the version it accepted.
       </p>
       } @else if (!asksMaterial(entry.document)) {
       <!-- AECI-1977 (ruling 62): no material question. Every agreement version is emailed. -->
@@ -370,7 +389,7 @@
         i18n="@@admin.legal.agreement.notice"
       >
         This agreement promises an email for every new version, so every version is a material
-        change. Publishing emails every affected company at least 30 days before it takes effect.
+        change. Publishing emails every affected company before it takes effect.
       </p>
       } @else {
       <fieldset [class]="c.fieldset">
@@ -383,8 +402,8 @@
           [class]="c.hint"
           i18n="@@admin.legal.material.hintAccounts"
         >
-          A material change is summarised for every account holder and emailed at least 30 days
-          before it takes effect.
+          A material change is summarised for every account holder and emailed before it takes
+          effect.
         </p>
         } @else {
         <p
@@ -392,8 +411,8 @@
           [class]="c.hint"
           i18n="@@admin.legal.material.hint"
         >
-          A material change is summarised for every affected company and announced at least 30 days
-          before it takes effect.
+          A material change is summarised for every affected company and announced before it takes
+          effect.
         </p>
         }
         <div [class]="c.choices">
@@ -556,7 +575,8 @@
         }
       </div>
 
-      @if (mayExpedite(entry.document)) {
+      <!-- AECI-2478: a first version is never expedited, so its card does not ask. -->
+      @if (mayExpedite(entry.document) && !entry.first_version) {
       <div [class]="c.field">
         <aec-select
           i18n-label="@@admin.legal.expedited.label"
@@ -744,12 +764,19 @@
           <p data-testid="legal-dialog-acceptance" i18n="@@admin.legal.dialog.acceptNo">
             You said it does not need acceptance, so no one will be asked to accept it.
           </p>
-          } @if (mayExpedite(p.document) && draft(p.document).expedited === 'law') {
+          } @if (p.first_version) {
+          <p data-testid="legal-dialog-first" i18n="@@admin.legal.dialog.first">
+            This is the first version of the {{ documentTitle(p.document) }} to be published, so it
+            does not need 30 days' notice. It is never recorded as expedited.
+          </p>
+          } @if (mayExpedite(p.document) && !p.first_version && draft(p.document).expedited ===
+          'law') {
           <p i18n="@@admin.legal.dialog.expeditedLaw">
             You gave an expedited reason: the law requires the change. It is recorded only if the
             version takes effect less than 30 days from now.
           </p>
-          } @if (mayExpedite(p.document) && draft(p.document).expedited === 'error') {
+          } @if (mayExpedite(p.document) && !p.first_version && draft(p.document).expedited ===
+          'error') {
           <p i18n="@@admin.legal.dialog.expeditedError">
             You gave an expedited reason: it corrects an error. It is recorded only if the version
             takes effect less than 30 days from now.

@@ -12,9 +12,9 @@ import { AdminLitigationHolds } from '../../admin/legal/litigation-holds';
 
 /**
  * AECI-1638: the "Litigation holds" section of `/admin/legal`, fed synthetic holds through
- * a component-provided fake of {@link AdminLegalApi}, so the open card, the release form,
- * the place form and the released list can be reviewed and axe-scanned without an admin
- * session (the real route is behind the SSR admin gate).
+ * a component-provided fake of {@link AdminLegalApi}, so the open card, the released list
+ * and (AECI-2483) the place and release dialogs can be reviewed and axe-scanned without an
+ * admin session (the real route is behind the SSR admin gate).
  *
  * Dev-only, like every `/preview` route: blocked on the public tiers by the SSR Worker
  * (`isPreviewPath`). Writes resolve locally and change nothing.

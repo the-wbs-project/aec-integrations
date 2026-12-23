@@ -11,7 +11,7 @@ import type { SharedIntegrationItem } from '@aeci/shared';
 /**
  * The "Through {platform}" lane's layout (AECI-2344, AECI-2407, `STAGE_1_5_SPEC.md`
  * §14.10). Its own module, apart from `connector-lane-grouping.ts`, because the product
- * detail resolver imports that module eagerly and only the lazy product page needs this.
+ * detail resolver imports that module and only the lazy product page needs this.
  * The grouping itself is the section's own: nothing here sorts.
  */
 

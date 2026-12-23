@@ -45,6 +45,7 @@ export type ScheduledJob =
   | 'acceptance_chain'
   | 'legal_retention'
   | 'search_ingest'
+  | 'search_console_pages'
   | 'd1_insights'
   | 'link_check';
 
@@ -85,6 +86,26 @@ export type ScheduledJobMessage = {
     day: string;
     /** `YYYY-MM-DD`, the last day of the range, inclusive. */
     through: string;
+  };
+  /** Present only on a CHAINED `search_console_pages` backfill message (AECI-936).
+   *  The cron's weekly message has none. Each backfill message pulls one chunk and
+   *  re-sends the next with this cursor. The cursor only skips days and windows
+   *  this run already tried: the `search_console_pulls` and
+   *  `search_console_window_pulls` ledgers decide what is missing, so a message
+   *  with no cursor starts at the oldest missing day. */
+  searchConsolePages?: {
+    runId: string;
+    /** Chained messages so far in this run, 1 for the first backfill message. */
+    chunk: number;
+    daysAfter: string | null;
+    windowsAfter: string | null;
+    /** Present only on an operator re-pull (`ops:search-console-repull`): the
+     *  ranges to pull again, ledgered or not. Every chained message carries it.
+     *  A null bound is the floor, or the newest weekly day. */
+    repull?: {
+      days: { from: string | null; through: string | null } | null;
+      windows: { from: string | null; through: string | null } | null;
+    };
   };
 };
 
@@ -335,6 +356,13 @@ export type Env = {
    */
   LEGAL_PUBLISH_ENABLED?: string;
   /**
+   * `"true"` turns on the admin MCP server and its OAuth sign-in (AECI-2574,
+   * `lib/admin-mcp/`). Anything else, or absent, is off: every MCP, OAuth and
+   * `/.well-known/oauth-*` path answers `404 NOT_FOUND`. `"true"` on local and
+   * production only (Chris, 2026-12-17). Read only through `adminMcpEnabled`.
+   */
+  ADMIN_MCP_ENABLED?: string;
+  /**
    * `"true"` lets the daily vendor claim nudge send (AECI-1305, ruling 2026-10-31).
    * Anything else, or unset, makes the job return `skipped` (`disabled`) before it reads
    * anything. `"false"` on production until Chris turns it on. Every gate in
@@ -349,9 +377,9 @@ export type Env = {
    * UPDATE, AECI-1713), and tells the `browser_evidence_coverage` data-quality check to
    * run (AECI-1715). The browser's half is the SSR Worker's var of the same name
    * (`apps/web/wrangler.jsonc`, AECI-1714), which the API cannot read. Anything else, or
-   * unset, writes nothing and reports the check skipped. `"true"` on local, staging and
-   * demo, `"false"` on production until Privacy Policy 1.1 is in force. Flip it in the
-   * same change as the web var. Read by `browserEvidenceEnabled` (`routes/page-views.ts`)
+   * unset, writes nothing and reports the check skipped. `"true"` on all four tiers.
+   * Production turned on once Privacy Policy 1.2 was in force (AECI-1715). Change it
+   * only in the same change as the web var. Read by `browserEvidenceEnabled` (`routes/page-views.ts`)
    * and `browserEvidenceCaptureEnabled` (`lib/data-quality.ts`).
    * `wrangler-browser-evidence.spec.ts` pins the four blocks.
    */
@@ -397,6 +425,13 @@ export type Env = {
    * this key (`routes/taxonomy.ts`).
    */
   TAXONOMY_KV?: KVNamespace;
+  /**
+   * The admin MCP server's OAuth store (AECI-2574): registered clients, grants, tokens
+   * and consent handles, all written by `@cloudflare/workers-oauth-provider`. Bound
+   * only where `ADMIN_MCP_ENABLED` is `"true"`. With the flag on and this unbound,
+   * every admin MCP path answers `503`.
+   */
+  OAUTH_KV?: KVNamespace;
   /**
    * Cloudflare native Workers Rate Limiting bindings (ADR 0026). The in-Worker
    * layer BENEATH the zone's two WAF rate-limit rules (`docs/waf-rate-limits.md`
@@ -504,6 +539,18 @@ export type Env = {
    * and `aeci.indexnow.batch` stops, which the liveness sweep reports.
    */
   INDEXNOW_RUNNER_TOKEN?: string;
+  /**
+   * Bearer token gating `POST /api/internal/outbound-clicks/day` (AECI-940), the route
+   * the daily outbound-click export posts PostHog's click totals to
+   * (`.github/workflows/outbound-clicks-export.yml`). Compared constant-time in
+   * `lib/review-auth.ts`. **Production only**: the export reads the production PostHog
+   * project, and staging and demo sit behind Cloudflare Access. `promote-to-prod.yml`
+   * pushes it from the `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` GitHub secret,
+   * recommended rather than required. Absent → the route answers 401 (fail-closed),
+   * the export goes red, and the `outbound_clicks_stale` data-quality check fires.
+   * Never a PostHog key: ADR 0024 keeps those out of every Worker.
+   */
+  OUTBOUND_CLICKS_INGEST_TOKEN?: string;
   /**
    * Canonical public site origin (no trailing slash, e.g. `https://www.aecintegrations.com`),
    * SHARED by two features: the absolute URLs submitted to IndexNow on promote
@@ -818,7 +865,8 @@ export type Env = {
   /**
    * The site exactly as Bing Webmaster Tools registered it, e.g.
    * `https://www.aecintegrations.com/` (AECI-821). A plain per-env var, not a secret.
-   * Unset on every tier until the operator reads it from BWT. Unset, or naming any
+   * Set on production only (AECI-936, read from BWT by Chris on 2026-12-16), where the
+   * `BWT_API_KEY` secret is. Staging, demo and local leave it unset. Unset, or naming any
    * host but `www.aecintegrations.com`, the Bing lane is `skipped` (`no_site_url`,
    * `site_url_not_www`), because every `search.bing.www.*` key names the `www.` host.
    * The key travels in the query string. AECI-2075 showed `redact_query_string` keeps
@@ -844,6 +892,12 @@ export type Env = {
    * metric and the log line each sender emits are the backstop (§6.2).
    */
   SUPPORT_EMAIL?: string;
+  /**
+   * Who gets the Monday weekly digest (AECI-2532): Chris and Bill. A comma-separated
+   * list, read by `parseRecipients`. Production only, like the daily digest. Absent →
+   * the weekly send is a `skipped` no-op, and the daily digest is unaffected.
+   */
+  WEEKLY_DIGEST_TO?: string;
   /**
    * Resend API key — the single transactional-email secret for the API Worker.
    * Powers BOTH the §11.1 transactional templates (AECI-240 / Phase 7.5 — review

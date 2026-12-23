@@ -1,5 +1,13 @@
 import { DatePipe } from '@angular/common';
-import { Component, afterNextRender, computed, effect, inject, signal } from '@angular/core';
+import {
+  Component,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -8,6 +16,7 @@ import {
   PAIR_SURFACE_COUNT_KEYS,
   type AdminAuditRow,
   type AdminConnectorCatalogDetail,
+  type AdminConnectorMapping,
   type AdminConnectorCounts,
   type AdminConnectorEvidencedPairRow,
   type AdminConnectorReachablePairRow,
@@ -22,6 +31,12 @@ import { AecButton } from '../../shared/button/button';
 import { Chip } from '../../shared/chip/chip';
 import { FIELD_INPUT_CLASS } from '../../shared/form-field/form-field-classes';
 import { AecIcon } from '../../shared/icon/icon';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  injectRefocus,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
@@ -79,6 +94,8 @@ type StubState =
 @Component({
   selector: 'aec-connector-detail',
   imports: [
+    AdminDialogBody,
+    AdminFormDialog,
     AecButton,
     AecFormSubmit,
     AecIcon,
@@ -99,6 +116,8 @@ export class ConnectorDetail {
   private readonly api = inject(AdminConnectorsApi);
   private readonly route = inject(ActivatedRoute);
   private readonly breadcrumbs = inject(AdminBreadcrumbStore);
+  private readonly refocus = injectRefocus();
+  private readonly mappingDialog = viewChild.required(AdminFormDialog);
 
   // AECI-2125: the console recipe.
   protected readonly t = CONSOLE_TABLE;
@@ -268,6 +287,34 @@ export class ConnectorDetail {
    * overwrite the edit, so the control is not rendered at all.
    */
   protected readonly mappingsEditable = computed(() => this.catalog()?.managed_by === 'vendor');
+
+  /** AECI-2549: the mapping the Edit dialog shows, and its listing's label. A
+   *  snapshot taken in the opener's click, kept until `(closed)`, so a refilter or
+   *  the saved row replacing it cannot swap the form under the operator. */
+  protected readonly mappingEdit = signal<{
+    mapping: AdminConnectorMapping;
+    listing: string;
+  } | null>(null);
+  /** The open mapping's PATCH is in flight: the dialog cannot be dismissed. */
+  protected readonly mappingBusy = signal(false);
+
+  /** A mapping row's Edit: open the dialog. Runs in the click, never an effect. */
+  protected openMappingEdit(mapping: AdminConnectorMapping, listing: string): void {
+    this.mappingBusy.set(false);
+    this.mappingEdit.set({ mapping, listing });
+    this.mappingDialog().open();
+  }
+
+  /** The dialog has closed, so the page is visible again (AECI-2126): the region
+   *  says what the save did. Focus returns to Edit through the CDK. The saved row
+   *  keeps its id, so Edit survives the swap; `refocus` covers a re-rendered one. */
+  protected onMappingDialogClosed(result: AdminFormDialogResult): void {
+    const open = this.mappingEdit();
+    this.mappingEdit.set(null);
+    this.mappingBusy.set(false);
+    if (result.message) this.liveMessage.set(result.message);
+    if (open) this.refocus([`map-${open.mapping.id}-edit`]);
+  }
 
   /**
    * The PATCH returns the committed row, so it replaces the one in the table with

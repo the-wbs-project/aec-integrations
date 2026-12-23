@@ -468,8 +468,10 @@ function vendorEditableData(v: PromoteVendor): Record<string, unknown> {
     facebookUrl: v.facebookUrl,
     instagramUrl: v.instagramUrl,
     youtubeUrl: v.youtubeUrl,
-    crunchbaseUrl: v.crunchbaseUrl,
     wikiUrl: v.wikiUrl,
+    // `crunchbaseUrl` is deliberately NOT here (AECI-2513). Crunchbase is not a source we
+    // carry, so the column is retired and a later migration drops it. The payload field
+    // is still accepted and ignored, so the review app needs no lockstep deploy.
     // `sourceUrl` is deliberately NOT here (AECI-533). The review app authors it for its
     // own research, and nothing in this app read the D1 copy. The payload field is still
     // accepted and ignored (`REVIEW_APP_PROMOTE_API.md` §3.2), so the review app needs no

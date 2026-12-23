@@ -15,6 +15,12 @@ export interface StackRowMatches {
   readonly bySlug: Signal<ReadonlyMap<string, readonly StackMatch[]> | null>;
   /** Whole stack or one group, for the row's wording. */
   readonly scope: Signal<StackFilterScope>;
+  /**
+   * The slugs of the rows the reader saved, for the "In your stack" mark, or `null`
+   * while the list is not loaded (signed out, off, during SSR). With the filter on or
+   * off (mock-up 5a, AECI-2509).
+   */
+  readonly savedSlugs: Signal<ReadonlySet<string> | null>;
 }
 
 /**
@@ -55,5 +61,15 @@ export function createStackRowMatches(
     return out;
   });
 
-  return { bySlug, scope: filter.scope };
+  const savedSlugs = computed<ReadonlySet<string> | null>(() => {
+    const saved = filter.savedProductIds();
+    if (saved === null) return null;
+    return new Set(
+      items()
+        .filter((row) => saved.has(row.id))
+        .map((row) => row.slug),
+    );
+  });
+
+  return { bySlug, scope: filter.scope, savedSlugs };
 }

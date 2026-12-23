@@ -6,6 +6,7 @@ import { AecCard, CARD_GRID_CLASS } from '../shared/card/card';
 import type { ProductListItem, StackMatch } from '@aeci/shared';
 
 import { StackMatchList } from '../account/stack/stack-match-list';
+import { StackSavedMark } from '../account/stack/stack-saved-mark';
 import type { StackFilterScope } from '../analytics/analytics';
 
 import { RatingSummary } from '../reviews/rating-summary';
@@ -47,12 +48,13 @@ export type ProductCardGridColumns = 1 | 2 | 3;
     IntegrationStat,
     RatingSummary,
     StackMatchList,
+    StackSavedMark,
   ],
   template: `
     <ul role="list" [class]="gridClass" [attr.data-columns]="columns()">
       @if (featured(); as product) {
         <li class="group/card md:col-span-2">
-          <div aecCard interactive tone="warm" class="flex h-full w-full flex-col gap-4 p-8">
+          <div aecCard interactive tone="warm" [class]="'flex h-full w-full flex-col gap-4 p-8'">
             <div class="flex items-start justify-between gap-4">
               <aec-logo-or-initial
                 [claimStatus]="'server-filtered'"
@@ -90,6 +92,10 @@ export type ProductCardGridColumns = 1 | 2 | 3;
                   <span i18n="@@products.grid.vendor.none">Independent</span>
                 }
               </p>
+              <!-- AECI-2509: the reader saved it (mock-up 5a). Post-hydration only. -->
+              @if (stackSaved()?.has(product.slug)) {
+                <aec-stack-saved-mark class="mt-2" />
+              }
             </div>
             <!-- Role chip row: rendered only for connector / hybrid. RoleBadge
                  renders nothing for an application, and an empty row would still
@@ -121,7 +127,7 @@ export type ProductCardGridColumns = 1 | 2 | 3;
 
       @for (product of rest(); track product.id) {
         <li class="group/card">
-          <div aecCard interactive class="flex h-full w-full flex-col gap-4 p-6">
+          <div aecCard interactive [class]="'flex h-full w-full flex-col gap-4 p-6'">
             <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <aec-logo-or-initial
                 [claimStatus]="'server-filtered'"
@@ -151,6 +157,10 @@ export type ProductCardGridColumns = 1 | 2 | 3;
                   <span i18n="@@products.grid.vendor.none">Independent</span>
                 }
               </p>
+              <!-- AECI-2509: the reader saved it (mock-up 5a). Post-hydration only. -->
+              @if (stackSaved()?.has(product.slug)) {
+                <aec-stack-saved-mark class="mt-2" />
+              }
             </div>
             <!-- Role chip row: connector / hybrid only (see the featured card). -->
             @if (product.product_role !== 'application') {
@@ -209,6 +219,11 @@ export class ProductCardGrid {
   readonly stackMatches = input<ReadonlyMap<string, readonly StackMatch[]> | null>(null);
   /** Whole stack or one group, for the match count's wording. */
   readonly stackScope = input<StackFilterScope>('stack');
+  /**
+   * AECI-2509 — the slugs of the rows the reader saved, for the "In your stack" mark,
+   * from `createStackRowMatches`. `null`, the default, marks nothing.
+   */
+  readonly stackSaved = input<ReadonlySet<string> | null>(null);
 
   protected readonly featured = computed<ProductListItem | null>(() =>
     this.featuredLead() ? (this.products()[0] ?? null) : null,

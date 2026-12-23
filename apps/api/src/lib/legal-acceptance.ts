@@ -22,9 +22,9 @@
  *
  * ── THE INVARIANT: NOTHING IN FORCE, NOTHING PENDING ─────────────────────────────
  * While no version of an agreement is in force, nothing is pending for it, in either
- * mode, for any seat. Today every entry of the map is `null` and the manifest of
- * upcoming versions is empty, so `legal_versions` holds nothing either: the screen never
- * shows and the write guard never blocks. `legal-acceptance.spec.ts` pins this. A bug
+ * mode, for any seat: the screen never shows and the write guard never blocks. Since
+ * December 16, 2026 Vendor Terms 1.5 and Managed Plan Agreement 1.2 are in force
+ * (AECI-2479). `legal-acceptance.spec.ts` pins the invariant on the pre-launch maps. A bug
  * here would lock every vendor out of the portal.
  *
  * ── WHAT COUNTS AS ACCEPTED ──────────────────────────────────────────────────────

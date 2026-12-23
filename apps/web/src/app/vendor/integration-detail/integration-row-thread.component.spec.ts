@@ -171,7 +171,7 @@ describe('the message list', () => {
       expect.stringContaining('Procore Technologies · Oct 1, 2026 Message 1'),
       expect.stringContaining('Autodesk · Oct 2, 2026 Ours, still live'),
     ]);
-    expect(text(fixture)).toContain('Conversation with Procore Technologies');
+    expect(text(fixture)).toContain('Discussion with Procore Technologies');
   });
 
   it('shows "Message deleted" in place of a soft-deleted message', async () => {
@@ -209,11 +209,11 @@ describe('the composer', () => {
   it('carries the warning and describes the textarea with it', async () => {
     const { fixture } = await mount(makeApi(thread()));
     expect(text(fixture)).toContain(
-      'Only Procore Technologies and AEC Integrations can read this conversation. It is not confidential from either of them.',
+      'Only Procore Technologies and AEC Integrations can read this discussion. It is not confidential from either of them.',
     );
     const ids = composer(fixture)!.getAttribute('aria-describedby')!.split(' ');
     expect(ids.map((id) => el(fixture).querySelector(`#${id}`)?.textContent?.trim())).toEqual([
-      'Only Procore Technologies and AEC Integrations can read this conversation. It is not confidential from either of them.',
+      'Only Procore Technologies and AEC Integrations can read this discussion. It is not confidential from either of them.',
       '0 of 2000 characters',
     ]);
   });
@@ -222,9 +222,9 @@ describe('the composer', () => {
     // A co-owned endpoint: the first post stamps Summit BIM, whatever the page lists.
     const summit = { id: uuid(3), name: 'Summit BIM' };
     const { fixture } = await mount(makeApi(null, summit));
-    expect(text(fixture)).toContain('Conversation with Summit BIM');
+    expect(text(fixture)).toContain('Discussion with Summit BIM');
     expect(text(fixture)).toContain(
-      'Only Summit BIM and AEC Integrations can read this conversation.',
+      'Only Summit BIM and AEC Integrations can read this discussion.',
     );
     expect(text(fixture)).toContain('Message to Summit BIM');
     expect(text(fixture)).not.toContain('Procore Technologies');
@@ -248,7 +248,7 @@ describe('the composer', () => {
     await settle(fixture);
     expect(api.getThread).toHaveBeenCalledTimes(2);
     expect(text(fixture)).toContain(
-      'Only Procore Technologies and AEC Integrations can read this conversation. It is not confidential from either of them.',
+      'Only Procore Technologies and AEC Integrations can read this discussion. It is not confidential from either of them.',
     );
   });
 
@@ -348,7 +348,7 @@ describe('Ask AEC Integrations', () => {
     expect(api.requestThreadHelp).toHaveBeenCalledWith(CLAIM);
     expect(el(fixture).querySelector(testid('thread-help'))).toBeNull();
     expect(text(fixture)).toContain(
-      'AEC Integrations was asked to look at this conversation on Oct 3, 2026.',
+      'AEC Integrations was asked to look at this discussion on Oct 3, 2026.',
     );
   });
 
@@ -390,13 +390,13 @@ describe('a closed thread', () => {
     await settle(fixture);
     expect(api.getThread).toHaveBeenCalledTimes(2);
     expect(composer(fixture)).toBeNull();
-    expect(text(fixture)).toContain('This conversation closed. It is read-only now.');
+    expect(text(fixture)).toContain('This discussion closed. It is read-only now.');
   });
 });
 
 describe('counsel gates (AECI-1616, §15.17)', () => {
   const WARNING =
-    'Only Procore Technologies and AEC Integrations can read this conversation. It is not confidential from either of them.';
+    'Only Procore Technologies and AEC Integrations can read this discussion. It is not confidential from either of them.';
   const ack = (f: ComponentFixture<unknown>) => el(f).querySelector(testid('thread-ack'));
   const check = (f: ComponentFixture<unknown>) =>
     el(f).querySelector<HTMLInputElement>(testid('thread-ack-check'))!;
@@ -562,17 +562,17 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
     expect(api.getThread).not.toHaveBeenCalled();
     expect(text(fixture)).toContain('Message 1');
     expect(text(fixture)).toContain('closed when this row was removed from the directory');
-    expect(text(fixture)).toContain('Conversation with Procore Technologies');
+    expect(text(fixture)).toContain('Discussion with Procore Technologies');
     // The counsel warning sits on the by-id page too (AECI-1616).
     expect(el(fixture).querySelector(testid('thread-warning'))?.textContent).toContain(
-      'Only Procore Technologies and AEC Integrations can read this conversation.',
+      'Only Procore Technologies and AEC Integrations can read this discussion.',
     );
     expect(composer(fixture)).toBeNull();
     expect(el(fixture).querySelector(testid('thread-help'))).toBeNull();
     expect(el(fixture).querySelector('[data-testid^="thread-delete-"]')).toBeNull();
     expect(loaded).toHaveBeenCalledWith(expect.objectContaining({ claim_id: null }));
     // Under the page's h2, so an h3 (AECI-1548).
-    expect(el(fixture).querySelector('h3')?.textContent).toContain('Conversation with');
+    expect(el(fixture).querySelector('h3')?.textContent).toContain('Discussion with');
   });
 
   it('stays read-only on an open thread the server says the caller cannot write', async () => {
@@ -588,7 +588,7 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
     const { fixture } = await mountById(writable());
     expect(composer(fixture)).not.toBeNull();
     expect(text(fixture)).toContain(
-      'Only Procore Technologies and AEC Integrations can read this conversation. It is not confidential from either of them.',
+      'Only Procore Technologies and AEC Integrations can read this discussion. It is not confidential from either of them.',
     );
     expect(el(fixture).querySelector(testid('thread-help'))).not.toBeNull();
     expect(el(fixture).querySelector(testid(`thread-delete-${uuid(62)}`))).not.toBeNull();
@@ -619,9 +619,9 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
   it('shows a not-found sentence on a 404, with no retry', async () => {
     const { fixture, missing } = await mountById(apiError(404, 'NOT_FOUND'));
     expect(el(fixture).querySelector(testid('thread-missing'))?.textContent).toContain(
-      'This conversation was not found.',
+      'This discussion was not found.',
     );
-    expect(text(fixture)).not.toContain('Could not load the conversation');
+    expect(text(fixture)).not.toContain('Could not load the discussion');
     expect(buttonNamed(fixture, 'Try again')).toBeUndefined();
     expect(el(fixture).querySelector('h3')).toBeNull();
     expect(missing).toHaveBeenCalledTimes(1);
@@ -629,13 +629,13 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
 
   it('still offers a retry when the by-id read fails for another reason', async () => {
     const { fixture } = await mountById(apiError(500, 'INTERNAL'));
-    expect(text(fixture)).toContain('Could not load the conversation');
+    expect(text(fixture)).toContain('Could not load the discussion');
     expect(buttonNamed(fixture, 'Try again')).toBeDefined();
   });
 
   it('names the other stamped company when the caller is vendor_b', async () => {
     const { fixture } = await mountById(detached({ vendor_a: PROCORE, vendor_b: OWN }));
-    expect(text(fixture)).toContain('Conversation with Procore Technologies');
+    expect(text(fixture)).toContain('Discussion with Procore Technologies');
   });
 
   it('is open straight away, with no summary row, and re-reads on a tick (AECI-1546)', async () => {
@@ -700,14 +700,14 @@ describe('closed until opened (AECI-1546)', () => {
     const api = makeApi(thread());
     const { fixture } = await mount(api, { open: false });
     expect(api.getThread).not.toHaveBeenCalled();
-    expect(text(fixture)).toContain('Conversation with Procore Technologies');
+    expect(text(fixture)).toContain('Discussion with Procore Technologies');
     expect(el(fixture).querySelector(testid('thread-summary'))?.textContent).toMatch(
       /2 messages\s*·\s*latest Oct 2, 2026/,
     );
     expect(el(fixture).querySelector('[data-testid^="thread-message-"]')).toBeNull();
     const toggle = el(fixture).querySelector<HTMLButtonElement>(testid('thread-toggle'))!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.textContent?.trim()).toBe('Show the conversation');
+    expect(toggle.textContent?.trim()).toBe('Show the discussion');
 
     toggle.click();
     await settle(fixture);

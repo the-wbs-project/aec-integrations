@@ -52,7 +52,7 @@
     } }
   </p>
   } @if (kind() === 'claim') {
-  <div aecCard nested class="p-4 sm:p-6" [class.mt-6]="variant() === 'page'">
+  <div aecCard nested [class]="'p-4 sm:p-6'" [class.mt-6]="variant() === 'page'">
     <p class="text-t-14 font-semibold text-(--text-primary)" i18n="@@requests.sent.next.heading">
       What happens next
     </p>
@@ -104,7 +104,7 @@
   /></a>
   }
 
-  <div class="mt-6" [class.pb-6]="variant() === 'drawer'">
+  <div [class]="'mt-6'" [class.pb-6]="variant() === 'drawer'">
     @if (variant() === 'page') {
     <a aecButton variant="secondary" [routerLink]="backRouterLink()">
       <span aria-hidden="true" class="me-2 inline-block rtl:-scale-x-100">←</span>

@@ -108,10 +108,10 @@ const SORT_MODES_BY_KIND: Record<TaxonomyKind, readonly SortMode[]> = {
             (sortChange)="onSortChange($event)"
           />
 
-          <ul role="list" class="mt-6" [class]="gridClass">
+          <ul role="list" [class]="'mt-6 ' + gridClass">
             @for (term of terms(); track term.id) {
               <li class="group/card flex min-w-0">
-                <div aecCard interactive class="flex w-full flex-col p-6">
+                <div aecCard interactive [class]="'flex w-full flex-col p-6'">
                   <!-- One link, on the title, stretched over the card (the card
                        recipe). The size sits on the span, because the unlayered
                        h2 rule beats a size utility on the h2 itself. -->

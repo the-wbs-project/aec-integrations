@@ -34,6 +34,7 @@ import type {
   ModerateClaimResponse,
 } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminClaimsApi } from './admin-claims-api';
 import { ClaimQueue } from './claim-queue';
@@ -173,6 +174,49 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
   return btn as HTMLButtonElement;
 }
 
+/** AECI-2549: Reject opens the queue's dialog, rendered into the CDK overlay. */
+const rejectDialog = () =>
+  document.querySelector<HTMLElement>('[data-testid="claim-reject-dialog"]');
+
+async function render(fixture: { detectChanges(): void }): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await settle();
+  }
+}
+
+/** BrnDialog closes after its 100ms close delay. */
+async function afterClose(fixture: { detectChanges(): void }): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await render(fixture);
+}
+
+/** Press Reject (focused first, as a pointer does) and return the open dialog. */
+async function openReject(
+  fixture: { detectChanges(): void },
+  card: HTMLElement,
+): Promise<HTMLElement> {
+  const reject = buttonByText(card, 'Reject');
+  reject.focus();
+  reject.click();
+  await render(fixture);
+  return rejectDialog()!;
+}
+
+/** Type the optional note, then confirm. */
+async function confirmReject(
+  fixture: { detectChanges(): void },
+  dialog: HTMLElement,
+  reason = '',
+): Promise<void> {
+  const area = dialog.querySelector('textarea')!;
+  area.value = reason;
+  area.dispatchEvent(new Event('input'));
+  fixture.detectChanges();
+  buttonByText(dialog, 'Confirm rejection').click();
+  await render(fixture);
+}
+
 /** Open the approve confirmation. AECI-1367: there is nothing to pick. */
 function openApprove(fixture: { detectChanges(): void }, card: HTMLElement): void {
   buttonByText(card, 'Grant vendor account').click();
@@ -181,7 +225,10 @@ function openApprove(fixture: { detectChanges(): void }, card: HTMLElement): voi
 
 describe('ClaimQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   it('loads the open queue and renders each claim in full', async () => {
     const { el, api } = await setup(
@@ -826,32 +873,78 @@ describe('ClaimQueue', () => {
     const api = makeApiMock([makeClaim({ id: 'c1', status: 'in_review' })]);
     const { el, fixture, store } = await setup(api);
     store.seed({ claims: 3 });
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Procore'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    await confirmReject(fixture, await openReject(fixture, cardFor(el, 'Procore')));
+    await afterClose(fixture);
     expect(api.moderate).toHaveBeenCalledWith('c1', { action: 'reject' });
     expect(store.pendingClaims()).toBe(3);
   });
 
-  it('rejects with an optional reason: passes the reason and drops the row', async () => {
+  it('rejects in a dialog named for the claim: passes the reason, closes, then drops the row', async () => {
     const api = makeApiMock([makeClaim({ id: 'c1' })]);
-    const { el, fixture } = await setup(api);
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    fixture.detectChanges();
-    const textarea = cardFor(el, 'Procore').querySelector('textarea') as HTMLTextAreaElement;
-    textarea.value = 'Not a real claim.';
-    textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Procore'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    const { el, fixture, store } = await setup(api);
+    store.seed({ claims: 3 });
+    const dialog = await openReject(fixture, cardFor(el, 'Procore'));
+    expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Reject claim');
+    expect(dialog.textContent).toContain('Claim on Procore by Sam Submitter');
+    await confirmReject(fixture, dialog, '  Not a real claim.  ');
     expect(api.moderate).toHaveBeenCalledWith('c1', {
       action: 'reject',
       reason: 'Not a real claim.',
     });
+    await afterClose(fixture);
+    expect(rejectDialog()).toBeNull();
     expect(el.querySelector(RECORD)).toBeNull();
+    expect(store.pendingClaims()).toBe(2);
+    // The page speaks once the dialog has closed (AECI-2126).
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Claim rejected.');
+  });
+
+  it('keeps the Reject dialog open while the PATCH runs: Cancel and Escape wait', async () => {
+    const api = makeApiMock([makeClaim({ id: 'c1' })]);
+    let resolve!: (value: ModerateClaimResponse) => void;
+    api.moderate.mockImplementationOnce(
+      () => new Promise<ModerateClaimResponse>((r) => (resolve = r)),
+    );
+    const { el, fixture } = await setup(api);
+    const dialog = await openReject(fixture, cardFor(el, 'Procore'));
+    buttonByText(dialog, 'Confirm rejection').click();
+    await render(fixture);
+    expect(dialog.getAttribute('aria-busy')).toBe('true');
+    expect(buttonByText(dialog, 'Rejecting…').disabled).toBe(true);
+    expect(buttonByText(dialog, 'Cancel').disabled).toBe(true);
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await afterClose(fixture);
+    expect(rejectDialog()).not.toBeNull();
+    resolve({
+      request: makeClaim({ id: 'c1', status: 'rejected' }),
+    } as unknown as ModerateClaimResponse);
+    await render(fixture);
+    await afterClose(fixture);
+    expect(rejectDialog()).toBeNull();
+    expect(el.querySelector(RECORD)).toBeNull();
+  });
+
+  it('keeps the dialog and the row on a refusal, with the message inside the dialog', async () => {
+    const api = makeApiMock([makeClaim({ id: 'c1' })]);
+    api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    const { el, fixture } = await setup(api);
+    const dialog = await openReject(fixture, cardFor(el, 'Procore'));
+    await confirmReject(fixture, dialog);
+    await afterClose(fixture);
+    expect(rejectDialog()).not.toBeNull();
+    expect(rejectDialog()!.querySelector('[role="alert"]')?.id).toBe('claim-c1-reject-failed');
+    expect(buttonByText(rejectDialog()!, 'Confirm rejection').disabled).toBe(false);
+    expect(el.querySelector(RECORD)).not.toBeNull();
+  });
+
+  it('Cancel closes the Reject dialog and returns focus to Reject', async () => {
+    const { el, fixture, api } = await setup(makeApiMock([makeClaim({ id: 'c1' })]));
+    const dialog = await openReject(fixture, cardFor(el, 'Procore'));
+    buttonByText(dialog, 'Cancel').click();
+    await afterClose(fixture);
+    expect(rejectDialog()).toBeNull();
+    expect(api.moderate).not.toHaveBeenCalled();
+    expect(document.activeElement?.id).toBe('claim-c1-reject');
   });
 
   it('keeps the row and shows the conflict message on a 409', async () => {
@@ -901,16 +994,14 @@ describe('ClaimQueue', () => {
     );
   });
 
-  it('drops the row on a 422 (already moderated) without decrementing', async () => {
+  it('closes the dialog and drops the row on a 422 (already moderated) without decrementing', async () => {
     const api = makeApiMock([makeClaim({ id: 'c1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 422 }));
     const { el, fixture, store } = await setup(api);
     store.seed({ claims: 3 });
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Procore'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    await confirmReject(fixture, await openReject(fixture, cardFor(el, 'Procore')));
+    await afterClose(fixture);
+    expect(rejectDialog()).toBeNull();
     expect(el.querySelector(RECORD)).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('already moderated');
     // The admin who raced us already decremented.
@@ -953,7 +1044,10 @@ describe('ClaimQueue', () => {
     const api = makeApiMock([makeClaim({ id: 'c1' })]);
     api.listClaims.mockRejectedValueOnce(new Error('boom'));
     const { el, fixture } = await setup(api);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load the claim-review queue. Your session may have expired.",
+    );
     buttonByText(el, 'Try again').click();
     await settle();
     fixture.detectChanges();
@@ -1066,18 +1160,14 @@ describe('ClaimQueue', () => {
       expect(described(buttonByText(card, 'Confirm grant'))).toEqual(['Procore']);
     });
 
-    it('moves focus into a form on open, and back to its opener on Escape', async () => {
+    it("opens the Reject dialog on its title, and Grant's inline confirm on its sentence", async () => {
       const { el, fixture } = await setup(makeApiMock([makeClaim({ id: 'c1' })]));
       const card = cardFor(el, 'Procore');
-      buttonByText(card, 'Reject').click();
-      fixture.detectChanges();
-      await fixture.whenStable();
-      expect(document.activeElement?.id).toBe('claim-reason-c1');
-      card.querySelector('form')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      fixture.detectChanges();
-      await fixture.whenStable();
+      const dialog = await openReject(fixture, card);
+      expect(document.activeElement).toBe(dialog.querySelector('h2'));
       expect(card.querySelector('form')).toBeNull();
-      expect(document.activeElement?.id).toBe('claim-c1-reject');
+      buttonByText(dialog, 'Cancel').click();
+      await afterClose(fixture);
 
       openApprove(fixture, card);
       await fixture.whenStable();

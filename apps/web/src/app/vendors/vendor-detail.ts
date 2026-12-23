@@ -136,7 +136,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
         <!-- The Forest hero (AECI-1797, mock-up 11). The band renders the page's only h1,
              the vendor name. No picture on the right (ruling 2, 2026-11-16). -->
         <aec-hero-band slot="hero">
-          <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" />
+          <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" [truncate]="true" />
 
           <div heroKicker class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p
@@ -272,7 +272,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
           two cells.
         -->
         <div slot="metadata" data-testid="vendor-facts">
-          <div aecCard class="overflow-hidden">
+          <div aecCard [class]="'overflow-hidden'">
             <div [class]="factsGridClass()">
               <section
                 aria-labelledby="vendor-stats-title"
@@ -315,7 +315,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
 
               @if (hasCompanyFacts()) {
                 <aec-company-facts
-                  class="min-w-0 border-t p-6 md:border-t-0 md:border-s"
+                  [class]="'min-w-0 border-t p-6 md:border-t-0 md:border-s'"
                   [facts]="v.company_facts"
                   [underReview]="v.under_review ?? []"
                 />

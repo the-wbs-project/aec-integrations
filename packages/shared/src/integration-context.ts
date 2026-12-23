@@ -4,8 +4,11 @@
  * The pair page is a *query-time* grouping of the two products an integration
  * connects, served from `/products/:contextSlug/integrations/:otherSlug`. One
  * unordered pair has two possible URLs (viewed from either product); this module
- * is the single place that decides the **canonical** one and translates a
- * mechanism's stored direction into the context product's frame.
+ * is the single place that decides the **default** one and translates a
+ * mechanism's stored direction into the context product's frame. Since AECI-340
+ * (`STAGE_1_5_SPEC.md` §11.2) both URLs of a pair with an integration are
+ * indexable with a self-referential canonical; the default orientation is what
+ * an orientation-neutral link, the legacy 301 and the cache tag use.
  *
  * Pure + stateless so SSR, the 301 redirect, the sitemap, and the API mapper all
  * agree byte-for-byte. Slugs are already lowercased/ASCII-folded by `slug.ts`, so
@@ -20,21 +23,24 @@ import type { ContextDirection, IntegrationDirection } from './api/integrations'
 import type { AttestationSource, ClaimDirection } from './api/promote';
 
 /**
- * The canonical **context product** for a pair's default URL: the
- * alphabetically-first of the two slugs. Deterministic and symmetric —
- * `defaultIntegrationContext(a, b) === defaultIntegrationContext(b, a)` — so the
- * 301, the canonical `<link>`, and the sitemap always resolve one pair to one
- * indexable URL. (A pair of equal slugs is a caller error rejected upstream; we
- * still return a stable value.)
+ * The **context product** for a pair's default URL: the alphabetically-first of
+ * the two slugs. Deterministic and symmetric —
+ * `defaultIntegrationContext(a, b) === defaultIntegrationContext(b, a)` — so
+ * orientation-neutral link builders, the legacy `/integrations/:id` 301 and an
+ * empty pair's canonical always resolve one pair to one URL. It is NOT the only
+ * indexable URL: since AECI-340 (`STAGE_1_5_SPEC.md` §11.1(3), §11.2) both
+ * orientations of a pair with an integration are indexable and in the sitemap.
+ * (A pair of equal slugs is a caller error rejected upstream; we still return a
+ * stable value.)
  */
 export function defaultIntegrationContext(a: string, b: string): string {
   return a <= b ? a : b;
 }
 
 /**
- * The two slugs of a pair in canonical `[min, max]` order — the basis for the
- * orientation-independent `pair:{min}__{max}` cache tag and the sitemap dedupe
- * key, so both URL orientations map to the same tag / entry.
+ * The two slugs of a pair in `[min, max]` order — the basis for the
+ * orientation-independent `pair:{min}__{max}` cache tag and the sitemap's pair
+ * grouping, so both URL orientations map to the same tag (a purge hits both).
  */
 export function orderedPairSlugs(a: string, b: string): [string, string] {
   return a <= b ? [a, b] : [b, a];

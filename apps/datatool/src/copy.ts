@@ -66,12 +66,32 @@ const MAX_BATCH_STATEMENTS = 1000;
  * caller opts in (AECI-2408). `page_view_product_daily` is NOT here: the home page
  * reads it. Nor is `promote_jobs`: the promote ledger travels with the catalog rows
  * it recorded (AECI-571). Only `page_view_classifications` references another of
- * these (`page_views`), and nothing outside the list references one of them. */
+ * these (`page_views`), and nothing outside the list references one of them.
+ * `page_view_classification_days` (AECI-940) is the ledger of
+ * `page_view_classifications` and travels with it, so a copy never leaves ledger rows
+ * for days whose classifications it skipped.
+ * The five `search_console_*` tables (AECI-936) are search traffic logs: per-URL
+ * figures pulled from Google and Bing on production only, growing by one day per URL
+ * each week with no prune. They reference `products` and `vendors` with SET NULL,
+ * and nothing references them. The day ledger travels with the daily rows and the
+ * window ledger with the window rows, so a copy never claims a day or window was
+ * pulled when its rows were skipped.
+ * The two `outbound_click_*` tables (AECI-940) are the same kind: daily click totals
+ * posted from PostHog on production only, with their day ledger travelling beside them
+ * for the same reason. */
 export const LOG_TABLES: readonly string[] = [
+  'page_view_classification_days',
   'page_view_classifications',
   'page_views',
   'audit_log',
   'job_runs',
+  'outbound_click_daily',
+  'outbound_click_pulls',
+  'search_console_daily',
+  'search_console_pulls',
+  'search_console_query_windows',
+  'search_console_url_status',
+  'search_console_window_pulls',
 ];
 
 /**

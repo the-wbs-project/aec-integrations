@@ -83,7 +83,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('hides count-0 terms but keeps the active one', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?category_id=c-active');
+    await router.navigateByUrl('/products?category=c-active');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -130,7 +130,7 @@ describe('FacetSidebar (AECI-143)', () => {
     checkbox.dispatchEvent(new Event('change'));
     await settle();
 
-    expect(router.url).toBe('/products?page=1&category_id=c1');
+    expect(router.url).toBe('/products?page=1&category=c1');
     fixture.detectChanges();
     drain(httpMock);
     httpMock.verify();
@@ -140,7 +140,7 @@ describe('FacetSidebar (AECI-143)', () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
     // `c-m` already active; clicking sibling `c-a` must produce a SORTED list —
     // proving click order never forks the cache key.
-    await router.navigateByUrl('/products?category_id=c-m');
+    await router.navigateByUrl('/products?category=c-m');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -167,7 +167,7 @@ describe('FacetSidebar (AECI-143)', () => {
     // Sorted ('c-a,c-m'), not insertion order ('c-m,c-a'). Query-param ORDER in
     // the URL is incidental (the cache key sorts params); the CSV value is what
     // must be sorted.
-    expect(router.url).toBe('/products?category_id=c-a,c-m&page=1');
+    expect(router.url).toBe('/products?category=c-a,c-m&page=1');
     fixture.detectChanges();
     drain(httpMock);
     httpMock.verify();
@@ -175,7 +175,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('removes one term from a multi-selection, keeping the rest (AECI-223)', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?category_id=c-a,c-m');
+    await router.navigateByUrl('/products?category=c-a,c-m');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -199,7 +199,7 @@ describe('FacetSidebar (AECI-143)', () => {
     boxes[0]!.dispatchEvent(new Event('change')); // remove c-m
     await settle();
 
-    expect(router.url).toBe('/products?category_id=c-a&page=1');
+    expect(router.url).toBe('/products?category=c-a&page=1');
     fixture.detectChanges();
     drain(httpMock);
     httpMock.verify();
@@ -207,7 +207,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('toggles the last active term off, dropping the param entirely', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?category_id=c1');
+    await router.navigateByUrl('/products?category=c1');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -232,7 +232,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('clear filters removes every active cross-filter', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?category_id=c1&audience_id=a1');
+    await router.navigateByUrl('/products?category=c1&audience=a1');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -326,7 +326,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('mobile trigger shows a badge with the active cross-filter count', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?category_id=c1,c2&audience_id=a1');
+    await router.navigateByUrl('/products?category=c1,c2&audience=a1');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -408,7 +408,7 @@ describe('FacetSidebar (AECI-143)', () => {
 
   it('toggles a trade into a sorted trade_id CSV', async () => {
     const { httpMock, router } = createIndexSetup(FacetSidebarHost, 'products');
-    await router.navigateByUrl('/products?trade_id=t-zzz');
+    await router.navigateByUrl('/products?trade=t-zzz');
     const fixture = TestBed.createComponent(FacetSidebarHost);
     fixture.detectChanges();
 
@@ -429,7 +429,7 @@ describe('FacetSidebar (AECI-143)', () => {
     await settle();
 
     // Sorted CSV regardless of click order — keeps the edge cache key stable.
-    expect(router.url).toContain('trade_id=t-aaa,t-zzz');
+    expect(router.url).toContain('trade=t-aaa,t-zzz');
 
     fixture.detectChanges();
     drain(httpMock);
@@ -591,7 +591,7 @@ describe('FacetSidebar, mock-up 10 shell (AECI-1793)', () => {
   });
 
   it('names the active count in the trigger, not only in the badge', async () => {
-    const { httpMock, root } = await render('/products?category_id=c1,c2');
+    const { httpMock, root } = await render('/products?category=c1,c2');
     const trigger = root.querySelector('button[aria-controls="aec-facet-panel"]')!;
     expect(trigger.querySelector('.sr-only')?.textContent?.trim()).toBe(', 2 active');
     expect(trigger.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe('2');
@@ -605,7 +605,7 @@ describe('FacetSidebar, mock-up 10 shell (AECI-1793)', () => {
     first.httpMock.verify();
 
     TestBed.resetTestingModule();
-    const { httpMock, root } = await render('/products?category_id=c1');
+    const { httpMock, root } = await render('/products?category=c1');
     const clear = [...root.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Clear filters'),
     )!;
@@ -724,7 +724,7 @@ describe('FacetSidebar — Connector type (AECI-1662)', () => {
 
   it('counts the kind in the active badge, and Clear filters clears it', async () => {
     const { httpMock, router, root } = await render(
-      '/products?category_id=c1&connector_kind=integration_platform,sync_service',
+      '/products?category=c1&connector_kind=integration_platform,sync_service',
     );
     const trigger = root.querySelector('button[aria-controls="aec-facet-panel"]')!;
     expect(trigger.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe('3');

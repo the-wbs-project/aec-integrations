@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminEmailSwitch, AdminEmailSwitchesResponse } from '@aeci/shared';
 
 import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminEmailApi } from './admin-email-api';
 import { EmailSwitches } from './email-switches';
 
@@ -298,9 +299,7 @@ describe('EmailSwitches', () => {
 
   it('a failed load shows its own alert with Try again', async () => {
     const { el, api, rerender } = await setup({ load: new HttpErrorResponse({ status: 500 }) });
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain(
-      "We couldn't load the sending switches.",
-    );
+    expectLoadFailurePanel(el, "We couldn't load the sending switches.");
     button(el, 'Try again')!.click();
     await rerender();
     expect(api.switches).toHaveBeenCalledTimes(2);

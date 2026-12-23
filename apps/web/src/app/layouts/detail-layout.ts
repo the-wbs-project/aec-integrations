@@ -103,7 +103,7 @@ import { BAND_WRAP_CLASS } from '../shared/band-wrap';
              flow-root stops the card's negative margin collapsing through this box, which
              would drag the Bone ground up over the hero. -->
         <div class="aec-bone-band flow-root bg-(--accent-warm)">
-          <div [class]="wrap" class="pb-12 md:pb-16">
+          <div [class]="'pb-12 md:pb-16 ' + wrap">
             <aside
               class="relative z-10 -mt-16 min-w-0 empty:hidden md:-mt-24"
               data-testid="detail-facts"
@@ -126,13 +126,13 @@ import { BAND_WRAP_CLASS } from '../shared/band-wrap';
           class="aec-bone-band bg-(--accent-warm) has-[>[data-lead]:empty]:hidden"
           data-testid="detail-lead-band"
         >
-          <div [class]="wrap" class="space-y-12 pt-8 pb-16 md:pt-12 md:pb-24" data-lead>
+          <div [class]="'space-y-12 pt-8 pb-16 md:pt-12 md:pb-24 ' + wrap" data-lead>
             <ng-container [ngTemplateOutlet]="leadSlot" />
           </div>
         </div>
 
         <div class="bg-(--surface-base)" data-testid="detail-body-band">
-          <div [class]="wrap" class="space-y-12 py-16 md:py-24">
+          <div [class]="'space-y-12 py-16 md:py-24 ' + wrap">
             <ng-container [ngTemplateOutlet]="bodySlot" />
           </div>
         </div>

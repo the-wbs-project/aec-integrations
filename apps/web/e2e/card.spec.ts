@@ -167,8 +167,12 @@ test.describe('aecCard rendered (AECI-1765)', () => {
   test('the whole card is clickable', async ({ page }) => {
     const card = page.locator(CARD).nth(1);
     const href = await card.getByRole('link').getAttribute('href');
-    const box = (await card.boundingBox())!;
     await untilHydrated(page.locator('aec-product-card-grid'));
+    // The corner must be on screen: a band above the grid (the legal notice) can put
+    // the card's bottom edge below a 720px viewport, and a click there hits nothing
+    // (AECI-2571). Read the box after the scroll, so it is the box the click hits.
+    await card.scrollIntoViewIfNeeded();
+    const box = (await card.boundingBox())!;
     await page.mouse.click(box.x + box.width - 12, box.y + box.height - 12);
     await expect(page).toHaveURL(new RegExp(`${href}$`));
   });

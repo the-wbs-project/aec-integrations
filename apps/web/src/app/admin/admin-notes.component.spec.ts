@@ -57,6 +57,15 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   // AECI-818 — the search console.
   crawler_label_unverified: { since: '2026-10-14T00:00:00.000Z' },
   crawl_window_clamped: { from: '2026-08-18T03:49:00.000Z' },
+  // AECI-940 — the vendor Performance report.
+  days_unclassified: { days: 2, days_with_views: 5 },
+  search_console_not_connected: { engine: 'bing' },
+  search_console_stale: { engine: 'google', last_pulled_at: '2026-11-28T06:00:00.000Z' },
+  pair_attribution_starts_at: { since: '2026-10-09' },
+  partial_failure: { section: 'crawls' },
+  window_partly_measured: { measured_from: '2026-11-20', measured_days: 25, days: 30 },
+  outbound_clicks_partial: { days_collected: 12, days: 30, since: '2026-12-03' },
+  outbound_clicks_truncated: { days: 2 },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =
@@ -108,6 +117,13 @@ describe('AdminNotes', () => {
       // Each row is a severity chip plus real prose — never an empty cell.
       expect(li.textContent?.trim().length ?? 0).toBeGreaterThan(10);
     }
+  });
+
+  it('says which days the unclassified-days note counts against (AECI-941)', () => {
+    const el = render([
+      makeNote({ code: 'days_unclassified', params: PARAMS_BY_CODE.days_unclassified }),
+    ]);
+    expect(el.textContent).toContain('2 of the 5 days with counted views');
   });
 
   it('interpolates the telemetry-health counts rather than rendering zeros (AECI-877)', () => {

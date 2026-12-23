@@ -7,7 +7,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import {
   VENDOR_THREAD_LIST_STATUSES,
@@ -31,11 +31,19 @@ interface ThreadsTarget {
   readonly page: number;
 }
 
+/** The filter a link asked for (`?status=`), or `all`. An unknown value is `all`. */
+function initialStatus(route: ActivatedRoute | null): VendorThreadListStatus {
+  const raw = route?.snapshot.queryParamMap.get('status');
+  return (VENDOR_THREAD_LIST_STATUSES as readonly string[]).includes(raw ?? '')
+    ? (raw as VendorThreadListStatus)
+    : 'all';
+}
+
 /** Rows per page, as on the Changes page. */
 export const VENDOR_THREADS_PAGE_SIZE = 25;
 
 /**
- * `…/threads`, the portal's Conversations list (AECI-1551,
+ * `…/threads`, the portal's Discussions list (AECI-1551,
  * `STAGE_2_ATTESTATIONS_SPEC.md` §15.11).
  *
  * One page of `GET /api/vendor/threads`: every private row thread the company is
@@ -50,6 +58,12 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
  * Previous / Next below, and the filter and page commit only when a read lands. No
  * message text is read here, so nothing is marked read. Each `threadsRevision` tick
  * re-reads the page on screen quietly.
+ *
+ * AECI-1952 (§6.26): renamed from Conversations to Discussions (ruled 2026-12-16; the
+ * path stays `threads`). Each row marks whether it is unread for this seat (a Forest dot
+ * and the word "Unread"), and an Unread filter lists only those. Opening a thread writes
+ * the seat's read marker, and coming back re-creates this page, which re-reads the list,
+ * so the mark is gone. The Overview's unread row opens the page on the Unread filter.
  */
 @Component({
   selector: 'aec-vendor-threads-page',
@@ -77,11 +91,11 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
           <h2 id="vendor-threads-heading" class="m-0">
             <!-- The global h2 rule sizes it, as on the integration page (AECI-1811). -->
             <span class="block text-(--text-primary)" i18n="@@vendor.threads.heading"
-              >Conversations</span
+              >Discussions</span
             >
           </h2>
           <p class="text-sm leading-relaxed text-(--text-secondary)" i18n="@@vendor.threads.intro">
-            Every private conversation your company has with another company about a data row, open
+            Every private discussion your company has with another company about a data row, open
             and closed, newest first. Only your two companies and AEC Integrations see each one.
           </p>
         </div>
@@ -114,7 +128,7 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
         @if (state() === 'failed' && !response()) {
           <div class="mt-6 space-y-2" data-threads-failed>
             <p class="text-sm text-(--text-primary)" role="alert" i18n="@@vendor.threads.failed">
-              Could not load your conversations.
+              Could not load your discussions.
             </p>
             <button
               aecButton
@@ -129,7 +143,7 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
           </div>
         } @else if (!response()) {
           <p class="mt-6 text-sm text-(--text-secondary)" i18n="@@vendor.threads.loading">
-            Loading conversations…
+            Loading discussions…
           </p>
         } @else {
           @if (state() === 'failed') {
@@ -164,14 +178,29 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
               [attr.aria-busy]="refreshing() ? 'true' : null"
             >
               @for (item of items(); track item.id) {
-                <li class="px-6 py-4" [attr.data-thread-row]="item.id">
+                <li
+                  class="px-6 py-4"
+                  [attr.data-thread-row]="item.id"
+                  [attr.data-thread-unread]="item.unread ? '' : null"
+                >
                   <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
-                    <a
-                      [routerLink]="item.id"
-                      class="min-w-0 break-words rounded-mark text-t-14 font-semibold text-(--accent-primary) underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
-                      data-thread-link
-                      >{{ rowTitle(item) }}</a
-                    >
+                    <!-- AECI-1952: an unread row gets a Forest dot before its title, and the
+                         word "Unread" leads its status line, so colour is never the only cue. -->
+                    <span class="flex min-w-0 items-start gap-2">
+                      @if (item.unread) {
+                        <span
+                          aria-hidden="true"
+                          class="mt-1.5 size-2 shrink-0 rounded-full bg-(--accent-primary)"
+                          data-thread-unread-dot
+                        ></span>
+                      }
+                      <a
+                        [routerLink]="item.id"
+                        class="min-w-0 break-words rounded-mark text-t-14 font-semibold text-(--accent-primary) underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+                        data-thread-link
+                        >{{ rowTitle(item) }}</a
+                      >
+                    </span>
                     <time
                       class="shrink-0 text-xs text-(--text-secondary) tabular-nums"
                       [attr.datetime]="item.last_activity_at"
@@ -179,6 +208,15 @@ export const VENDOR_THREADS_PAGE_SIZE = 25;
                     >
                   </div>
                   <p class="mt-1 text-xs text-(--text-secondary)">
+                    @if (item.unread) {
+                      <span
+                        class="font-semibold text-(--accent-primary)"
+                        data-thread-unread-label
+                        i18n="@@vendor.threads.row.unread"
+                        >Unread</span
+                      >
+                      <span aria-hidden="true"> · </span>
+                    }
                     <span class="font-semibold text-(--text-primary)" data-thread-state>{{
                       stateLabel(item)
                     }}</span>
@@ -237,19 +275,21 @@ export class VendorThreadsPage {
   private readonly api = inject(VendorApi);
   private readonly store = inject(VendorPortalStore);
   private readonly announcer = inject(VendorPortalAnnouncer);
+  private readonly route = inject(ActivatedRoute, { optional: true });
   /** The threads release switch (AECI-1553, §15.16). Off: not found, and no read. */
   protected readonly enabled = this.store.threadsEnabled;
 
   protected readonly statuses = VENDOR_THREAD_LIST_STATUSES;
   /** The filter and page of the rows ON SCREEN. They move only when a read lands. */
   protected readonly page = signal(1);
-  protected readonly status = signal<VendorThreadListStatus>('all');
+  protected readonly status = signal<VendorThreadListStatus>(initialStatus(this.route));
   protected readonly response = signal<ListVendorThreadsResponse | null>(null);
   protected readonly state = signal<'loading' | 'loaded' | 'failed'>('loading');
   protected readonly refreshing = signal(false);
 
-  /** The read in flight, or the one on screen once it lands or fails. */
-  private target: ThreadsTarget = { status: 'all', page: 1 };
+  /** The read in flight, or the one on screen once it lands or fails. AECI-1952: the
+   *  Overview's unread row links here with `?status=unread`, so the page opens on it. */
+  private target: ThreadsTarget = { status: initialStatus(this.route), page: 1 };
   /** The read that failed last. "Try again" repeats it. */
   private failedTarget: ThreadsTarget | null = null;
   private ticket = 0;
@@ -263,13 +303,13 @@ export class VendorThreadsPage {
     () =>
       $localize`:@@vendor.threads.page.label:Page ${this.page()}:PAGE: of ${this.pageCount()}:COUNT:`,
   );
-  protected readonly pagingLabel = $localize`:@@vendor.threads.page.aria:Conversation pages`;
-  protected readonly filterLabel = $localize`:@@vendor.threads.filter.aria:Show conversations`;
+  protected readonly pagingLabel = $localize`:@@vendor.threads.page.aria:Discussion pages`;
+  protected readonly filterLabel = $localize`:@@vendor.threads.filter.aria:Show discussions`;
 
   protected readonly emptyMessage = computed(() =>
     this.status() === 'all'
-      ? $localize`:@@vendor.threads.empty:No conversations yet. When your company or another company writes about a data row, the conversation shows here.`
-      : $localize`:@@vendor.threads.empty.filtered:No conversation matches that filter.`,
+      ? $localize`:@@vendor.threads.empty:No discussions yet. When your company or another company writes about a data row, the discussion shows here.`
+      : $localize`:@@vendor.threads.empty.filtered:No discussion matches that filter.`,
   );
 
   constructor() {
@@ -303,6 +343,8 @@ export class VendorThreadsPage {
         return $localize`:@@vendor.threads.filter.open:Open`;
       case 'closed':
         return $localize`:@@vendor.threads.filter.closed:Closed`;
+      case 'unread':
+        return $localize`:@@vendor.threads.filter.unread:Unread`;
     }
   }
 
@@ -310,8 +352,8 @@ export class VendorThreadsPage {
     const company = item.counterparty.name;
     const data = item.data_object?.name;
     return data
-      ? $localize`:@@vendor.threads.row.title:Conversation with ${company}:company: about ${data}:data:`
-      : $localize`:@@vendor.threads.row.titleUnnamed:Conversation with ${company}:company: about a data row`;
+      ? $localize`:@@vendor.threads.row.title:Discussion with ${company}:company: about ${data}:data:`
+      : $localize`:@@vendor.threads.row.titleUnnamed:Discussion with ${company}:company: about a data row`;
   }
 
   protected stateLabel(item: VendorThreadListItem): string {
@@ -377,7 +419,7 @@ export class VendorThreadsPage {
   private shownMessage(res: ListVendorThreadsResponse): string {
     const filter = this.statusLabel(this.status());
     if (res.total === 0) {
-      return $localize`:@@vendor.threads.live.empty:${filter}:FILTER:: no conversations to show.`;
+      return $localize`:@@vendor.threads.live.empty:${filter}:FILTER:: no discussions to show.`;
     }
     return $localize`:@@vendor.threads.live.shown:${filter}:FILTER:, page ${this.page()}:PAGE: of ${this.pageCount()}:COUNT:.`;
   }

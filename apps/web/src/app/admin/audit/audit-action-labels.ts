@@ -299,6 +299,9 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   // already re-crawled since the page changed. One summary row per batch, with
   // every cleared URL in `metadata.rows`.
   'reindex.auto_cleared': $localize`:@@admin.audit.action.reindexAutoCleared:Re-index rows cleared by the daily Google check`,
+  // AECI-2585: Search Console answered "Quota exceeded" during a manual run, recorded
+  // through the admin MCP tool `reindex_record_quota_stop`. The URL stays queued.
+  'reindex.quota_stopped': $localize`:@@admin.audit.action.reindexQuotaStopped:Search Console quota stop recorded`,
 };
 
 /**

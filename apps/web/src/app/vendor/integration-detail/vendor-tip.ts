@@ -22,12 +22,12 @@ import { STATUS_CHIP_ICON, STATUS_CHIP_TONE } from './integration-detail-styles'
 let nextId = 0;
 
 /**
- * A tooltip for the integration detail page (§6.17.9), built the way
- * `shared/info-hint/info-hint.ts` is: a real `<button>` trigger and a
- * `cdkConnectedOverlay` panel that portals out of any clipping container.
+ * A tooltip for the integration detail page (§6.17.9): a real `<button>` trigger and
+ * a `cdkConnectedOverlay` panel that portals out of any clipping container. It opens
+ * on hover and focus as well as click, so it stays on the CDK overlay and is not the
+ * click-only info pop-out (DESIGN.md "Info pop-out", AECI-2022).
  *
- * Not `aec-info-hint` itself, because the page needs three triggers and the panel
- * holds up to three lines:
+ * The page needs three triggers, and the panel holds up to three lines:
  *
  * - `info`: the small "i" beside a label. Its accessible name is "About {label}",
  *   and the explanation is its `aria-describedby`;

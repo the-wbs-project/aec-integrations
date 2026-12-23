@@ -325,7 +325,7 @@ export const ApiErrorCode = {
   // `connector_evidenced_pairs` was opened or closed after the plan read and before the
   // batch. The batch rolls back; re-push and the move closes the threads as they stand.
   THREAD_CHANGED_DURING_PROMOTE: 'THREAD_CHANGED_DURING_PROMOTE',
-  // AECI-2439: a connector mapping or surface a page planned to replace on its natural
+  // AECI-2439: a connector mapping, surface or (AECI-2440) reach claim a page planned to replace on its natural
   // key was moved or changed by another write after the plan read and before the batch.
   // The replacement sentinel rolls the page back; re-send it and the page re-plans.
   CONNECTOR_ROW_CHANGED_DURING_PROMOTE: 'CONNECTOR_ROW_CHANGED_DURING_PROMOTE',
@@ -454,8 +454,9 @@ export const ApiErrorCode = {
   // "true" on this tier. `LEGAL_VERSION_NOT_UPCOMING` (422): the version is not the
   // document's entry in `LEGAL_AGREEMENT_UPCOMING_VERSIONS`. `LEGAL_VERSION_EXISTS` (409):
   // it is already published, including the loser of a race on the unique index.
-  // `LEGAL_NOTICE_WINDOW` (422): it takes effect less than 30 days out, and it is not a
-  // Vendor Terms change with an expedited reason that is still in the future.
+  // `LEGAL_NOTICE_WINDOW` (422): the moment has passed, or it takes effect less than 30
+  // days out and is neither the document's first version (AECI-2478) nor a Vendor Terms or
+  // policy change with an expedited reason.
   // `LEGAL_PDF_MISSING` (409): the CI-built PDF is absent from `UPLOADS`, is not a PDF, or
   // is over 5 MB. Nothing is written on any of them.
   LEGAL_PUBLISH_DISABLED: 'LEGAL_PUBLISH_DISABLED',
@@ -511,10 +512,19 @@ export const ApiErrorCode = {
   // rule 2). `details.sources` names where. Allowed only with basis `contacted` and an
   // `opt_out_override_note`. Nothing is written.
   CLAIM_OFFER_OPTED_OUT: 'CLAIM_OFFER_OPTED_OUT',
+  // AECI-2574 the admin MCP server's consent page (`API_CONTRACTS.md` §4, §6.16a). 400:
+  // the consent handle expired, was used already, or belongs to another browser (the
+  // binding cookie is missing). `details.oauth_error` is the library's error code.
+  // Nothing is written. Start the sign-in again from the client.
+  OAUTH_CONSENT_INVALID: 'OAUTH_CONSENT_INVALID',
   // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §3, `API_CONTRACTS.md` §4). 422: the
   // write would take the account past 200 items or 20 groups. `details.limit` is
   // `items` or `groups`, `details.max` the cap. Nothing is written.
   STACK_LIMIT: 'STACK_LIMIT',
+  // AECI-2501 My stack (`docs/MY_STACK_SPEC.md` §6, `API_CONTRACTS.md` §4). 409: a
+  // group create or rename names a label the account already uses on another group,
+  // ignoring case. The response carries no label. Nothing is written.
+  STACK_GROUP_DUPLICATE: 'STACK_GROUP_DUPLICATE',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

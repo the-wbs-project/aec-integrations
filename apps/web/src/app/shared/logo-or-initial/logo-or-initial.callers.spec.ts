@@ -61,6 +61,10 @@ const GROUP_PARENTS: Record<string, number> = {
 };
 
 const CALLERS: Record<string, Partial<Record<Kind, number>>> = {
+  // AECI-2507, AECI-2510: a saved row on /account/stack. The stack read applies the
+  // public card's claimed test (`toProductLink`) and withholds an unlisted product's
+  // logo, so the row is a server-filtered link that passes `p.logo_url` as sent.
+  'account/stack/stack-item-row.ts': { link: 1 },
   'admin/requests/product-request-queue.ts': { admin: 1 },
   'admin/vendors/vendor-detail.html': { admin: 1 },
   'layout/account-identity.ts': { person: 1 },

@@ -58,3 +58,10 @@ INSERT INTO "profiles" ("id", "display_name", "role", "vendor_id", "created_at",
 -- the stamp is set here, or promote would still write the seeded vendor's rows.
 UPDATE "vendors" SET "owned_at" = COALESCE("owned_at", strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   WHERE "id" = '00000000-0000-4000-8000-000000000061';
+
+-- AECI-2479: since December 16, 2026 Vendor Terms 1.5 is in force, so an owner seat with
+-- no acceptance sees only the acceptance screen. The E2E vendor seat above has accepted,
+-- so `vendor-dashboard.spec.ts` reaches the portal. Fixed id, so a re-seed is a no-op.
+INSERT INTO "agreement_acceptances" ("id", "document", "version", "source", "email", "profile_id", "vendor_id", "accepted_at", "seat_role", "method", "listing_accuracy_version", "review_guidelines_version", "created_at") VALUES
+  ('00000000-0000-4000-8000-0000000024f9', 'vendor_terms', '1.5', 'portal', 'vendor@thewbsproject.com', 'e1a8f812-b123-4b4a-8d3f-e1e76822a1df', '00000000-0000-4000-8000-000000000061', '2026-12-16T12:00:00.000Z', 'owner', 'portal_checkbox', '1.2', '1.2', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ON CONFLICT("id") DO NOTHING;

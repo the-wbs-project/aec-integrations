@@ -102,10 +102,10 @@ const cron = (body: AdminSystemResponse, job: string) =>
   body.crons.find((r) => r.job === job) ?? expect.fail(`no cron row for ${job}`);
 
 describe('GET /api/admin/system — cron liveness never reports a passing state', () => {
-  it('returns all thirty-three crons as `unknown` on an empty database', async () => {
+  it('returns all thirty-four crons as `unknown` on an empty database', async () => {
     const body = await system();
 
-    expect(body.crons).toHaveLength(33);
+    expect(body.crons).toHaveLength(34);
     expect(body.crons.map((r) => r.job)).toEqual([
       'metrics-snapshot',
       'vendor-snapshot',
@@ -134,6 +134,7 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'acceptance-evidence-removal',
       'acceptance-chain',
       'search-ingest',
+      'search-console-pages',
       'request-reconcile',
       'sitemap-rebuild',
       'plan-snapshot',
@@ -174,10 +175,10 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
     const note = body.notes.find((n) => n.code === 'cron_liveness_unavailable');
     expect(note).toBeDefined();
     expect(note?.severity).toBe('warn');
-    expect(note?.params).toEqual({ unknown: 33, total: 33 });
+    expect(note?.params).toEqual({ unknown: 34, total: 34 });
   });
 
-  it('derives home-stats + algolia-sync from D1 once their artifacts exist, and leaves the other thirty-one unknown', async () => {
+  it('derives home-stats + algolia-sync from D1 once their artifacts exist, and leaves the other thirty-two unknown', async () => {
     await t.db.insert(statsCache).values([
       { key: 'home.total_products', value: 3, computedAt: '2026-08-13T01:00:00.000Z' },
       { key: 'home.total_vendors', value: 2, computedAt: '2026-08-13T01:05:00.000Z' },
@@ -233,6 +234,7 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'acceptance-evidence-removal',
       'acceptance-chain',
       'search-ingest',
+      'search-console-pages',
       'request-reconcile',
       'sitemap-rebuild',
       'plan-snapshot',
@@ -241,8 +243,8 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'claim-stale-check',
     ]);
     expect(body.notes.find((n) => n.code === 'cron_liveness_unavailable')?.params).toEqual({
-      unknown: 31,
-      total: 33,
+      unknown: 32,
+      total: 34,
     });
   });
 
@@ -373,6 +375,15 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       // AECI-1715 — the browser report tripwire. Skipped here: the test env sets no
       // BROWSER_EVIDENCE_ENABLED.
       'browser_evidence_coverage',
+      // AECI-762 — no AI crawler row for three closed days on a tier that had them.
+      'ai_crawler_rows_absent',
+      // AECI-936 — the Google per-page pull: no Sunday run, stale data, a hole.
+      'search_console_pull_missed',
+      'search_console_stale',
+      'search_console_gaps',
+      // AECI-940 — the daily outbound click export: stale, or a day missing.
+      'outbound_clicks_stale',
+      'outbound_clicks_gaps',
       // AECI-1060 — the weekly outbound dead-link check; empty until it has run.
       'outbound_links_dead',
       'outbound_links_unverifiable',

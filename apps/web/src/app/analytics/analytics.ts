@@ -5,9 +5,10 @@
  *
  * Shape (the injectable-SDK-seam idiom used across the app):
  *   - The SDK is reached only through the injectable `POSTHOG_CLIENT_FACTORY`
- *     (default = the real dynamic
- *     `import('posthog-js/dist/module.full.no-external')` — the self-contained
- *     bundle; see the decision block in `posthog-client.ts`); tests swap a fake so
+ *     (default = the real dynamic `import('./posthog-sdk')`, which loads the
+ *     self-contained `posthog-js/dist/module.full.no-external` bundle plus the
+ *     web-vitals attribution build; see the decision block in
+ *     `posthog-client.ts`); tests swap a fake so
  *     event payloads are asserted without loading the SDK.
  *   - Every custom event is gated on `'granted'` and merges the `locale`+`theme`
  *     dimensions (§14.1). Pageviews get the same dimensions via the
@@ -19,10 +20,10 @@
  *
  * **Tier 2 — operational, every visitor.** The client boots at app bootstrap
  * for EVERYONE, DNT/GPC browsers included, with memory-only persistence and no
- * identifier. It carries errors, web vitals, and the `app_started` liveness
- * beacon. This is the PostHog counterpart of the consent-independent Datadog
- * RUM that stays live through the dual-run window (§AW-final retires RUM, not
- * this).
+ * identifier. It carries error reports and web vitals, and nothing else: the
+ * Privacy Policy's "operational telemetry" names exactly those two. The
+ * `app_started` beacon that used to ride here was retired by AECI-2568
+ * (2026-12-17) because it was neither.
  *
  * **Tier 3 — product analytics, banner-gated.** On `consent.state() ===
  * 'granted'` the SAME client is upgraded in place (`upgrade()`): persistence
@@ -109,15 +110,6 @@ export type ExternalLinkPurpose =
 const BROWSE_ROOTS = new Set(['products', 'vendors', 'integrations', 'categories']);
 
 /**
- * The Tier 2 liveness beacon (§3.3). Fired once per page load for every
- * visitor, so "did the browser plane reach PostHog at all?" is answerable
- * without waiting for an organic error. It had a Datadog RUM twin
- * (`aeci.app_started`) until AECI-651 removed the Datadog leg; this is now the
- * only browser-plane heartbeat.
- */
-export const APP_STARTED_EVENT = 'app_started';
-
-/**
  * PostHog's group type for a vendor account (`docs/ANALYTICS.md` §8). Exported
  * so the spec asserts the literal rather than restating it — a typo here would
  * mint a second, empty group type in the project that nothing ever reports on.
@@ -165,9 +157,10 @@ export type ClaimDialogStep = 'find' | 'you' | 'comments' | 'done';
 /** Where a My stack action happened (AECI-2218): the product page's hero, or `/account/stack`. */
 export type StackSurface = 'product_page' | 'stack_page';
 
-/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219).
- *  Never which group. */
-export type StackFilterScope = 'stack' | 'group';
+/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219):
+ *  the whole stack, one group, or several (AECI-2564). Never which, nor how many, nor
+ *  "any" or "all". */
+export type StackFilterScope = 'stack' | 'group' | 'groups';
 
 /** The kind of edit on `/account/stack` (`stack_edited.change`, AECI-2218). */
 export type StackEditChange =
@@ -245,11 +238,11 @@ export class Analytics {
         this.currentUrl = e.urlAfterRedirects;
       });
 
-    // Tier 2 (§3.3): boot immediately, unconditionally, for every visitor —
-    // no consent check, no DNT check. This is the operational slice.
-    void this.boot()
-      .then((client) => client?.capture(APP_STARTED_EVENT, { ...analyticsDimensions() }))
-      .catch(() => undefined);
+    // Tier 2 (§3.3): boot immediately, unconditionally, for every visitor, so
+    // error reports and web vitals are captured from page load. Boot sends no
+    // event of its own: before consent, and under DNT/GPC, only those two may
+    // leave the browser (Privacy Policy; AECI-2568 retired `app_started`).
+    void this.boot().catch(() => undefined);
 
     // Tier 3 (§3.3): upgrade the SAME client the moment consent is granted (or
     // immediately, for a returning visitor whose decision is already stored).
@@ -508,11 +501,19 @@ export class Analytics {
   // Counts and outcomes only. Every key is copied by name, never spread, so a product
   // id from the list, a group id or a group label can never reach PostHog, even from a
   // caller holding a wider object (`MY_STACK_SPEC.md` §4.4, §5).
+  //
+  // AECI-2550: every one goes through `captureStack`, never `capture`. Its name starts
+  // with `stack_`, which is what `before_send` keys on (`posthog-stack-scrubber.ts`):
+  // a stack event from a product page, or any page that shows one product, is dropped
+  // there, and the rest report a route template, not the address. A spec fails when a
+  // `stack*` method skips this path.
 
   /** A product was saved to the reader's stack. `first_save` is true when the
-   *  first-save notice showed with it. */
+   *  first-save notice showed with it. A save from the product hero
+   *  (`surface: 'product_page'`) is called here too, and `before_send` drops it
+   *  (AECI-2550), so only `stack_page` saves reach PostHog. */
   stackItemAdded(input: StackCounts & { surface: StackSurface; first_save: boolean }): void {
-    this.capture('stack_item_added', {
+    this.captureStack('stack_item_added', {
       surface: input.surface,
       first_save: input.first_save,
       ...stackCountProperties(input),
@@ -521,17 +522,17 @@ export class Analytics {
 
   /** An edit on `/account/stack`, with the list's size after it. */
   stackEdited(input: StackCounts & { change: StackEditChange }): void {
-    this.capture('stack_edited', { change: input.change, ...stackCountProperties(input) });
+    this.captureStack('stack_edited', { change: input.change, ...stackCountProperties(input) });
   }
 
   /** The reader deleted their whole list. The counts are what was deleted. */
   stackDeleted(input: StackCounts): void {
-    this.capture('stack_deleted', stackCountProperties(input));
+    this.captureStack('stack_deleted', stackCountProperties(input));
   }
 
   /** "Download my stack" was chosen. */
   stackDownloaded(input: StackCounts & { format: 'json' | 'csv' }): void {
-    this.capture('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
+    this.captureStack('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
   }
 
   /**
@@ -540,16 +541,17 @@ export class Analytics {
    * group. Counts and on/off only.
    */
   stackFilterChanged(input: StackCounts & { enabled: boolean; scope: StackFilterScope }): void {
-    this.capture('stack_filter_changed', {
+    this.captureStack('stack_filter_changed', {
       enabled: input.enabled,
       scope: input.scope,
       ...stackCountProperties(input),
     });
   }
 
-  /** The "Leave my stack out of vendor totals" switch changed. `excluded` is the new value. */
+  /** The vendor-totals control saved ("Leave me out" / "Count me in", AECI-2501). The
+   *  event keeps its switch-era name. `excluded` is the new value. */
   stackTotalsSwitchChanged(input: { excluded: boolean }): void {
-    this.capture('stack_totals_switch_changed', { excluded: input.excluded });
+    this.captureStack('stack_totals_switch_changed', { excluded: input.excluded });
   }
 
   // ─── Identity (§AW8 / `docs/ANALYTICS.md` §8) ──────────────────────────────
@@ -713,6 +715,17 @@ export class Analytics {
   }
 
   // ─── Internals ─────────────────────────────────────────────────────────────
+
+  /**
+   * The one path for a My stack event (AECI-2550). The `stack_` name is the contract:
+   * `scrubStackEvent` in the `before_send` pipeline matches on it, drops the event on a
+   * page that shows one product, and reduces the URL properties of the rest to a route
+   * template. The check lives in the lazy SDK chunk, not here, so the initial bundle
+   * does not grow.
+   */
+  private captureStack(event: `stack_${string}`, properties: Record<string, unknown>): void {
+    this.capture(event, properties);
+  }
 
   /** Gate on browser + consent, merge the required dimensions, fire-and-forget. */
   private capture(event: string, properties: Record<string, unknown>): void {

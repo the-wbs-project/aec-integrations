@@ -24,8 +24,7 @@ import { Component, computed, input } from '@angular/core';
   selector: 'aec-under-review',
   host: { class: 'block' },
   template: `<span
-    class="block text-xs leading-5"
-    [class]="toneClass()"
+    [class]="'block text-xs leading-5 ' + toneClass()"
     data-testid="field-under-review"
     >{{ text() }}</span
   >`,

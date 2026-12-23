@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { integrationEditFieldSchema } from './integration-edits';
 import { IntegrationRetiredBySchema } from './integration-retire';
 
 /**
@@ -142,6 +143,18 @@ export const IntegrationMoveStatusSchema = z.object({
     .object({ module: IntegrationMoveProductSchema, platform: IntegrationMoveProductSchema })
     .nullable()
     .default(null),
+  /**
+   * AECI-2481: the row's current name, so the wizard can offer it renamed for the new
+   * product (`suggestMovedIntegrationName`). `null` when the row has none. Defaulted
+   * for deploy skew.
+   */
+  name: z.string().nullable().default(null),
+  /**
+   * AECI-2481: AECi corrected and locked the row's name (an active `field_overrides`
+   * lock on `name`, §11d.5). A move then cannot rename it, and the wizard shows the
+   * name read-only. Defaulted for deploy skew.
+   */
+  name_locked: z.boolean().default(false),
 });
 export type IntegrationMoveStatus = z.infer<typeof IntegrationMoveStatusSchema>;
 
@@ -188,6 +201,16 @@ export const IntegrationMoveCheckResponseSchema = z.object({
 export type IntegrationMoveCheckResponse = z.infer<typeof IntegrationMoveCheckResponseSchema>;
 
 /**
+ * AECI-2481 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.15): the optional new name a move
+ * writes in its own batch. The owner edit's field (`integrationEditFieldSchema`):
+ * trimmed, capped, and `''` read as `null`. The route then applies the owner edit's
+ * rule (`integrationEditValueProblem`), so a `null` is `422`: a name cannot be cleared.
+ * The current name is a no-op. A change to a name AECi locked is `409
+ * FIELD_LOCKED_BY_AECI`. Shared by the three move bodies.
+ */
+export const MoveIntegrationNameSchema = integrationEditFieldSchema('name');
+
+/**
  * `POST /api/vendor/integrations/:id/move` (AECI-2448 / §4.9.7). The owner moves the
  * row. `expected_lane` is the lane the wizard showed. A lane 2 result when the body
  * said 1 is `409 INTEGRATION_MOVE_OUTCOME_CHANGED`, and nothing is written. `.strict()`:
@@ -198,6 +221,7 @@ export const MoveIntegrationSchema = z
     from_product_id: z.string().uuid(),
     to_product_id: z.string().uuid(),
     expected_lane: z.union([z.literal(1), z.literal(2)]),
+    name: MoveIntegrationNameSchema,
   })
   .strict();
 export type MoveIntegrationRequest = z.infer<typeof MoveIntegrationSchema>;
@@ -271,3 +295,58 @@ export const VendorIntegrationMoveNotificationSchema = z.object({
 export type VendorIntegrationMoveNotification = z.infer<
   typeof VendorIntegrationMoveNotificationSchema
 >;
+
+// ─── The name in a move (AECI-2481) ──────────────────────────────────────────
+
+/** A product name as a regular expression, every metacharacter escaped. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Every case-insensitive, whole-word occurrence of `needle` in `haystack`, as
+ * `[start, end)` spans. "Whole word" means no letter or digit touches either end, so
+ * a name ending in a symbol ("C++") still matches before a space.
+ */
+function wholeWordSpans(haystack: string, needle: string): Array<[number, number]> {
+  if (needle.length === 0) return [];
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}(?![\\p{L}\\p{N}])`, 'giu');
+  return [...haystack.matchAll(pattern)].map((m) => [m.index, m.index + m[0].length]);
+}
+
+/**
+ * The name a moved integration is offered (AECI-2481, `STAGE_2_VENDOR_PORTAL_SPEC.md`
+ * §4.9.15): every case-insensitive, whole-word occurrence of the old product's name
+ * replaced by the new product's name. `null` when the integration has no name, or its
+ * name does not mention the old product.
+ *
+ * One pass, so a replacement is never replaced again. An occurrence of the old name
+ * that sits inside an occurrence of the new one is left alone: moving
+ * "Procore Project Financials and Acumatica" from Procore to Procore Project
+ * Financials changes nothing, rather than doubling the words.
+ *
+ * Pure and framework-free: the wizard and the AECi console both call it.
+ */
+export function suggestMovedIntegrationName(
+  name: string | null,
+  fromName: string,
+  toName: string,
+): string | null {
+  if (name === null) return null;
+  const from = fromName.trim();
+  const to = toName.trim();
+  if (from.length === 0) return null;
+  const covered = wholeWordSpans(name, to).filter(([s, e]) => e - s > from.length);
+  const hits = wholeWordSpans(name, from).filter(
+    ([s, e]) => !covered.some(([cs, ce]) => cs <= s && e <= ce),
+  );
+  if (hits.length === 0) return null;
+  let out = '';
+  let at = 0;
+  for (const [s, e] of hits) {
+    out += name.slice(at, s) + to;
+    at = e;
+  }
+  out += name.slice(at);
+  return out === name ? null : out;
+}

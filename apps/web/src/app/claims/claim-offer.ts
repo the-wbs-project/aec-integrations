@@ -89,14 +89,19 @@ const BODY = 'mt-4 text-t-16 leading-relaxed text-(--text-secondary)';
     } @else {
       <!-- A focused flow (DESIGN.md "The Page-Width Rule"), like the confirm page. -->
       <div class="mx-auto w-full max-w-2xl px-6 py-16 text-(--text-primary) md:py-24">
-        <div aecCard class="p-6 sm:p-8 md:p-10">
+        <div aecCard [class]="'p-6 sm:p-8 md:p-10'">
           @switch (status()) {
             @case ('no-token') {
               <h1 [class]="headline" i18n="@@claimOffer.noToken.headline">Claim your company</h1>
               <p [class]="body" i18n="@@claimOffer.noToken.body">
                 To use an invitation, open the whole link from the email we sent you.
               </p>
-              <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimOffer.restart">
+              <a
+                aecButton
+                routerLink="/vendor-program"
+                [class]="'mt-6'"
+                i18n="@@claimOffer.restart"
+              >
                 Go to the vendor program
               </a>
             }
@@ -108,7 +113,12 @@ const BODY = 'mt-4 text-t-16 leading-relaxed text-(--text-secondary)';
                 Check that you opened the whole link from the email. You can still claim your
                 company from the vendor program.
               </p>
-              <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimOffer.restart">
+              <a
+                aecButton
+                routerLink="/vendor-program"
+                [class]="'mt-6'"
+                i18n="@@claimOffer.restart"
+              >
                 Go to the vendor program
               </a>
             }
@@ -151,7 +161,7 @@ const BODY = 'mt-4 text-t-16 leading-relaxed text-(--text-secondary)';
               <button
                 aecButton
                 type="button"
-                class="mt-6"
+                [class]="'mt-6'"
                 (click)="load()"
                 i18n="@@claimOffer.retry"
               >
@@ -179,7 +189,7 @@ const BODY = 'mt-4 text-t-16 leading-relaxed text-(--text-secondary)';
               <button
                 aecButton
                 type="button"
-                class="mt-6"
+                [class]="'mt-6'"
                 [disabled]="status() === 'starting'"
                 (click)="onStart()"
               >

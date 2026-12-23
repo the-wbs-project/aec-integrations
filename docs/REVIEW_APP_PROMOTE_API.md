@@ -274,15 +274,16 @@ Every vendor in this array becomes a vendor **of the product** (a
 | `supabaseId` | uuid \| null | — | Present *and still resolvable* → update that vendor; absent, **or pointing at a row that no longer exists** → create (see responsibility 4). |
 | `companyName` | string | ✅ | |
 | `isPrimary` | boolean | — | Defaults to `true` for the first vendor, `false` otherwise. |
-| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
+| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
 | `foundedYear` | int \| null | — | |
 | `publicPrivate` | `"public"` \| `"private"` \| null | — | |
 | `companySize` | `"1-10"` \| `"11-50"` \| `"51-200"` \| `"201-1000"` \| `"1001+"` \| null | — | AECI-1310. Absent leaves the column alone, null clears it, as every field here. |
 | `fundingStage` | `"Bootstrapped"` \| `"Pre-seed"` \| `"Seed"` \| `"Series A"` \| `"Series B"` \| `"Series C"` \| `"Series D+"` \| `"Public"` \| null | — | AECI-1310. Any other value fails validation for the whole promote, including `Acquired` and `Unknown`. Send those as null. |
+| `crunchbaseUrl` | string \| null | — | **Accepted and ignored** since AECI-2513. The column is retired. Stop sending it at your convenience. |
 | `ownershipType` | `"public"` \| `"private"` \| `"subsidiary"` \| `"nonprofit"` \| null | — | AECI-1310. Keep sending `publicPrivate`. |
 | `headquartersSourceUrl`, `foundedYearSourceUrl`, `companySizeSourceUrl`, `publicPrivateSourceUrl`, `parentCompanySourceUrl`, `fundingSourceUrl` | `http` or `https` URL \| null | — | AECI-1310. The page the fact was read from. It becomes a public link, so anything else fails validation for the whole promote. A null fact with a URL is a negative check. `publicPrivateSourceUrl` covers `ownershipType` too. |
 | `headquartersCheckedAt`, `foundedYearCheckedAt`, `companySizeCheckedAt`, `publicPrivateCheckedAt`, `parentCompanyCheckedAt`, `fundingCheckedAt` | string \| null | — | AECI-1310. When the fact was checked, as you stored it. See `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23. |
-| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 drops the column. |
+| `sourceUrl` | string \| null | — | **Accepted and ignored (AECI-533).** Your own research source. Nothing in the live app read the D1 copy, so promote stopped storing it. Keep or drop it as you like; AECI-1660 dropped the column (`0156`). |
 | `verified` | boolean | — | **Accepted and ignored (AECI-520).** `vendors.verified` is the paid vendor-portal entitlement bit: it is set when AECi approves a vendor claim and cleared only by a deliberate entitlement action, so a routine push must not move it (previously a push carrying `verified: false` could silently un-verify a paying vendor). Still accepted so your existing build keeps validating; send it or don't, the server drops it. A newly created vendor is always `verified: false`. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send it ONLY when a human actually re-checked this record; it becomes the date in the public "Reviewed <date>." maintenance marker. **Omitting it leaves the stored value untouched** — that is the point, so a routine re-push never re-advertises the record as freshly reviewed. `null` clears it. Rejected with a 400 if unparseable (stricter than the other free-form fields here, because a garbage value would render as *no date* and be indistinguishable from "never reviewed"). See §3.6. |
 
@@ -313,7 +314,7 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `researchStatus` | `"pending"` \| `"in_progress"` \| `"done"` \| `"blocked"` \| null | — | Stored. The admin catalog coverage page shows its distribution. |
 | `priorityTier` | `"tier_1"` … `"tier_5"` \| null | — | |
 | `googleTrendsIndex` | int 0–100 \| null | — | **No longer sent** since AECI-655 — still accepted and still persisted, so an older sender keeps working. |
-| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 drops the columns. |
+| `toolIntegrationCheckNotes`, `researchNotes`, `adminNotes` | string \| null | — | **Accepted and ignored (AECI-533).** Your own curation notes. Nothing in the live app read the D1 copy, so promote stopped storing them. AECI-1660 dropped the columns (`0156`). |
 | `priorityScore` | number \| null | — | **Accepted and ignored (AECI-533).** As above. |
 | `searchVolumeMonthly`, `redditMentions24mo` | int \| null | — | **No longer sent** since AECI-655, and **accepted and ignored** since AECI-533. As above. |
 
@@ -773,6 +774,7 @@ and surfaces. This means:
 - **order does not matter**, though sending stub pages before pair/mapping pages avoids skips.
   That includes a re-created mapping or surface arriving pages before the delete of its stale
   twin: since AECI-2439 the new row replaces the old one (see "Natural-key replacement" below).
+  Since AECI-2440 the same holds for a re-created reach claim, unless a guard below keeps the old one.
 
 **Since AECI-892 (2026-09-14) a page that changes anything also purges edge cache — and the wire
 shape is unchanged.** §13.7's endpoint reach line is the first public surface reading these tables,
@@ -981,8 +983,23 @@ that still counts in `deleted`.
 - **Stubs and pairs are never replaced.** You never hard-delete them, and deleting one would
   cascade its mappings, pairs and reach claims. A clash on `(catalog, slug)` or on a pair's stub
   pair still fails the page.
-- **Claims are unchanged.** A second record id on a held identity is still skipped as
-  `kind: "claim"`.
+- **Reach claims are replaced too, with two guards (AECI-2440, ruled 2026-12-16).** A claim's
+  natural key is `(connectorPairId, dataObject, direction)`, which `claims_identity_key` holds to
+  one row. When an incoming claim takes the identity of a stored claim of a different id, AECi
+  deletes the stored claim in the same batch and writes yours. Its attestations go with it. It
+  is named in `replaced[]` with `entity: "claim"`, and the incoming claim counts as `updated`.
+  The stored claim is **not** replaced, and your claim is still skipped with the "claim identity
+  is unique" reason, when:
+  - the stored claim is vendor-origin, because promote never deletes a vendor's claim;
+  - the stored claim has an **open** private thread, because a re-key does not close a live
+    conversation;
+  - your page re-asserts the stored claim, or a second claim on your page asserts the identity.
+
+  A stored claim whose threads are all closed is replaced. Those threads are detached first, as
+  a `deleted.claims` delete detaches them. If a thread opens on it between AECi's plan and its
+  commit, the page fails with `THREAD_CHANGED_DURING_PROMOTE`. If another write changes the
+  stored claim in that window, the page fails with `CONNECTOR_ROW_CHANGED_DURING_PROMOTE`. Either
+  way nothing is written; re-send the page with a new `jobId`.
 
 ### Response
 
@@ -1014,8 +1031,9 @@ everything, and that is the proof the page was a true no-op.
 
 **`replaced[]`** appears only when the page replaced a stored row on its natural key (see
 "Natural-key replacement" above). Each entry is
-`{ "entity": "mapping" | "surface", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
-The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`.
+`{ "entity": "mapping" | "surface" | "claim", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
+The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`,
+or for a claim `connectorPairId`, `dataObjectId` (AECi's resolved term id) and `direction`.
 
 **Always inspect `skipped[]`.** On a full-mirror sync a `complete` job that dropped 200
 mappings looks identical to one that dropped none. The four structural connector kinds are
@@ -1029,7 +1047,9 @@ carried yet, which self-heals on the next sync. The other five are terminal and 
 catalogue (which is how a claim is stopped from writing around a vendor-managed freeze, since a
 claim carries no `catalog_id` of its own), the `data_object` missed the closed vocabulary, the
 identity is already held by another record, or the claim or attestation is vendor-authored and
-promote may not touch it. **Re-sending a page will not clear any of those five.** Read the reason
+promote may not touch it. Since AECI-2440 the identity reason only fires when the record holding
+it is vendor-origin, has an open private thread, or is re-asserted on the same page; any other
+holder is replaced. **Re-sending a page will not clear any of those five.** Read the reason
 constant, not just the count.
 
 ### One refusal that is NOT a skip: a vendor-managed catalogue (AECI-720)
@@ -1813,6 +1833,10 @@ mapping. The fields promote never carries are marked *live-only* below.
 `publicPrivate`, `parentCompany`, `companySize`, `fundingStage`, `linkedinUrl`, `xUrl`,
 `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`,
 `phoneNumber`, `contactEmail`, `logoUrl`, `lastReviewedAt`, and live-only `maintainedBy`.
+`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, AECI-2516 dropped it from D1 in `0158`, and the key is always `null`. It stays
+in the record so a receiver that requires every key still accepts it. Nulling it moved the
+`recordHash` of the three owned vendors that had a value, so the AECI-2513 deploy needs a full
+`ops:backfill-ownership-sync` on production before the next 04:00 UTC run.
 `companySize` and `fundingStage` joined in AECI-1633, after your receiver accepted them
 (AECI-1624). Adding them moved every owned vendor's `recordHash`. So every tier that sends
 v2 (production only today) needs a full `ops:backfill-ownership-sync` after the deploy and
@@ -2469,6 +2493,7 @@ Synchronous rejections use the standard AECi envelope:
 | 401 | `UNAUTHENTICATED` | Missing or wrong bearer token | Check `REVIEW_APP_TOKEN`. |
 | 413 | `PAYLOAD_TOO_LARGE` | Body over 8 MiB | Almost certainly a serialization bug — a real bundle is kilobytes. |
 | 503 | `DEPENDENCY_FAILURE` | The AECi promote pipeline isn't configured on that environment | Not caller-fixable; report to the AECi team. |
+| 503 | `DEPENDENCY_FAILURE` | A transient platform error, such as a lost connection (AECI-2472). This route never touches D1, so the lost call was to KV or the Workflow binding. `error.message` is `Service temporarily unavailable` | Retry with the **same `jobId`** after a short wait. The job may already have started, and the replay attaches to it. The same answer can come from `GET /api/promote/jobs/{jobId}`, where a retry is always safe. |
 | 500 | `INTERNAL_ERROR` | Unexpected server fault starting the job | Safe to retry with the **same `jobId`**. Nothing was committed. Report `trace_id` if it persists. |
 
 ### 6.2 Job errors (`GET /api/promote/jobs/{jobId}`)
@@ -2489,9 +2514,9 @@ Synchronous rejections use the standard AECi envelope:
 | `VENDOR_RETURNED_DURING_PROMOTE` | The vendor a new product was being proposed to stopped owning its records (the admin "Return records to AECi") after AECi planned the proposal and before it committed (§4a, AECI-1416). The whole batch rolled back | Re-push with a **new `jobId`**. The vendor is AECi's again, so the product is created normally. |
 | `PRODUCT_PROPOSED_DURING_PROMOTE` | Another promote stored a proposal for the same new product `ref` after AECi planned this one and before it committed (§4a, AECI-1416). The unique index on `product_proposals.ref` aborted the whole batch | Re-push with a **new `jobId`**. The re-push reports the product as already sent, with the stored `proposalId`, and commits the rest. |
 | `CONTEST_CHANGED_DURING_PROMOTE` | A contest on an edge this bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after AECi planned the move and before it committed (§3.4a, AECI-1110). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push re-anchors the contests as they now stand. |
-| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
+| `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes or (AECI-2440) replaces on its natural key, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
 | `MODULE_LINK_CHANGED_DURING_PROMOTE` | The platform your `moduleOf` names became a module, or the product gained a module, after AECi planned the link and before it committed (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The nesting sentinel rolled the whole batch back | Re-push with a **new `jobId`**. The re-push refuses the link into `skipped[]` with `kind: "module"` |
-| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping or surface your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
+| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping, surface or reach claim your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439, claims AECI-2440). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
 | `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` | A vendor created or claimed a strong-match twin of an integration this bundle was about to insert, de-route or update, after AECi planned the write and before it committed (§4c). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge as `VENDOR_OWNED_TWIN` in `skipped[]` and commits the rest, unless the edge is an UPDATE of a row that already matched the new vendor row, which the re-push writes (§4c). |
 | `INTERNAL_ERROR` | Unexpected server fault during the commit | Retry with a **new `jobId`**. The commit is a single atomic batch, so a failed job wrote nothing. Escalate if it repeats. |
 
@@ -2632,7 +2657,8 @@ is required from the review app.
   purge set.
 - **Pair pages are purged now (AECI-297).** A promote that touches an integration —
   including a claims-only re-push — emits the Stage 1.5 `pair:{min}__{max}` cache tag
-  and buffers the canonical pair URL for both search engines, so the consolidated
+  and buffers both orientations of the pair URL for both search engines (since
+  AECI-340 each is an indexed page with its own canonical), so the consolidated
   product-pair page refreshes for both orientations. **The two engines are buffered,
   not submitted, and they are buffered differently.** IndexNow gets a row in
   `indexnow_queue` for a daily cron to submit (00:05 UTC, highest tier first, since

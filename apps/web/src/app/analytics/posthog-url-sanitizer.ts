@@ -21,6 +21,9 @@
  * Rules:
  * - Only the `token` parameter and `ng.form*` parameters are removed. Every other
  *   parameter keeps its original spelling and order, and the `#fragment` is kept.
+ * - A `return` or `next` value that is a bare product page becomes `/products/:slug`
+ *   (AECI-2550): the signed-out "Add to my stack" sends one, through the sign-in
+ *   dialog's `/auth/callback` or its no-script `/auth/login` link (AECI-2477).
  * - Absolute and relative URLs both work. Nothing is parsed with `new URL`, so
  *   a relative or malformed value is never rewritten into another shape.
  * - Never throws. A value that is not a string is returned untouched.
@@ -71,14 +74,29 @@ function decodeKey(rawKey: string): string {
   }
 }
 
-/** A `return` or `next` pair with the token stripped from the path it holds, or the
- *  pair unchanged. */
+/**
+ * AECI-2550: a return path that is a bare product page. The signed-out "Add to my stack"
+ * sends one (`stack-save-button.ts`): the sign-in dialog's methods come back through
+ * `/auth/callback?return=/products/<slug>` (AECI-2477), and its no-script link and the
+ * product page's "Sign in again" (AECI-2551) go to `/auth/login?return=/products/<slug>`.
+ * Either page view would name the product the reader is about to save. The header
+ * "Sign in" on a product page sends the same value and is reduced too. The review
+ * button returns to `/products/<slug>/review` and is left alone.
+ */
+const BARE_PRODUCT_PATH = /^\/products\/[^/?#]+\/?$/;
+
+/** The template a bare product return path is reported as. */
+export const PRODUCT_ROUTE_TEMPLATE = '/products/:slug';
+
+/** A `return` or `next` pair with the token stripped from the path it holds, and a bare
+ *  product path reduced to its template, or the pair unchanged. */
 function cleanNestedPair(pair: string, key: string): string {
   const eq = pair.indexOf('=');
   if (eq === -1 || !NESTED_PATH_PARAM.test(key)) return pair;
   try {
     const value = decodeURIComponent(pair.slice(eq + 1));
-    const cleaned = stripSecretParams(value);
+    const stripped = stripSecretParams(value);
+    const cleaned = BARE_PRODUCT_PATH.test(stripped) ? PRODUCT_ROUTE_TEMPLATE : stripped;
     return cleaned === value ? pair : `${pair.slice(0, eq)}=${encodeURIComponent(cleaned)}`;
   } catch {
     return pair;

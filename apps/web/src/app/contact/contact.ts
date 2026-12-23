@@ -76,7 +76,7 @@ import { AecCard } from '../shared/card/card';
       <div class="py-16 md:py-24">
         <div [class]="wrap">
           @if (addProduct) {
-            <section aecCard class="mb-6 p-6 md:p-8" data-testid="contact-add-product">
+            <section aecCard [class]="'mb-6 p-6 md:p-8'" data-testid="contact-add-product">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.addProduct.heading"
                   >Ask us to add your product</span
@@ -113,7 +113,7 @@ import { AecCard } from '../shared/card/card';
             </section>
           }
           <div class="grid gap-6 md:grid-cols-2">
-            <section aecCard class="flex h-full flex-col p-6 md:p-8">
+            <section aecCard [class]="'flex h-full min-w-0 flex-col p-6 md:p-8'">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.email.heading">Email us</span>
               </h2>
@@ -129,14 +129,14 @@ import { AecCard } from '../shared/card/card';
               <a
                 aecButton
                 [href]="mailtoHref"
-                class="mt-auto self-start"
+                [class]="'mt-auto self-start'"
                 i18n="@@app.contact.email.cta"
               >
                 Email us
               </a>
             </section>
 
-            <section aecCard class="flex h-full flex-col p-6 md:p-8">
+            <section aecCard [class]="'flex h-full min-w-0 flex-col p-6 md:p-8'">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.corrections.heading"
                   >Corrections to a listing</span
@@ -150,7 +150,7 @@ import { AecCard } from '../shared/card/card';
               <a
                 aecButton
                 routerLink="/products"
-                class="mt-auto self-start"
+                [class]="'mt-auto self-start'"
                 i18n="@@app.contact.corrections.cta"
               >
                 Browse listings
@@ -169,14 +169,20 @@ export class ContactPage {
   protected readonly wrap = BAND_WRAP_CLASS;
 
   /** The Section role on an inner span, so the unlayered h2 rule cannot beat it. */
-  protected readonly sectionTitle = 'block text-t-36 leading-[1.1] tracking-[-0.02em]';
+  protected readonly sectionTitle =
+    'block text-t-36 leading-[1.1] tracking-[-0.02em] wrap-break-word';
 
   /** A card's body at the Body role. */
   protected readonly cardBody = 'mt-4 text-t-16 leading-relaxed text-(--text-secondary)';
 
-  /** The standalone link recipe (DESIGN.md "The Link Treatment Rule"), as on `/about`. */
+  /**
+   * The standalone link recipe (DESIGN.md "The Link Treatment Rule"), as on `/about`.
+   * The address has no space to wrap at, so `max-w-full wrap-anywhere` lets it break
+   * inside the card. With `min-w-0` on the cards, that stops it widening the grid past
+   * a 320px screen when text spacing is on (AECI-1819, WCAG 1.4.10 and 1.4.12).
+   */
   protected readonly standaloneLink =
-    'inline-block rounded-(--radius-md) px-3 py-2 text-t-14 font-semibold text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 hover:text-(--text-primary)';
+    'inline-block max-w-full wrap-anywhere rounded-(--radius-md) px-3 py-2 text-t-14 font-semibold text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 hover:text-(--text-primary)';
 
   private readonly topic = inject(ActivatedRoute).snapshot.queryParamMap.get('topic');
   /** `?topic=add-product`: a product not in the directory (spec §6). */

@@ -66,11 +66,11 @@ test.describe('vendor portal nav (preview)', () => {
       // Exactly one row: a `md:hidden` mobile duplicate would double every item
       // in a screen reader's link list.
       await expect(nav(page)).toHaveCount(1);
-      // Seven sections, Conversations included (AECI-1551), plus the owner-only
+      // Seven sections, Discussions included (AECI-1551, renamed in AECI-1952), plus the owner-only
       // Billing and Proposed products (AECI-1390, AECI-1417).
       await expect(nav(page).getByRole('link')).toHaveCount(9);
       await expect(
-        nav(page).getByRole('link', { name: 'Proposed products', exact: true }),
+        nav(page).getByRole('link', { name: /^Proposed products(, \d+ need you)?$/ }),
       ).toHaveCount(1);
       await expect(nav(page).getByRole('link', { name: 'Vendor Overview' })).toHaveAttribute(
         'aria-current',
@@ -94,7 +94,7 @@ test.describe('vendor portal nav (preview)', () => {
 
   test('Products opens the product list, and a product takes over the header', async ({ page }) => {
     await page.goto(`${PATH}/overview`);
-    await clickUntil(nav(page).getByRole('link', { name: 'Products', exact: true }), () =>
+    await clickUntil(nav(page).getByRole('link', { name: /^Products(, \d+ need you)?$/ }), () =>
       expect(page).toHaveURL(new RegExp(`${PATH}/products$`), { timeout: 1_000 }),
     );
 

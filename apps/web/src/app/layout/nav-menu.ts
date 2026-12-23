@@ -72,12 +72,13 @@ import {
 } from '@angular/core';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationSkipped, NavigationStart, Router, RouterLink } from '@angular/router';
+import { NavigationSkipped, NavigationStart, Router } from '@angular/router';
 
 import { AdminStatus } from '../admin/admin-status';
 import { AdminSummaryStore } from '../admin/admin-summary.store';
 import { SessionStatus } from '../auth/session-status';
-import { injectSignInQueryParams } from '../auth/sign-in-link';
+import { SignInDialogTrigger } from '../auth/sign-in-dialog/sign-in-dialog-trigger';
+import { injectSignInHref } from '../auth/sign-in-link';
 import { isReplayedEvent } from '../core/event-replay';
 import { RouteFocus, focusIsLost } from '../core/route-focus';
 import { TaxonomyNavStore } from '../core/taxonomy/taxonomy-nav.store';
@@ -124,13 +125,14 @@ const FOCUSABLE =
     AecButton,
     AecIcon,
     CdkScrollable,
-    RouterLink,
     SearchAutocomplete,
     NavMenuAccount,
     NavMenuPanel,
+    SignInDialogTrigger,
   ],
   template: `
     <button
+      #menuToggle
       type="button"
       class="relative inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-control border aec-on-brand-edge bg-(--surface-on-brand-wash) text-(--text-on-brand) transition-colors hover:bg-(--surface-on-brand-wash-hover) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--focus-ring-on-brand)"
       [attr.aria-label]="name"
@@ -198,11 +200,14 @@ const FOCUSABLE =
               <aec-nav-menu-account />
             }
           } @else {
+            <!-- AECI-2477: opens the sign-in dialog and closes this menu (onPanelClick).
+                 Focus returns to the toggle, because the menu hides this link. -->
             <a
               aecButton
-              routerLink="/auth/login"
-              [queryParams]="signInParams()"
-              class="w-full"
+              [attr.href]="signInHref()"
+              aecSignInDialogTrigger="header"
+              [signInReturnFocus]="menuToggle"
+              [class]="'w-full'"
               i18n="@@app.header.signIn"
             >
               Sign in
@@ -217,7 +222,7 @@ export class NavMenu {
   private readonly taxonomy = inject(TaxonomyNavStore);
   protected readonly session = inject(SessionStatus);
   /** `?return=<this page>` so signing in lands back here, not on `/`. */
-  protected readonly signInParams = injectSignInQueryParams();
+  protected readonly signInHref = injectSignInHref();
   private readonly adminStatus = inject(AdminStatus);
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly router = inject(Router);
@@ -451,12 +456,21 @@ export class NavMenu {
    * A click on a panel destination closes the menu and routes in the app. It is a
    * host listener, so it is eager and it bubbles up from any panel link. The
    * links are plain hrefs (`nav-menu-panel.ts`), so this works whether or not the
-   * lazy body has hydrated. A `RouterLink` (Sign in, the account block) handles
+   * lazy body has hydrated. The Sign in link opens the sign-in dialog, so this
+   * only closes the menu under it. A `RouterLink` (the account block) handles
    * its own click and prevents the default first, so it is skipped here; the
    * route change closes the menu. A modified or non-primary click is left to the
    * browser. A replayed click already ran its native default, a full page load.
    */
   protected onPanelClick(event: MouseEvent): void {
+    // "Sign in" opened the sign-in dialog (AECI-2477): close the menu under it.
+    if (
+      event.defaultPrevented &&
+      (event.target as Element | null)?.closest?.('[data-sign-in-dialog-trigger]')
+    ) {
+      this.close(false);
+      return;
+    }
     const href = inAppLinkPath(event, `#${this.panelId} a[href]`);
     if (!href) return;
     event.preventDefault();

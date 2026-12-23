@@ -65,6 +65,12 @@ import {
 import { sha256OfBytes } from './legal-versions';
 import { EXPIRY_STAMP_CHUNK } from './license';
 
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
+}));
+
 const VENDOR_ID = '11111111-1111-4111-8111-111111111111';
 const VENDOR_B_ID = '33333333-3333-4333-8333-333333333333';
 const SEAT_ID = '22222222-2222-4222-8222-222222222222';
@@ -1282,7 +1288,7 @@ describe('a published Managed plan version that binds at the renewal (AECI-1690)
     expect(seen[0]!.newVersion).toMatchObject({ version: '1.2', pdfBase64: null });
   });
 
-  it("today's data carries no block, as before AECI-1690", async () => {
+  it('with every version a draft it carries no block, as before AECI-1690', async () => {
     await publish(await sha256OfBytes(PDF.slice()));
     const seen = await sweepWith({ UPLOADS: await bucket() }, null);
     expect(seen[0]!.newVersion).toBeUndefined();

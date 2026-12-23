@@ -146,9 +146,9 @@
     // AECI-1714: BROWSER_EVIDENCE_ENABLED is the browser report's per-tier switch.
     // "true" injects window.__AECI_BROWSER_EVIDENCE__ = { enabled: true } and the page
     // tracker posts `ran` and `interacted` to POST /api/page-views/browser-evidence.
-    // Anything else is off. Declared in every block: "true" here (local) and in
-    // staging and demo, "false" in production until Privacy Policy 1.1 is in force
-    // (AECI-1715 flips it). src/browser-evidence-enabled.spec.ts pins all four.
+    // Anything else is off. Declared in every block, and "true" in all four. Production
+    // turned on once Privacy Policy 1.2 was in force (AECI-1715).
+    // src/browser-evidence-enabled.spec.ts pins all four.
     "BROWSER_EVIDENCE_ENABLED": "true",
     //
     // AECI-2474: MY_STACK_ENABLED is the SSR Worker's copy of the API Worker's My stack
@@ -195,6 +195,13 @@
         "redact_query_string": true,
         "logs": { "enabled": true, "invocation_logs": false },
         "traces": { "enabled": true, "head_sampling_rate": 1 },
+        // AECI-1172: a two-week trial of Cloudflare Workers Issues (built-in error
+        // grouping), on staging ONLY. Read-only in the dashboard: no automation, webhook
+        // or notification may be added, because PostHog stays the only alerting plane
+        // (ADR 0024). Demo and production must not carry this key until the trial ends
+        // and an ADR 0024 amendment says so. `workers-issues-trial.spec.ts` pins both.
+        // `docs/OBSERVABILITY.md` §"Not a pipe: Workers Issues trial on staging".
+        "issues": { "enabled": true },
       },
       // WC-3 (AECI-317) + WC-4 (AECI-318) — native Cloudflare Workers Cache via
       // the two-entrypoint gateway pattern (ADR 0020 §2). The `default` export is
@@ -266,8 +273,8 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjjpvZ5o__r2fa",
         // AECI-1714: the browser report is on. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
-        // AECI-2474: My stack off, as the API's demo block. See the top-level vars note.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2474: My stack on, as the API's demo block (AECI-2464). See the top-level vars note.
+        "MY_STACK_ENABLED": "true",
       },
       "observability": {
         "enabled": true,
@@ -340,9 +347,9 @@
         // AECI-1581: REQUIRED. The production widget's public site key (Invisible
         // mode). src/turnstile-site-key.spec.ts fails without it.
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjmhctjS-s0JoR",
-        // AECI-1714: OFF. The Privacy Policy 1.1 sentence that covers the browser
-        // report is not in force yet. AECI-1715 flips this to "true" when it is.
-        "BROWSER_EVIDENCE_ENABLED": "false",
+        // AECI-1715: on. The Privacy Policy 1.2 sentence that covers the browser
+        // report is in force. See the top-level vars note.
+        "BROWSER_EVIDENCE_ENABLED": "true",
         // AECI-2474: My stack OFF, as the API's production block, until the step A
         // legal text is live (AECI-2464 flips both files). See the top-level vars note.
         "MY_STACK_ENABLED": "false",

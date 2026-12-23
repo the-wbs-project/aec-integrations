@@ -13,6 +13,15 @@ vi.mock('posthog-js/dist/module.full.no-external', async () => {
   return posthogJsModuleMock();
 });
 
+// AECI-2502: records how many `init` calls had happened when the attribution
+// build was evaluated. It must load after the bundle and before `init`.
+const attribution = vi.hoisted(() => ({ initCallsWhenLoaded: -1 }));
+vi.mock('posthog-js/dist/web-vitals-with-attribution', async () => {
+  const { posthogJsFake: fake } = await import('./posthog-js.harness');
+  attribution.initCallsWhenLoaded = fake.init.mock.calls.length;
+  return {};
+});
+
 import {
   createPostHogClient,
   TIER_2_OPERATIONAL_CONFIG,
@@ -66,11 +75,55 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(lastInitConfig()['disable_session_recording']).toBe(true);
   });
 
+  // AECI-2563: heatmaps and dead clicks are usage data, which the Privacy Policy says
+  // depends on consent. The production project has heatmaps on, so the client must pin
+  // both off before consent rather than leave them to the project setting.
+  it('pins heatmaps and dead clicks off before consent', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg['capture_heatmaps']).toBe(false);
+    expect(cfg['capture_dead_clicks']).toBe(false);
+  });
+
   it('enables the two operational signals: exceptions + web vitals', async () => {
     await createPostHogClient();
     const cfg = lastInitConfig();
     expect(cfg['capture_exceptions']).toBe(true);
-    expect(cfg['capture_performance']).toEqual({ web_vitals: true });
+    expect(cfg['capture_performance']).toEqual({ web_vitals: true, web_vitals_attribution: true });
+  });
+
+  it('loads the web-vitals attribution build before init (AECI-2502)', async () => {
+    await createPostHogClient();
+    expect(attribution.initCallsWhenLoaded).toBe(0);
+  });
+
+  // AECI-2550: a heatmap or dead click is the click position on an address. Pinning
+  // both off site-wide ended them everywhere. Now they are off before consent (AECI-2563, the
+  // test above, with My stack on or off), follow the project setting at
+  // Tier 3, and `before_send` drops them on a product page and `/account/stack`
+  // (`posthog-heatmap-scrubber.ts`), where a click on a My stack control could pair the
+  // reader with a product.
+  it('pins heatmaps and dead clicks off before consent where My stack is on, and drops a product page heatmap', async () => {
+    const g = globalThis as { __AECI_MY_STACK__?: unknown };
+    g.__AECI_MY_STACK__ = { enabled: true };
+    try {
+      await createPostHogClient();
+      const cfg = lastInitConfig();
+      expect(cfg['capture_heatmaps']).toBe(false);
+      expect(cfg['capture_dead_clicks']).toBe(false);
+      const beforeSend = cfg['before_send'] as (e: unknown) => unknown;
+      const heatmap = {
+        event: '$$heatmap',
+        properties: {
+          $heatmap_data: {
+            'https://www.aecintegrations.com/products/revit': [{ x: 1, y: 2, type: 'click' }],
+          },
+        },
+      };
+      expect(beforeSend(heatmap)).toBeNull();
+    } finally {
+      delete g.__AECI_MY_STACK__;
+    }
   });
 
   it('sets respect_dnt FALSE so DNT does not suppress the operational slice (D2)', async () => {
@@ -115,6 +168,22 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(out?.properties['$current_url']).toBe('https://www.aecintegrations.com/unsubscribe');
   });
 
+  it('wires before_send to strip identifiers from web-vitals attribution (AECI-2502)', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const userId = '9ce19c73-6d54-4b97-b6bf-c724ab8e9bad';
+    const out = beforeSend({
+      event: '$web_vitals',
+      properties: {
+        $web_vitals_INP_event: {
+          name: 'INP',
+          attribution: { interactionTarget: `td>#vendor-seat-remove-start-${userId}` },
+        },
+      },
+    });
+    expect(JSON.stringify(out)).not.toContain(userId);
+  });
+
   it('wires before_send to drop an exception thrown by a browser-injected script', async () => {
     await createPostHogClient();
     const beforeSend = lastInitConfig()['before_send'] as (
@@ -129,6 +198,33 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
       },
     });
     expect(out).toBeNull();
+  });
+
+  it('wires before_send to drop the CefSharp scanner rejection, Error and UnhandledRejection copies (AECI-2458)', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const signature = 'Object Not Found Matching Id:2, MethodName:update, ParamCount:4';
+    for (const value of [
+      signature,
+      `Non-Error promise rejection captured with value: ${signature}`,
+    ]) {
+      const out = beforeSend({
+        event: '$exception',
+        properties: { $exception_list: [{ type: 'Error', value }], $exception_values: [value] },
+      });
+      expect(out).toBeNull();
+    }
+  });
+
+  it('wires before_send to keep a near miss of the CefSharp signature', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const value = 'Object Not Found Matching Id:2, MethodName:update, ParamCount:4 in widget';
+    const event = {
+      event: '$exception',
+      properties: { $exception_list: [{ type: 'Error', value }], $exception_values: [value] },
+    };
+    expect(beforeSend(event)).not.toBeNull();
   });
 
   it('wires before_send to drop autocapture\'s masked "Script error."', async () => {
@@ -168,6 +264,15 @@ describe('TIER_3_PRODUCT_ANALYTICS_CONFIG — the upgrade delta (§3.3)', () => 
       persistence: 'localStorage+cookie',
       capture_pageview: 'history_change',
       capture_pageleave: 'if_capture_pageview',
+      capture_heatmaps: null,
+      capture_dead_clicks: null,
     });
+  });
+
+  // AECI-2550: `null`, never `undefined`. posthog-js's `set_config` skips an `undefined`
+  // value, so Tier 2's `false` would stay and consent would never restore heatmaps.
+  it('hands heatmaps and dead clicks back to the project with null, which set_config copies', () => {
+    expect(TIER_3_PRODUCT_ANALYTICS_CONFIG.capture_heatmaps).toBeNull();
+    expect(TIER_3_PRODUCT_ANALYTICS_CONFIG.capture_dead_clicks).toBeNull();
   });
 });

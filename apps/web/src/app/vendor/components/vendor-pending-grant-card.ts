@@ -31,6 +31,7 @@ import {
 } from '../../shared/form-field/form-field-classes';
 import { formatTermDate } from '../../shared/term-date/format-term-date';
 import { VendorApi } from '../vendor-api';
+import { VendorPortalStore } from '../vendor-portal-store';
 import { licenseActionErrorCode } from './vendor-license-action-errors';
 import { acceptanceHref } from './vendor-agreement-href';
 import { BILLING_LINK_CLASS } from './vendor-billing-styles';
@@ -339,6 +340,8 @@ export class VendorPendingGrantCard {
   readonly stale = output<string>();
 
   private readonly api = inject(VendorApi);
+  /** AECI-1952: an accept takes the grant off "What needs you" and the Billing count. */
+  private readonly store = inject(VendorPortalStore, { optional: true });
   private readonly locale = inject(LOCALE_ID);
 
   /** Seeded from the prefill once. A later billing re-read keeps what the owner typed. */
@@ -450,6 +453,7 @@ export class VendorPendingGrantCard {
           signer_title: v.signer_title.trim(),
         });
         this.accepted.emit(result);
+        void this.store?.refreshNeeds();
       } catch (err) {
         const mapped = grantAcceptFailure(err);
         if (mapped.stale) {

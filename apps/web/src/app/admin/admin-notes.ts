@@ -1,6 +1,7 @@
 import { Component, computed, input } from '@angular/core';
 
 import type { AdminNote, AdminNoteCode } from '@aeci/shared';
+import { SEARCH_CONSOLE_STALE_DAYS } from '@aeci/shared/api/vendor-performance-rules';
 
 import { Chip } from '../shared/chip/chip';
 
@@ -316,6 +317,33 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   // ("Days recorded: N of 28"), so this note does not repeat them (AECI-823).
   search_window_incomplete: () =>
     $localize`:@@admin.notes.searchWindowIncomplete:Some Pacific dates in this search window lack daily clicks or impressions, so the totals cover only the dates that have both.`,
+
+  // ── AECI-940 — the vendor Performance report (VENDOR_PERFORMANCE_SPEC.md §4.4) ──
+  // The Performance page renders its own vendor-safe prose for these. These strings
+  // keep this map total, so an admin surface that receives one never falls back.
+  // AECI-941: a share of the days with counted views, never of the calendar days. The
+  // Performance summary counts both periods, the composition the current one.
+  days_unclassified: (p) =>
+    $localize`:@@admin.notes.daysUnclassifiedOfViewed:${num(p, 'days')}:DAYS: of the ${num(p, 'days_with_views')}:WITH_VIEWS: days with counted views behind these figures have no traffic classes yet, so their views are not filtered for automation.`,
+  search_console_not_connected: (p) =>
+    $localize`:@@admin.notes.searchConsoleNotConnected:Search engine data for ${str(p, 'engine')}:ENGINE: is not connected for these pages yet.`,
+  search_console_stale: (p) =>
+    $localize`:@@admin.notes.searchConsoleStale:${str(p, 'engine')}:ENGINE: data is out of date. The last pull was ${str(p, 'last_pulled_at')}:LAST_PULLED_AT:, more than ${SEARCH_CONSOLE_STALE_DAYS}:STALE_DAYS: days ago.`,
+  pair_attribution_starts_at: (p) =>
+    $localize`:@@admin.notes.pairAttributionStartsAt:Integration page views are attributed to their two products from ${str(p, 'since')}:SINCE:. Days before that have no integration page figures. That is missing data, not zero.`,
+  small_group_suppressed: () =>
+    $localize`:@@admin.notes.smallGroupSuppressedSees:A vendor sees the marked source and country cells as "Hidden for privacy". Some count fewer than 5 views, and others are hidden beside them so the hidden cells together count 5 or more.`,
+  partial_failure: (p) =>
+    $localize`:@@admin.notes.partialFailure:The ${str(p, 'section')}:SECTION: section did not load. The rest of the figures are current.`,
+  window_partly_measured: (p) =>
+    $localize`:@@admin.notes.windowPartlyMeasured:Traffic records start on ${str(p, 'measured_from')}:MEASURED_FROM:, so these totals cover ${num(p, 'measured_days')}:MEASURED_DAYS: of the ${num(p, 'days')}:DAYS: days in this period.`,
+  // AECI-940, ruled 2026-12-16: the day in-app navigation began to count.
+  in_app_navigation_counted_from: (p) =>
+    $localize`:@@admin.notes.inAppNavigationCountedFrom:Product and profile views count visits that moved to the page from inside the site from ${str(p, 'since')}:SINCE:. Before that day they count only visits that opened the page directly, so earlier figures are lower. Integration page views always counted both.`,
+  outbound_clicks_partial: (p) =>
+    $localize`:@@admin.notes.outboundClicksPartial:Outbound clicks are stored for ${num(p, 'days_collected')}:DAYS_COLLECTED: of the ${num(p, 'days')}:DAYS: days in this period, so the click totals cover those days only. Clicks are collected from ${str(p, 'since')}:SINCE:.`,
+  outbound_clicks_truncated: (p) =>
+    $localize`:@@admin.notes.outboundClicksTruncated:On ${num(p, 'days')}:DAYS: days of this period the click export kept only the largest rows and counted the rest as unattributed. Clicks on those days are a floor. Forged analytics events are the likely cause.`,
 };
 
 /**

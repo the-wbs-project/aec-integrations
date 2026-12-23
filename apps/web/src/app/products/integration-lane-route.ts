@@ -3,7 +3,7 @@ import type { ProductIntegrationItem, ProductLink } from '@aeci/shared';
 /**
  * §13.2 lane routing for one endpoint edge, in its own module so the product detail
  * resolver can tag a Via heading's connector (`pushConnector`) without pulling the
- * whole lane grouping into the eager bundle (AECI-2407). `connector-lane-grouping.ts`
+ * whole lane grouping into the resolver's chunk (AECI-2407). `connector-lane-grouping.ts`
  * re-exports both names, so every other caller is unchanged.
  */
 

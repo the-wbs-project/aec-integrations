@@ -4,11 +4,13 @@ import { OverlayModule } from '@angular/cdk/overlay';
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   input,
   linkedSignal,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FIELD_LABEL_CLASS, FIELD_LABEL_TYPE_CLASS } from '../form-field/form-field-classes';
 import { AecIcon } from '../icon/icon';
@@ -83,6 +85,7 @@ let nextAecSelectId = 0;
         <button
           ngCombobox
           #cb="ngCombobox"
+          #trigger
           [id]="triggerId()"
           type="button"
           [disabled]="disabled()"
@@ -93,7 +96,7 @@ let nextAecSelectId = 0;
           [class]="triggerClass()"
         >
           <span>{{ triggerLabel() }}</span>
-          <aec-icon class="text-(--text-secondary)" name="chevron-down" decorative [size]="4" />
+          <aec-icon [class]="chevronClass()" name="chevron-down" decorative [size]="4" />
         </button>
 
         <!--
@@ -186,6 +189,20 @@ export class AecSelect {
   /** Sets `aria-invalid` on the trigger, which paints the error border
    *  (`.aec-field-control` in `styles.css`). */
   readonly invalid = input(false);
+  /** `large` is a 48px trigger, to sit beside the My stack add box (AECI-2507,
+   *  mock-up 3b). `default` keeps the 44px field height. */
+  readonly size = input<'default' | 'large'>('default');
+  /**
+   * `on-brand` draws the trigger for a Forest ground (AECI-2508, the product hero's
+   * "Add to a group"): the on-brand secondary button's wash, Bone edge and Bone ring.
+   * The listbox stays the shared white popover.
+   */
+  readonly tone = input<'default' | 'on-brand'>('default');
+  /**
+   * Keep the label for assistive technology only (AECI-2508). For a trigger whose
+   * placeholder already says what it does, as "Add to a group" does.
+   */
+  readonly labelHidden = input(false);
   readonly changed = output<string | null>();
 
   /** `@for` track key for the null-valued "any" row. */
@@ -218,16 +235,33 @@ export class AecSelect {
   protected readonly triggerId = computed(() => `${this.idBase()}-trigger`);
 
   protected readonly expanded = signal(false);
+  private readonly triggerRef = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
 
   protected readonly wrapperClass = computed(() =>
     this.layout() === 'stacked' ? 'flex w-full flex-col gap-2' : 'inline-flex items-center gap-2',
   );
 
-  protected readonly labelClass = computed(() =>
-    this.layout() === 'stacked' ? FIELD_LABEL_CLASS : FIELD_LABEL_TYPE_CLASS,
+  protected readonly labelClass = computed(() => {
+    if (this.labelHidden()) return 'sr-only';
+    return this.layout() === 'stacked' ? FIELD_LABEL_CLASS : FIELD_LABEL_TYPE_CLASS;
+  });
+
+  protected readonly chevronClass = computed(() =>
+    this.tone() === 'on-brand' ? 'text-(--text-on-brand)' : 'text-(--text-secondary)',
   );
 
   protected readonly triggerClass = computed(() => {
+    if (this.tone() === 'on-brand') {
+      // The on-brand secondary button's edge (`.aec-btn-on-brand-secondary`, the one
+      // on-Forest 3:1 control edge) and wash, at the 14px button size.
+      return (
+        'aec-btn-on-brand-secondary flex min-h-11 min-w-[11rem] items-center justify-between' +
+        ' gap-2 rounded-control border bg-(--surface-on-brand-wash) py-2 ps-4 pe-3 text-t-14' +
+        ' text-(--text-on-brand) hover:bg-(--surface-on-brand-wash-hover)' +
+        ' focus-visible:outline-3 focus-visible:outline-offset-3' +
+        ' focus-visible:outline-(--focus-ring-on-brand) aria-disabled:cursor-not-allowed'
+      );
+    }
     // `aria-disabled:`, NOT `disabled:` — Aria soft-disables by default, so the
     // trigger keeps `tabindex="0"` and announces `aria-disabled="true"` without
     // ever taking the native attribute the `disabled:` variant keys off. That is
@@ -240,7 +274,8 @@ export class AecSelect {
       'aec-field-control flex items-center justify-between gap-2 rounded-control border' +
       ' bg-(--surface-base) text-t-16 text-(--text-primary)' +
       ' focus-visible:outline-3 focus-visible:outline-offset-3' +
-      ' focus-visible:outline-(--accent-primary) aria-disabled:cursor-not-allowed';
+      ' focus-visible:outline-(--accent-primary) aria-disabled:cursor-not-allowed' +
+      (this.size() === 'large' ? ' min-h-12' : '');
     return this.layout() === 'stacked'
       ? `${base} w-full py-2 ps-4 pe-3`
       : `${base} min-w-[8rem] py-2 ps-4 pe-3`;
@@ -262,6 +297,11 @@ export class AecSelect {
   protected onChange(): void {
     const chosen = this.selection()[0];
     this.expanded.set(false);
+    // A click on an option takes focus off the trigger, and the option leaves with the
+    // popup, so focus fell to <body>. Hand it back to the trigger, as a native select
+    // keeps it (AECI-2476). By keyboard the trigger never lost it, and this is a no-op.
+    const trigger = this.triggerRef().nativeElement;
+    if (trigger.ownerDocument.activeElement !== trigger) trigger.focus({ preventScroll: true });
     if (chosen && chosen.value !== this.value()) this.changed.emit(chosen.value);
   }
 }

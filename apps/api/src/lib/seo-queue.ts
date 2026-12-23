@@ -23,7 +23,7 @@
  * A catalog URL counts as fetched by an engine when a `page_views` row has
  * `is_bot = 1`, `bot_name` equal to that engine's label, a non-NULL
  * `cf_verified_bot_category` (Cloudflare verified the bot), a `concrete_path`
- * equal to the URL's path (a pair URL also matches its other orientation), and a
+ * equal to the URL's path (each pair orientation is its own URL since AECI-340), and a
  * `created_at` inside the window. A NULL `concrete_path` never matches.
  *
  * The crawled path set is fetched ONCE per call and joined in memory. There is no
@@ -280,16 +280,11 @@ export function crawledPathsQuery(db: Db, toIso: string) {
   );
 }
 
-/** The newest fetch of a catalog URL. A pair URL also matches its other
- *  orientation, which 301s to it but is still a fetch of the pair. */
+/** The newest fetch of a catalog URL. Since AECI-340 each orientation of a pair is
+ *  its own catalog URL with a self-canonical, so a fetch of one orientation says
+ *  nothing about the other and is not merged into it. */
 function lastFetchOf(url: CatalogUrl, byPath: Map<string, string>): string | null {
-  const direct = byPath.get(url.path) ?? null;
-  if (!url.pairSlugs) return direct;
-  const [context, other] = url.pairSlugs;
-  const reverse = byPath.get(`/products/${other}/integrations/${context}`) ?? null;
-  if (direct === null) return reverse;
-  if (reverse === null) return direct;
-  return direct > reverse ? direct : reverse;
+  return byPath.get(url.path) ?? null;
 }
 
 // ─── The lanes ───────────────────────────────────────────────────────────────

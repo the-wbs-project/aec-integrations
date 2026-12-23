@@ -691,5 +691,57 @@
   </head>
   <body>
     <app-root></app-root>
+    <!--
+      AECI-2005: a hidden copy of the consent banner's element tree (src/app/analytics/consent-banner.ts).
+      The banner renders only after hydration, so without this copy the critical-CSS inliner
+      would drop its rules. Never shown. src/consent-banner-critical-css.guard.spec.ts keeps the
+      classes in step with the component.
+    -->
+    <!--
+      AECI-2005: the rules the consent banner turns on through data-consent-reserve on html.
+      The banner can show before the full stylesheet loads, and the critical-CSS inliner never
+      keeps these rules because no server HTML carries that attribute. Kept out of the head on
+      purpose: bytes added there move where a slow connection first paints the header.
+      Rationale and guards: the comments above the matching section of src/styles.css.
+    -->
+    <style>
+      html[data-consent-reserve]
+        :is(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]):not(
+          [aria-modal='true'] *,
+          .cdk-overlay-container *
+        ) {
+        scroll-margin-bottom: calc(var(--aec-consent-reserve) + 0.5rem);
+      }
+      @media (min-width: 64rem) and (max-height: 53.99rem) {
+        html[data-consent-reserve] aec-page-toc {
+          position: static;
+        }
+      }
+    </style>
+    <div hidden aria-hidden="true" data-critical-css-keep="consent-banner">
+      <div class="pointer-events-none fixed inset-x-0 bottom-0 z-50 p-4">
+        <div
+          class="aec-popover pointer-events-auto mx-auto flex max-w-3xl flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p class="text-t-14 leading-6 text-(--text-secondary)">
+            <a
+              class="text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover)"
+            ></a>
+          </p>
+          <div class="flex shrink-0 gap-3">
+            <button
+              type="button"
+              tabindex="-1"
+              class="aec-btn inline-flex min-h-11 items-center justify-center gap-2 rounded-control border text-center text-t-14 font-semibold no-underline transition-[color,background-color,border-color,outline-color,translate,scale,transform] duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 motion-safe:active:translate-y-px motion-safe:active:scale-98 disabled:pointer-events-none disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:opacity-60 aec-btn-secondary bg-(--surface-raised) text-(--text-primary) hover:bg-(--surface-sunken) hover:text-(--accent-primary) px-6 py-2"
+            ></button>
+            <button
+              type="button"
+              tabindex="-1"
+              class="aec-btn inline-flex min-h-11 items-center justify-center gap-2 rounded-control border text-center text-t-14 font-semibold no-underline transition-[color,background-color,border-color,outline-color,translate,scale,transform] duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 motion-safe:active:translate-y-px motion-safe:active:scale-98 disabled:pointer-events-none disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:opacity-60 bg-(--accent-primary) text-(--surface-base) hover:bg-(--accent-primary-hover) px-6 py-2"
+            ></button>
+          </div>
+        </div>
+      </div>
+    </div>
   </body>
 </html>

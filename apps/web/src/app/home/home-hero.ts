@@ -13,6 +13,8 @@
  *   - Right: the pair finder, a white `aecCard` that asks "Do these two connect?"
  *     with two product pickers and a Forest "Show integrations" button. On mobile
  *     it sits under the left column.
+ *     At `lg` its height has a floor equal to its final height (AECI-2442), so a
+ *     card painted from part of the HTML is centred where the whole one is.
  *
  * The "Most viewed" row (AECI-1572, AECI-1862). Up to five product links, the most
  * viewed products over 30 days from the nightly `popular_products` stats key,
@@ -181,7 +183,16 @@ const POPULAR_LINK_CLASS =
         </div>
       </div>
 
-      <div aecCard class="min-w-0 p-6 sm:p-8">
+      <!-- AECI-2442: at lg the card is centred against the left column. On a slow
+           connection the browser paints it before its HTML has all arrived, so it
+           grew and re-centred upward (0.0175 at 1280px). The floor is its final
+           height, so a part-painted card already holds its place. 24.4rem is
+           390.4px: 2px border, 64px padding, the 30px title, the 4px gap and two
+           21px hint lines, 24px, two 70.2px fields (18.2px label, 8px, 44px input),
+           two 16px gaps, 8px and the 44px button. The column is a fixed 416px at
+           every lg width, so the sum holds there. A floor, not a cap: if the text
+           wraps longer, the card grows. e2e/first-paint.spec.ts checks it. -->
+      <div aecCard [class]="'min-w-0 p-6 sm:p-8 lg:min-h-[24.4rem]'">
         <h2 id="hero-pair-title" class="text-(--text-primary)" i18n="@@home.hero.pair.title">
           Do these two connect?
         </h2>
@@ -233,7 +244,7 @@ const POPULAR_LINK_CLASS =
             (suggestionChosen)="choose('other', $event)"
             (querySubmitted)="submitPair()"
           />
-          <button aecButton type="submit" class="mt-2 w-full" i18n="@@home.hero.pair.submit">
+          <button aecButton type="submit" [class]="'mt-2 w-full'" i18n="@@home.hero.pair.submit">
             Show integrations
           </button>
         </form>

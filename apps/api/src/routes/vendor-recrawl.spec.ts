@@ -307,33 +307,39 @@ describe('vendorProfileRecrawl', () => {
 // ─── Attestation edit ────────────────────────────────────────────────────────
 
 describe('attestationEditRecrawl', () => {
-  it('announces the pair page and both endpoint products', () => {
+  it('announces both orientations of the pair page and both endpoint products', () => {
+    // AECI-340: each orientation is an indexed page with its own canonical.
     const out = attestationEditRecrawl(BASE, 'procore', 'autodesk-build');
     expect(out.indexNow).toEqual([
       `${BASE}/products/autodesk-build/integrations/procore`,
+      `${BASE}/products/procore/integrations/autodesk-build`,
       `${BASE}/products/procore`,
       `${BASE}/products/autodesk-build`,
     ]);
   });
 
-  it('tiers the pair page at 4, because it already exists and is already indexed', () => {
+  it('tiers the pair pages at 4, because they already exist and are already indexed', () => {
     // A vendor can only attest against a claim on an existing integration, so
     // `pair.created` is unreachable from here.
     const out = attestationEditRecrawl(BASE, 'procore', 'autodesk-build');
-    expect(out.gsc[0]!.reason).toBe('pair.updated');
-    expect(gscRecrawlPriority(out.gsc[0]!.reason)).toBe(4);
-    expect(out.gsc.slice(1).map((e) => e.reason)).toEqual(['product.minor', 'product.minor']);
+    for (const entry of out.gsc.slice(0, 2)) {
+      expect(entry.reason).toBe('pair.updated');
+      expect(gscRecrawlPriority(entry.reason)).toBe(4);
+    }
+    expect(out.gsc.slice(2).map((e) => e.reason)).toEqual(['product.minor', 'product.minor']);
   });
 });
 
 // ─── Product-version edit ────────────────────────────────────────────────────
 
 describe('productVersionRecrawl', () => {
-  it('announces one pair page per counterpart, in canonical slug order', () => {
+  it('announces both orientations of each counterpart pair, default orientation first', () => {
     const out = productVersionRecrawl(BASE, 'procore', ['autodesk-build', 'sage-300']);
     expect(out.indexNow).toEqual([
       `${BASE}/products/autodesk-build/integrations/procore`,
+      `${BASE}/products/procore/integrations/autodesk-build`,
       `${BASE}/products/procore/integrations/sage-300`,
+      `${BASE}/products/sage-300/integrations/procore`,
     ]);
   });
 
@@ -348,16 +354,21 @@ describe('productVersionRecrawl', () => {
 
   it('tiers every pair page at 4', () => {
     const out = productVersionRecrawl(BASE, 'procore', ['autodesk-build', 'sage-300']);
-    expect(out.gsc.map((e) => e.reason)).toEqual(['pair.updated', 'pair.updated']);
+    expect(out.gsc.map((e) => e.reason)).toEqual([
+      'pair.updated',
+      'pair.updated',
+      'pair.updated',
+      'pair.updated',
+    ]);
     for (const entry of out.gsc) expect(gscRecrawlPriority(entry.reason)).toBe(4);
   });
 
-  it('collapses a repeated counterpart to one page', () => {
+  it('collapses a repeated counterpart to one pair of pages', () => {
     // A pair can hold several `integrations` edges, and the same two products can
-    // appear in both delivered-tier tables. They name one page either way.
+    // appear in both delivered-tier tables. They name the same two pages either way.
     const out = productVersionRecrawl(BASE, 'procore', ['sage-300', 'sage-300']);
-    expect(out.indexNow).toHaveLength(1);
-    expect(out.gsc).toHaveLength(1);
+    expect(out.indexNow).toHaveLength(2);
+    expect(out.gsc).toHaveLength(2);
   });
 
   it('emits nothing for a product on no pair page', () => {

@@ -156,7 +156,7 @@ GSC_SA_KEY_JSON=
 # The BWT API key. The weekly search_ingest cron's Bing lane sends it as ?apikey=
 # to read traffic, crawl and sitemap figures into metrics_daily. Leave it EMPTY
 # locally: the key is user-wide and can call BWT write methods, and the lane also
-# needs the BWT_SITE_URL var, which no tier sets yet. Empty means the lane is
+# needs the BWT_SITE_URL var, which only production sets. Empty means the lane is
 # skipped. Production only, CI-pushed from the BWT_API_KEY_PRODUCTION GH secret by
 # promote-to-prod.yml.
 BWT_API_KEY=
@@ -320,6 +320,10 @@ EMAIL_BCC=
 # quality), so locally they are suppressed whatever this says. Absent → every operator send is a 'skipped' no-op.
 SUPPORT_EMAIL=
 
+# The Monday weekly digest's recipients (AECI-2532), comma-separated. Production only,
+# so locally it is suppressed whatever this says. Absent → the weekly send is 'skipped'.
+WEEKLY_DIGEST_TO=
+
 # ─── IndexNow notification after promote (AECI-236 / §20.2) ─────────────────
 # Promote and vendor writes BUFFER the affected public URLs in indexnow_queue. Since
 # AECI-1476 a GitHub Actions runner sends them to IndexNow (Bing / Yandex / …) once a
@@ -345,6 +349,16 @@ INDEXNOW_KEY=
 #   INDEXNOW_RUNNER_TOKEN=… pnpm --filter @aeci/api ops:indexnow-runner -- --site http://localhost:8790
 # Generate a token with e.g. `openssl rand -hex 32`.
 INDEXNOW_RUNNER_TOKEN=
+
+# Bearer token for the outbound-click export's ingest route (AECI-940):
+#   POST /api/internal/outbound-clicks/day
+# The GitHub Actions job (.github/workflows/outbound-clicks-export.yml) presents it.
+# PRODUCTION ONLY, pushed by promote-to-prod.yml from OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION.
+# FAIL-CLOSED: absent → the route 401s. To post a recorded fixture locally, set any value
+# here and the same value in the shell:
+#   OUTBOUND_CLICKS_INGEST_TOKEN=… pnpm --filter @aeci/api ops:outbound-clicks-export -- --site http://localhost:8790 --fixture scripts/fixtures/outbound-clicks-hogql.json
+# Never a PostHog key: the PostHog key lives only in GitHub Actions (ADR 0024).
+OUTBOUND_CLICKS_INGEST_TOKEN=
 
 # Public site base URL (no trailing slash) — SHARED by transactional email (the
 # absolute links in the approved/rejected emails, AECI-240) AND the IndexNow

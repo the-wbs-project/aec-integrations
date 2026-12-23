@@ -87,32 +87,43 @@ describe('the real legal sources (AECI-1361)', () => {
 
   it('builds: every versioned document carries its archives', () => {
     const map = buildLegalVersions(realSources());
-    expect(map.get('terms')!.current.version).toBe('1.1');
+    expect(map.get('terms')!.current.version).toBe('1.2');
     expect(map.get('terms')!.versions.get('1.0')!.supersededOn).toBe('October 14, 2026');
-    expect(map.get('privacy')!.current.version).toBe('1.1');
+    expect(map.get('privacy')!.current.version).toBe('1.2');
     expect(map.get('privacy')!.versions.get('1.0')!.supersededOn).toBe('October 13, 2026');
     // AECI-1428: when Managed ends, the fields stay the vendor's.
     expect(map.get('vendor-terms')!.versions.get('1.0')!.supersededOn).toBe('October 28, 2026');
     // AECI-1363: production held a 1.1 acceptance, so counsel's held items bumped to 1.2,
     // and two 1.2 acceptances bumped legal branch 5 to 1.3.
     // AECI-2319: three 1.3 claims of November 30, 2026 bumped the Change history trim to 1.4.
-    expect(map.get('vendor-terms')!.current.version).toBe('1.4');
+    expect(map.get('vendor-terms')!.current.version).toBe('1.5');
     expect(map.get('vendor-terms')!.versions.get('1.1')!.supersededOn).toBe('November 7, 2026');
     expect(map.get('vendor-terms')!.versions.get('1.2')!.supersededOn).toBe('November 12, 2026');
     expect(map.get('vendor-terms')!.versions.get('1.3')!.supersededOn).toBe('December 1, 2026');
-    expect(map.get('managed-plan-agreement')!.current.version).toBe('1.1');
+    expect(map.get('managed-plan-agreement')!.current.version).toBe('1.2');
     expect(map.get('managed-plan-agreement')!.versions.get('1.0')!.supersededOn).toBe(
       'October 28, 2026',
     );
     // AECI-2312: three Vendor Terms 1.3 claims of November 30, 2026 recorded policy 1.0,
     // so ruling 70's wording bumped the Listing Accuracy Policy to 1.1.
-    expect(map.get('listing-accuracy')!.current.version).toBe('1.1');
+    expect(map.get('listing-accuracy')!.current.version).toBe('1.2');
     expect(map.get('listing-accuracy')!.versions.get('1.0')!.supersededOn).toBe('December 1, 2026');
     // AECI-2319: the same three claims recorded Review Guidelines 1.0, so the trim bumped it.
-    expect(map.get('review-guidelines')!.current.version).toBe('1.1');
+    expect(map.get('review-guidelines')!.current.version).toBe('1.2');
     expect(map.get('review-guidelines')!.versions.get('1.0')!.supersededOn).toBe(
       'December 1, 2026',
     );
+    // AECI-2479: the first in-force versions superseded the last drafts on December 16, 2026.
+    for (const [slug, draft] of [
+      ['terms', '1.1'],
+      ['privacy', '1.1'],
+      ['vendor-terms', '1.4'],
+      ['managed-plan-agreement', '1.1'],
+      ['listing-accuracy', '1.1'],
+      ['review-guidelines', '1.1'],
+    ] as const) {
+      expect(map.get(slug)!.versions.get(draft)!.supersededOn).toBe('December 16, 2026');
+    }
   });
 
   it('the archived vendor documents 1.0 still say the fields are handed back; 1.1 does not', () => {
@@ -200,6 +211,12 @@ describe('the real legal sources (AECI-1361)', () => {
       '/legal/listing-accuracy/v1.0',
       '/legal/vendor-terms/v1.3',
       '/legal/review-guidelines/v1.0',
+      '/legal/terms/v1.1',
+      '/legal/privacy/v1.1',
+      '/legal/review-guidelines/v1.1',
+      '/legal/listing-accuracy/v1.1',
+      '/legal/vendor-terms/v1.4',
+      '/legal/managed-plan-agreement/v1.1',
     ]);
   });
 });

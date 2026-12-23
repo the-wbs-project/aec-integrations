@@ -1005,8 +1005,8 @@ describe('runAttestationNotifySweep — unread threads line (AECI-1537)', () => 
 
     const sent = sentBodies();
     expect(sent.map((m) => m.to)).toEqual(['acme@example.com']);
-    expect(sent[0].subject).toBe('1 conversation has new messages');
-    expect(sent[0].text).toContain('1 conversation has new messages');
+    expect(sent[0].subject).toBe('1 discussion has new messages');
+    expect(sent[0].text).toContain('1 discussion has new messages');
     // The line never quotes a message (§15.3).
     expect(sent[0].text).not.toContain('Hello there');
     expect(result).toMatchObject({ found: 0, digestsSent: 1 });
@@ -1036,7 +1036,7 @@ describe('runAttestationNotifySweep — unread threads line (AECI-1537)', () => 
     const sent = sentBodies();
     expect(sent.map((m) => m.to)).toEqual(['acme@example.com']);
     expect(sent[0].subject).toBe('Procore confirmed RFIs with Revit');
-    expect(sent[0].text).toContain('2 conversations have new messages.');
+    expect(sent[0].text).toContain('2 discussions have new messages.');
   });
 
   it('respects the nudge mute: a muted seat gets no thread-only digest', async () => {

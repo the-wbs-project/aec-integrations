@@ -2289,6 +2289,36 @@ describe('ProductDetailPage About band (AECI-1780)', () => {
     expect(hidden.querySelector('#about')!.classList).toContain(SPLIT);
   });
 
+  it('puts a description on its own beside the heading across the band', () => {
+    const { el } = setup(buildProduct({ audiences: [], trades: [], phases: [] }));
+    const about = el.querySelector('#about')!;
+    const description = about.querySelector('[data-testid=product-description]')!;
+    const component = about.querySelector('aec-product-about')!;
+    expect(about.querySelector('[data-testid=product-who-it-is-for]')).toBeNull();
+    expect(component.classList).toContain('lg:col-span-2');
+    expect(description.parentElement?.className).toContain('lg:grid-cols-');
+    expect(
+      about.querySelector('#description-title')!.compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('uses the same layout for a description under review without audience details', () => {
+    const { el } = setup(
+      buildProduct({
+        description: null,
+        under_review: ['description'],
+        audiences: [],
+        trades: [],
+        phases: [],
+      }),
+    );
+    const about = el.querySelector('#about')!;
+    expect(about.querySelector('aec-product-about')!.classList).toContain('lg:col-span-2');
+    expect(about.querySelector('[data-testid=description-under-review]')).not.toBeNull();
+    expect(about.querySelector('[data-testid=product-who-it-is-for]')).toBeNull();
+  });
+
   it('drops a facet emptied by AECi, and lists the removal in the panel', () => {
     const { el } = setup(
       buildProduct({

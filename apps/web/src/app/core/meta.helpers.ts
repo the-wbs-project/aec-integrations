@@ -696,8 +696,8 @@ function aboutProduct(origin: string, product: PairSubjectLd): AboutSoftwareAppl
 /**
  * Build the pair page's `WebPage` payload. `canonical` is the already
  * query-stripped canonical URL (the resolver's single source of truth, so this
- * needs no change when AECI-340 gives each orientation a self-referential
- * canonical); `origin` is its scheme+host via {@link originOf}. `name` and
+ * needed no change when AECI-340 gave each orientation of a pair with an
+ * integration a self-referential canonical); `origin` is its scheme+host via {@link originOf}. `name` and
  * `description` are passed in already `$localize`d so this module stays
  * Angular-free and the structured data can never drift from the `<title>`.
  */
@@ -733,9 +733,9 @@ export function buildPairJsonLd(input: {
  * `homeLabel` and `integrationsLabel` are passed in under the template's own
  * `@@pair.breadcrumb.home` / `@@pair.breadcrumb.integrations` message ids, so a
  * translation can never move the visible text without moving the markup with it.
- * The final crumb omits `item` per schema.org convention for the current page,
- * which also keeps the payload correct on the non-default orientation, whose
- * canonical points at the other URL.
+ * The final crumb omits `item` per schema.org convention for the current page.
+ * Before AECI-340 that also kept the payload correct on the non-default
+ * orientation, whose canonical then pointed at the other URL.
  */
 export function buildPairBreadcrumbLd(input: {
   canonical: string;

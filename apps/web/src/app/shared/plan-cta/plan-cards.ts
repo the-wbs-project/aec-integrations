@@ -58,7 +58,7 @@ import { AecIcon } from '../icon/icon';
       <section
         aecCard
         data-plan-card="free"
-        class="flex flex-col p-6 sm:row-span-6 sm:grid sm:grid-rows-subgrid sm:gap-y-0"
+        [class]="'flex flex-col p-6 sm:row-span-6 sm:grid sm:grid-rows-subgrid sm:gap-y-0'"
         aria-labelledby="plan-card-free"
       >
         <h3 id="plan-card-free" class="aec-plan-card-name text-(--text-primary)">
@@ -73,7 +73,7 @@ import { AecIcon } from '../icon/icon';
             [routerLink]="portalPath"
             aecButton
             variant="secondary"
-            class="mt-4"
+            [class]="'mt-4'"
             i18n="@@planCta.portal"
             >Go to your portal</a
           >
@@ -85,7 +85,7 @@ import { AecIcon } from '../icon/icon';
             (click)="track('free')"
             aecButton
             variant="secondary"
-            class="mt-4"
+            [class]="'mt-4'"
             i18n="@@planCta.claim"
             >Claim your listing</a
           >
@@ -106,7 +106,7 @@ import { AecIcon } from '../icon/icon';
       <section
         aecCard
         data-plan-card="managed"
-        class="aec-plan-card-featured flex flex-col p-[23px] sm:row-span-6 sm:grid sm:grid-rows-subgrid sm:gap-y-0"
+        [class]="'aec-plan-card-featured flex flex-col p-[23px] sm:row-span-6 sm:grid sm:grid-rows-subgrid sm:gap-y-0'"
         aria-labelledby="plan-card-managed"
       >
         <h3 id="plan-card-managed" class="aec-plan-card-name text-(--text-primary)">
@@ -118,7 +118,7 @@ import { AecIcon } from '../icon/icon';
           <span class="text-sm text-(--text-secondary)">{{ copy.managed.unit }}</span>
         </p>
         @if (portal()) {
-          <a [routerLink]="portalPath" aecButton class="mt-4" i18n="@@planCta.portal"
+          <a [routerLink]="portalPath" aecButton [class]="'mt-4'" i18n="@@planCta.portal"
             >Go to your portal</a
           >
         } @else {
@@ -128,7 +128,7 @@ import { AecIcon } from '../icon/icon';
             [aecClaimDialogPage]="page()"
             (click)="track('managed')"
             aecButton
-            class="mt-4"
+            [class]="'mt-4'"
             i18n="@@planCta.claim"
             >Claim your listing</a
           >

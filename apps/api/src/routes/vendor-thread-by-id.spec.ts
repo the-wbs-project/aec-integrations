@@ -403,3 +403,63 @@ describe('GET /api/vendor/threads (AECI-1551)', () => {
     expect(await t.db.select().from(claimThreadReads)).toEqual([]);
   });
 });
+
+describe('GET /api/vendor/threads, unread (AECI-1952)', () => {
+  const unreadOf = (body: JsonBody) =>
+    Object.fromEntries((body.data as JsonBody[]).map((r) => [r.id, r.unread]));
+
+  it('marks an open thread with an unread message from the other company', async () => {
+    const res = await getPath('/api/vendor/threads', AUTH_A);
+    expect(res.status).toBe(200);
+    expect(() => ListVendorThreadsResponseSchema.parse(res.body)).not.toThrow();
+    // T_OPEN holds Bentley's message and Autodesk's seat has no marker. The closed
+    // and the detached threads never count, the digest's rule.
+    expect(unreadOf(res.body)).toEqual({ [T_OPEN]: true, [T_LIVE]: false, [T_DETACHED]: false });
+  });
+
+  it('never marks a thread for the company that wrote the message', async () => {
+    const res = await getPath('/api/vendor/threads', AUTH_B);
+    expect(unreadOf(res.body)[T_OPEN]).toBe(false);
+  });
+
+  it('clears once the seat opens the thread, and returns on a newer message', async () => {
+    expect((await get(T_OPEN, AUTH_A)).status).toBe(200);
+    expect(unreadOf((await getPath('/api/vendor/threads', AUTH_A)).body)[T_OPEN]).toBe(false);
+
+    // A newer message from the other company makes it unread again.
+    await t.db.insert(claimThreadMessages).values({
+      id: uuid(303),
+      threadId: T_OPEN,
+      authorProfileId: SEAT_B,
+      authorVendorId: VENDOR_B,
+      body: 'a follow-up',
+      createdAt: '2999-01-01T00:00:00.000Z',
+    });
+    expect(unreadOf((await getPath('/api/vendor/threads', AUTH_A)).body)[T_OPEN]).toBe(true);
+  });
+
+  it('is per seat: another seat of the same company keeps its own marker', async () => {
+    const SEAT_A2 = uuid(103);
+    await t.db.insert(profiles).values({ id: SEAT_A2, role: 'vendor_admin', vendorId: VENDOR_A });
+    await get(T_OPEN, AUTH_A);
+    const other = await getPath('/api/vendor/threads', seat(SEAT_A2, VENDOR_A));
+    expect(unreadOf(other.body)[T_OPEN]).toBe(true);
+  });
+
+  it('ignores a deleted message from the other company', async () => {
+    await t.db
+      .update(claimThreadMessages)
+      .set({ deletedAt: '2026-10-30T11:00:00.000Z' })
+      .where(eq(claimThreadMessages.id, uuid(302)));
+    expect(unreadOf((await getPath('/api/vendor/threads', AUTH_A)).body)[T_OPEN]).toBe(false);
+  });
+
+  it('status=unread lists only the unread threads, with a matching total', async () => {
+    const res = await getPath('/api/vendor/threads?status=unread', AUTH_A);
+    expect(res.status).toBe(200);
+    expect((res.body.data as JsonBody[]).map((r) => r.id)).toEqual([T_OPEN]);
+    expect(res.body.total).toBe(1);
+    // The list read writes no marker, filtered or not.
+    expect(await t.db.select().from(claimThreadReads)).toEqual([]);
+  });
+});

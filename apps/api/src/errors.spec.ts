@@ -90,6 +90,30 @@ describe('errorHandler — default (client errors are silent)', () => {
     );
   });
 
+  it('answers a transient platform error with 503 DEPENDENCY_FAILURE (AECI-2472)', async () => {
+    const res = await request(
+      appThatThrows(new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.')),
+    );
+
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('DEPENDENCY_FAILURE');
+    expect(body.error.message).not.toContain('overloaded');
+    expect(lastLogEvent()).toMatchObject({
+      level: 'error',
+      message:
+        'Transient platform error: D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+    });
+  });
+
+  it('finds a transient platform error in the cause chain', async () => {
+    const res = await request(
+      appThatThrows(new Error('D1_ERROR', { cause: new Error('Network connection lost.') })),
+    );
+
+    expect(res.status).toBe(503);
+  });
+
   it('omits `cause` when the error has none', async () => {
     await request(appThatThrows(new Error('plain')));
     expect(lastLogEvent()).not.toHaveProperty('cause');

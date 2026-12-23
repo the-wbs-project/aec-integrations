@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { Combobox, ComboboxPopup, ComboboxWidget } from '@angular/aria/combobox';
 import { Listbox, Option } from '@angular/aria/listbox';
 import { OverlayModule } from '@angular/cdk/overlay';
@@ -33,7 +34,8 @@ export type ProductComboboxItem = Pick<ProductListItem, 'id' | 'name' | 'slug'> 
   Partial<Pick<ProductListItem, 'logo_url' | 'vendor'>>;
 
 /** The caller's search. It should ask the server for `sort=name`, so the rows
- *  arrive A to Z; the picker keeps the order it is given. */
+ *  arrive A to Z, or `sort=name_prefix` for names that start with the text first
+ *  (the My stack add box, AECI-2501). The picker keeps the order it is given. */
 export type ProductComboboxSearch = (
   query: string,
 ) => Promise<{ readonly data: readonly ProductComboboxItem[] }>;
@@ -98,9 +100,7 @@ type Phase = 'idle' | 'short' | 'loading' | 'done' | 'error';
   host: { class: 'block' },
   template: `
     <div class="relative w-full" #origin>
-      <span
-        class="pointer-events-none absolute start-3 top-1/2 flex -translate-y-1/2 text-(--text-secondary)"
-      >
+      <span [class]="iconClass()">
         <aec-icon name="search" decorative [size]="4" />
       </span>
       <input
@@ -187,12 +187,16 @@ type Phase = 'idle' | 'short' | 'loading' | 'done' | 'error';
                 class="group m-0 flex max-h-[min(20rem,50vh)] list-none flex-col gap-1 overflow-y-auto p-2"
               >
                 @for (p of visible(); track p.id) {
+                  @let isSaved = savedSet().has(p.id);
                   <li
                     ngOption
                     [value]="p"
-                    [label]="p.name"
-                    class="flex cursor-pointer items-center gap-3 rounded-mark px-2 py-2 group-data-[navigated=true]:data-[active=true]:bg-(--surface-sunken)"
+                    [label]="isSaved ? p.name + ', ' + savedLabel() : p.name"
+                    [disabled]="isSaved"
+                    [class]="optionClass()"
                     data-product-option
+                    [attr.data-saved]="isSaved ? 'true' : null"
+                    [attr.data-product-id]="p.id"
                   >
                     <aec-logo-or-initial
                       [claimStatus]="'server-filtered'"
@@ -200,16 +204,31 @@ type Phase = 'idle' | 'short' | 'loading' | 'done' | 'error';
                       [name]="p.name"
                       size="sm"
                     />
-                    <span class="flex min-w-0 flex-col">
-                      <span class="truncate text-sm font-semibold text-(--text-primary)">{{
-                        p.name
-                      }}</span>
+                    <span class="flex min-w-0 flex-1 flex-col">
+                      <span [class]="isSaved ? nameSavedClass() : nameClass()">
+                        @if (highlight() && matchParts(p.name); as parts) {
+                          {{ parts[0]
+                          }}<mark
+                            class="bg-transparent text-inherit underline decoration-(--accent-secondary) decoration-2 underline-offset-3"
+                            >{{ parts[1] }}</mark
+                          >{{ parts[2] }}
+                        } @else {
+                          {{ p.name }}
+                        }
+                      </span>
                       @if (p.vendor; as vendor) {
-                        <span class="truncate text-xs text-(--text-secondary)">{{
-                          vendor.name
-                        }}</span>
+                        <span [class]="vendorClass()">{{ vendor.name }}</span>
                       }
                     </span>
+                    @if (isSaved) {
+                      <span
+                        class="inline-flex shrink-0 items-center gap-1 text-t-13 text-(--text-secondary)"
+                        aria-hidden="true"
+                        data-product-option-saved
+                      >
+                        <aec-icon name="check" decorative [size]="3.5" />{{ savedLabel() }}
+                      </span>
+                    }
                   </li>
                 }
               </ul>
@@ -241,9 +260,29 @@ export class ProductCombobox {
   readonly placeholder = input<string | null>(null);
   /** The listbox's accessible name. */
   readonly listLabel = input($localize`:@@productCombobox.list:Matching products`);
+  /**
+   * Product ids offered but not choosable (AECI-2507, the My stack add box). Each shows
+   * with {@link savedLabel} as a disabled option, so the reader sees why it cannot be
+   * added. Unlike {@link exclude}, the row stays in the list. Unset, no row is marked.
+   */
+  readonly saved = input<readonly string[]>([]);
+  /** The words beside a {@link saved} row, also read with its name. */
+  readonly savedLabel = input($localize`:@@productCombobox.saved:In your stack`);
+  /** Underline the typed text inside each name (the My stack add box, mock-up 3h). */
+  readonly highlight = input(false);
+  /**
+   * `large` is the My stack add box (mock-up 3h): a 48px field-recipe input with 16px
+   * text, and 52px rows. `default` is unchanged for every other caller.
+   */
+  readonly size = input<'default' | 'large'>('default');
 
   /** A product was chosen. The query and the results clear. */
   readonly picked = output<ProductComboboxItem>();
+  /**
+   * Enter on a {@link saved} row, the active one (AECI-2476). Aria never selects it.
+   * It is not a pick: nothing clears, and the host says why nothing was added.
+   */
+  readonly savedPicked = output<ProductComboboxItem>();
   /** Text for the host's single polite live region: the result count, or the failure. */
   readonly announce = output<string>();
   /**
@@ -275,6 +314,8 @@ export class ProductCombobox {
   private readonly results = signal<readonly ProductComboboxItem[]>([]);
   /** The query the shown results answer, for the empty-state sentence. */
   private readonly settledQuery = signal('');
+
+  protected readonly savedSet = computed(() => new Set(this.saved()));
 
   protected readonly visible = computed(() => {
     const excluded = new Set(this.exclude());
@@ -324,7 +365,52 @@ export class ProductCombobox {
     }
   });
 
+  protected readonly iconClass = computed(
+    () =>
+      `pointer-events-none absolute ${this.size() === 'large' ? 'start-4' : 'start-3'} top-1/2 flex -translate-y-1/2 text-(--text-secondary)`,
+  );
+
+  protected readonly optionClass = computed(
+    () =>
+      `flex cursor-pointer items-center gap-3 rounded-mark ${this.size() === 'large' ? 'min-h-14 px-3 py-2' : 'px-2 py-2'} aria-disabled:cursor-default group-data-[navigated=true]:data-[active=true]:bg-(--surface-sunken)`,
+  );
+
+  private readonly nameSize = computed(() => (this.size() === 'large' ? 'text-t-14' : 'text-sm'));
+  protected readonly nameClass = computed(
+    () => `truncate ${this.nameSize()} font-semibold text-(--text-primary)`,
+  );
+  /** A saved row's name reads in secondary ink, as mock-up 3h draws it. */
+  protected readonly nameSavedClass = computed(
+    () => `truncate ${this.nameSize()} font-semibold text-(--text-secondary)`,
+  );
+  protected readonly vendorClass = computed(
+    () => `truncate ${this.size() === 'large' ? 'text-t-13' : 'text-xs'} text-(--text-secondary)`,
+  );
+
+  /**
+   * The name split around the first case-blind match of the query the rows answer:
+   * `[before, match, after]`, or `null` when the name does not hold it.
+   */
+  protected matchParts(name: string): readonly [string, string, string] | null {
+    const query = this.settledQuery();
+    if (query === '') return null;
+    const at = name.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
+    if (at < 0) return null;
+    return [name.slice(0, at), name.slice(at, at + query.length), name.slice(at + query.length)];
+  }
+
   protected readonly inputClass = computed(() => {
+    if (this.size() === 'large') {
+      // The field recipe (`FIELD_INPUT_CLASS`): `aec-field-control` draws the 3:1 edge,
+      // the red edge on `aria-invalid` and the Forest edge on focus. 48px tall, with
+      // room for the leading glyph and the trailing clear button.
+      return (
+        'aec-field-control min-h-12 w-full rounded-control border bg-(--surface-base) py-2 ps-11 pe-16' +
+        ' text-t-16 text-(--text-primary) placeholder:text-(--text-secondary)' +
+        ' focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)' +
+        ' aria-disabled:cursor-not-allowed'
+      );
+    }
     // The error tell is the border plus the caller's message. Until AECI-2088 this
     // red edge never showed: the `*` border rule was unlayered and beat it.
     const border = this.invalid()
@@ -343,6 +429,7 @@ export class ProductCombobox {
   private seq = 0;
 
   private readonly destroyRef = inject(DestroyRef);
+  private readonly doc = inject(DOCUMENT);
 
   constructor() {
     // Aria expands on every keystroke. With no rows to point at, an expanded
@@ -367,6 +454,19 @@ export class ProductCombobox {
   protected onEnterKey(event: Event): void {
     if (isReplayedEvent(event)) return;
     event.preventDefault();
+    // Aria never selects a disabled row, so Enter on a saved one did nothing at all.
+    const saved = this.activeSavedRow();
+    if (saved !== null) this.savedPicked.emit(saved);
+  }
+
+  /** The active row, when the reader has moved onto one and it is a saved product. */
+  private activeSavedRow(): ProductComboboxItem | null {
+    if (!this.navigated()) return null;
+    const activeId = this.popupListbox()?.activeDescendant();
+    if (!activeId) return null;
+    const productId = this.doc.getElementById(activeId)?.getAttribute('data-product-id');
+    if (!productId || !this.savedSet().has(productId)) return null;
+    return this.visible().find((p) => p.id === productId) ?? null;
   }
 
   protected onInput(event: Event): void {
@@ -384,6 +484,11 @@ export class ProductCombobox {
   protected onSelect(values: ProductComboboxItem[]): void {
     const chosen = values.at(-1);
     if (!chosen) return; // the reset below re-enters here with []
+    if (this.savedSet().has(chosen.id)) {
+      // A disabled option is never a pick, even if Aria lets one through.
+      this.selection.set([]);
+      return;
+    }
     this.selection.set([]);
     this.query.set('');
     this.schedule('');

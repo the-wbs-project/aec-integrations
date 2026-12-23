@@ -39,6 +39,8 @@ The most distinctive concern for this codebase. Code that diverges from the spec
 - Does the code use the entity types, error codes, and field names defined in `API_CONTRACTS.md` and `DATABASE_SCHEMA.md`?
 - Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
 
+- Does the diff add a form opened from a button in a list row, a table row or a card, and show it inline under that row or card? It opens in a dialog instead, in the vendor portal and the admin console alike (`DESIGN.md` "The Detached-Form Rule", ruled 2026-11-27, extended to the console by AECI-2482). The model is a Spartan `BrnDialog` that opens on its title, cannot be dismissed while it sends, closes on success and announces once closed (`vendor/components/vendor-logo-field.ts`). In the console, reuse the shared `AdminFormDialog` (`admin/console/admin-form-dialog.ts`, AECI-2483), never a hand copy. A new inline one is **MAJOR**. A confirmation that asks for no entry may stay inline beside its button.
+
 - Does a page the diff touches behave like the other pages with the same pattern (paging, filters, sort, view toggle, empty/loading/error states)? A difference nobody has ruled on is **MAJOR**: raise it with Chris rather than fixing or accepting it silently. `DESIGN.md` "The Same-Behavior Rule".
 
 - If a `## Spec Review` block exists for this issue (posted in the conversation, a Linear comment, or the PR body), were its findings addressed or explicitly waived? An unaddressed plan-time **CRITICAL** is a **BLOCKER** here; an unaddressed **MAJOR** stays **MAJOR**. If the plan check was never run and the diff contradicts its spec section, say so.
@@ -88,6 +90,7 @@ The `/legal/*` pages are public promises, and the two vendor agreements are acce
 - Worker code using the Supabase service role key without justification (defeats RLS)
 - Role check missing or wrong (`role === 'admin'` vs `role === 'vendor_admin'` mix-up)
 - Vendor-scoped operations not checking `vendor_id` matches the authenticated user
+- Does the diff add a **new** `/api/vendor/*` write? Its domain rules and its `db.batch` belong in a function under `apps/api/src/lib/` that takes `db` and the actor as plain values, so a caller that is not a web route can reach the same rules. The handler parses the body, runs the ownership or seat check and calls it. The model is `applyMappingEdit` in `lib/connector-mapping-edit.ts`, which the vendor and admin routes share. Where the function must stamp a vendor audit row, pass the stamp in as `commitVetoChange` does, and take `metadata.source` as a parameter, not a constant. A new vendor write whose rules live only in the handler is **MINOR**. Existing writes are not rewritten for this. The reason is the parked vendor API and MCP server (AECI-2337): the 2026-12-15 audit found 71 vendor writes and none callable without the request context.
 - Worker route writes to a table that has a permissive RLS policy for the calling user but the code uses the Supabase service-role key instead of the user's JWT (defeats RLS, masks auth-model violations). See `AUTH_AND_RLS.md` §3.1 (the split-identity seam register) for the operations that legitimately require service role — anything outside that list should use a JWT-scoped client, and a new service-role call should be added to that register in the same PR.
 
 ### Performance
@@ -166,10 +169,11 @@ Connection budget and fan-out (AECI-666, ADR 0021's 2026-08-27 amendment). `Lint
 - A new **product event** shipped without its row in `ANALYTICS.md` §4, or a **renamed** shipped
   event (a rename splits the series; there is no rename-and-backfill)
 - Free text in an event property (§2 of `ANALYTICS.md`) — identifiers and shapes, never contents
-- A browser capture placed in the wrong consent tier: errors + web vitals + `app_started` are
-  Tier 2 (every visitor, DNT/GPC included, memory persistence, no identifier); pageviews, the
-  event catalogue and `identify`/groups are Tier 3 (consented only). Writing anything persistent
-  pre-consent is a defect
+- A browser capture placed in the wrong consent tier: errors + web vitals are Tier 2, and
+  nothing else is (every visitor, DNT/GPC included, memory persistence, no identifier). The
+  Privacy Policy names exactly those two, so any other event before consent is a defect: AECI-2568
+  retired `app_started` for that reason. Pageviews, the event catalogue and `identify`/groups are
+  Tier 3 (consented only). Writing anything persistent pre-consent is a defect
 - A new `page_views` column that does not say what a privacy-signal row stores in it. A DNT/GPC
   row (`privacy_signal = true`, AECI-1386) is an anonymous counter. A column that identifies the
   browser, network or link must be added to `PRIVACY_NULLED` in `routes/page-views.ts`, and the

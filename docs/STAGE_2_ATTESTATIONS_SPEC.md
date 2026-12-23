@@ -1589,7 +1589,7 @@ seat) is history. See the as-built note at the end of §7.3.
   copy. The send's dedupe key is `attestation-digest:{vendorId}:{profileId}:{YYYY-MM-DD}` (UTC),
   so a queue retry cannot send a second digest to a seat the same day.
 - **Unread threads (AECI-1537, §15.8).** The digest also carries one line per seat, "{N}
-  conversations have new messages". It counts the open threads on the seat's company that still have their claim (AECI-1542) and hold a
+  discussions have new messages" (worded "conversations" until AECI-1952). It counts the open threads on the seat's company that still have their claim (AECI-1542) and hold a
   non-deleted message from the other company newer than the seat's `claim_thread_reads.read_at`, or
   any such message when the seat has no marker. Closed threads do not count: they take no reply,
   and a closed thread is reached from its own close notice (§15.8, AECI-1548). The line alone is enough to
@@ -2916,6 +2916,7 @@ What the builder puts in the batch, each write with its own audit row
 | each LIVE owned evidenced pair (`connector_evidenced_pairs`, AECI-1089) | `claimed_at` → NULL | `integration.updated` on entity type `connector_evidenced_pair`, `metadata.connectorPowered = true`, `metadata.anchor = 'evidenced_pair'`, `reason = 'owner-seat-revoked'` |
 | the same pair | `maintained_by` → `'aeci'`, only when no live vendor attestation survives on a claim anchored on it (§13.4) | as above, `reason = 'maintenance-marker'`, `cause = 'owner-seat-revoked'` |
 | each open contest routed to this owner | `routed_to` → `'aeci'`, for good (unstamped) | `integration.contest.rerouted`, plus an `open → open` transition |
+| each open Sync Service data flow report routed to this owner (AECI-2558) | `routed_to` → `'aeci'`, for good; `owner_vendor_id` kept | `integration.pair_contest.rerouted`, `metadata.reason = 'records-returned-to-aeci'`, plus an `open → open` transition (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.4) |
 
 The rules behind the table:
 
@@ -3789,7 +3790,7 @@ regenerated from it in the same PR.
 | Entry | Channel | To | Rule |
 |---|---|---|---|
 | `portal-thread-message` | portal | Every seat of the other company | One row per message, written in the post's batch, like `portal-contest-submitted`. It links the thread's page by id (AECI-1551). The Messages list shows only the newest row per thread, so a busy thread cannot push other notices past the 50-row cap. The ledger keeps every row |
-| `attestation-digest` (extended) | email + portal | Every seat with an unread thread | One line, "{N} conversations have new messages", in the existing once-per-seat-per-day digest (§7.1). Same `envRule`, same `nudge-mute` opt-out |
+| `attestation-digest` (extended) | email + portal | Every seat with an unread thread | One line, "{N} discussions have new messages", in the existing once-per-seat-per-day digest (§7.1). Same `envRule`, same `nudge-mute` opt-out |
 | `thread-help-requested` | email | The support inbox | One per thread, on the ask |
 | `portal-thread-closed` | portal | Every seat of both companies | One row per company per close, written in the close's batch, for every close reason. It links the thread's page by id (AECI-1548) |
 

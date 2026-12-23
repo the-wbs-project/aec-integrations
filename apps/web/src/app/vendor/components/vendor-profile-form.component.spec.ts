@@ -99,7 +99,7 @@ describe('VendorProfileForm', () => {
     for (const key of ['linkedin-url', 'x-url', 'facebook-url', 'instagram-url', 'youtube-url']) {
       expect(host.querySelector(`#vendor-profile-${key}`)).not.toBeNull();
     }
-    for (const key of ['crunchbase-url', 'wiki-url', 'github-org']) {
+    for (const key of ['wiki-url', 'github-org']) {
       expect(host.querySelector(`#vendor-profile-${key}`)).toBeNull();
     }
   });

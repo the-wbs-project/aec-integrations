@@ -394,7 +394,7 @@ export const NOTIFICATIONS = {
     pausable: true,
     doc: CATALOGUE,
     summary: 'Tells SUPPORT_EMAIL a vendor claimed a listing, after the Linear attempt.',
-    note: 'LINEAR_API_KEY is set on production only. On staging and demo no issue is created, so the Linear row reads "not created, Linear is not configured on this tier" (AECI-1198). When every product of the claimed vendor is a connector, the body adds "Connector vendor: contact them directly", the same flag as the /admin/claims row (AECI-1367). When the claim was routed to the company\'s owners, the body adds "Sent to the owners at <Company>; AECi steps in on <date>" (AECI-1366). When the submit-time account check stored the claim rejected, the body adds "Rejected automatically: the address already holds a seat on <Company>", or the staff-account wording, and the Linear row says no issue is created (AECI-1420). Pausable: operator alert. The claim waits in /admin/claims either way.',
+    note: 'LINEAR_API_KEY is set on production only. On staging and demo no issue is created, so the Linear row reads "not created, Linear is not configured on this tier" (AECI-1198). When every product of the claimed vendor is a connector, the body adds "Connector vendor: contact them directly", the same flag as the /admin/claims row (AECI-1367). When the claim was routed to the company\'s owners, the body adds "Sent to the owners at <Company>; AECi steps in on <date>" (AECI-1366). When the submit-time account check stored the claim rejected, the body adds "Rejected automatically: the address already holds a seat on <Company>", or the staff-account wording, and the Linear row says no issue is created (AECI-1420). When the claim used a claim offer, the alert waits for the approval on submit and adds a Status and a Claim offer row. An offer-approved claim also changes the subject to "Vendor claim already approved (claim offer)", leads with "ALREADY APPROVED", says no Linear issue is created and labels the button "View the approved claim". A failed approval leads with "NEEDS REVIEW" (AECI-2573). Pausable: operator alert. The claim waits in /admin/claims either way.',
   },
   'claim-confirm': {
     channel: 'email',
@@ -917,7 +917,7 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §7.2',
     summary:
       'Sends each unmuted vendor seat one daily digest of every due attestation finding for its vendor, plus a line counting its unread private row threads, a line counting the change requests waiting for its answer and a line counting the data flow reports waiting for its answer.',
-    note: 'Replaced four per-finding templates in AECI-1204. AECI-1537 added the thread line, "{N} conversations have new messages": open threads that still have their claim (AECI-1542), with a live message from the other company newer than the seat\'s read marker. The line alone is enough to send, and writes no portal row. AECI-1942 added the contest line, "{N} change requests are waiting for your answer": open owner-routed field contests whose owner is the seat\'s vendor. It follows the same rules as the thread line. AECI-2229 added the data flow report line, "{N} data flow reports are waiting for your answer": open owner-routed Sync Service data flow reports whose owner is the seat\'s vendor, with the same rules. A due finding gets its portal row when a seat was emailed or every seat was muted or refused by the tier policy. A failed or unconfigured send writes no row, so the next sweep retries it. metadata.emailedSeats says how many seats got it. Never lists a vendor finding on a connector-powered edge (AECI-705). Pausable: a nudge. A pause behaves like a mute: the portal row is still written.',
+    note: 'Replaced four per-finding templates in AECI-1204. AECI-1537 added the thread line, now "{N} discussions have new messages" (AECI-1952 renamed it): open threads that still have their claim (AECI-1542), with a live message from the other company newer than the seat\'s read marker. The line alone is enough to send, and writes no portal row. AECI-1942 added the contest line, "{N} change requests are waiting for your answer": open owner-routed field contests whose owner is the seat\'s vendor. It follows the same rules as the thread line. AECI-2229 added the data flow report line, "{N} data flow reports are waiting for your answer": open owner-routed Sync Service data flow reports whose owner is the seat\'s vendor, with the same rules. A due finding gets its portal row when a seat was emailed or every seat was muted or refused by the tier policy. A failed or unconfigured send writes no row, so the next sweep retries it. metadata.emailedSeats says how many seats got it. Never lists a vendor finding on a connector-powered edge (AECI-705). Pausable: a nudge. A pause behaves like a mute: the portal row is still written.',
   },
   'attestation-ops-digest': {
     channel: 'email',
@@ -1268,8 +1268,26 @@ export const NOTIFICATIONS = {
     pausable: true,
     doc: 'docs/email.md §Cron digests',
     summary:
-      'Sends SUPPORT_EMAIL a short daily summary: an eight-row table over 24h, 7d and 30d, then what needs attention.',
+      'Sends SUPPORT_EMAIL a short daily summary: an eleven-row table over 24h, 7d and 30d, then what needs attention.',
     note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a short table and a "Needs you" list, not the traffic breakdown. Since 2026-12-04 the table has eight rows with no arrows, and "Needs you" leaves out open listing requests. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
+  },
+
+  'digest-weekly': {
+    channel: 'email',
+    audience: 'operator',
+    trigger: {
+      kind: 'cron',
+      ref: '0 5 analytics digest, Mondays only (scheduled.ts sendWeeklyDigest)',
+    },
+    envRule: 'production-only',
+    dedupe: 'None. One per Monday run.',
+    ledger: ['notification_sends', 'job_runs'],
+    optOut: 'none',
+    pausable: true,
+    doc: 'docs/email.md §Cron digests',
+    summary:
+      'Sends WEEKLY_DIGEST_TO (Chris and Bill) a Monday summary: the daily table over 7d, 30d and all time, with no "Needs you".',
+    note: 'AECI-2532. Rides the 05:00 analytics job on Mondays, after the daily, so it has no cron or job_runs row of its own: its outcome is the `weekly` field of the analytics-digest row. Production only: only production traffic is real. Absent WEEKLY_DIGEST_TO → skipped. Pausable: operator digest.',
   },
 
   // ─── Supabase Auth email ──────────────────────────────────────────────────
@@ -1681,7 +1699,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §15.8',
     summary: "Tells both companies a private row thread closed, and links the thread's page by id.",
-    note: "Not pausable: a portal row, not email. Sent for every close reason, so a thread whose row is later deleted keeps a link back. The company's Conversations list (AECI-1551) is the path past the 90-day feed. The row carries ids and names, never a message. Since AECI-2452 the AECi move (POST /api/admin/integrations/:id/move, PATCH /api/admin/move-requests/:id) closes a thread with the company that left as `claim_removed` and adds `metadata.cause = 'integration_moved'`, so the portal says the integration moved.",
+    note: "Not pausable: a portal row, not email. Sent for every close reason, so a thread whose row is later deleted keeps a link back. The company's Discussions list (AECI-1551, renamed in AECI-1952) is the path past the 90-day feed. The row carries ids and names, never a message. Since AECI-2452 the AECi move (POST /api/admin/integrations/:id/move, PATCH /api/admin/move-requests/:id) closes a thread with the company that left as `claim_removed` and adds `metadata.cause = 'integration_moved'`, so the portal says the integration moved.",
   },
   'portal-review': {
     channel: 'portal',

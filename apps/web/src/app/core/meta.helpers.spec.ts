@@ -135,11 +135,11 @@ describe('stripQueryParams', () => {
     // AECI-143 — facet filters are query params, so a filtered listing/browse URL
     // canonicalizes to its unfiltered base (§20.6).
     [
-      'https://aecintegrations.com/products?category_id=abc&page=2',
+      'https://aecintegrations.com/products?category=abc&page=2',
       'https://aecintegrations.com/products',
     ],
     [
-      'https://aecintegrations.com/categories/structural?audience_id=a',
+      'https://aecintegrations.com/categories/structural?audience=a',
       'https://aecintegrations.com/categories/structural',
     ],
   ])('strips %s → %s', (input, expected) => {
@@ -173,7 +173,7 @@ describe('stripQueryParamsExcept', () => {
     // Facets are stripped even alongside an allowed param. Facet controls emit no
     // `href`, so those URLs are not crawlable and must not be canonical targets.
     [
-      'https://aecintegrations.com/products?category_id=abc&page=2',
+      'https://aecintegrations.com/products?category=abc&page=2',
       'https://aecintegrations.com/products?page=2',
     ],
     // Same for sort: the control is a <select>, so nothing links to this URL.

@@ -20,8 +20,10 @@
  *      2026-11-13). A row whose date was moved is in force nowhere
  *      (`legalPublishedRowMismatched`).
  * Because this needs code, {@link readerTermsMayBeInForce} knows WITHOUT a read when no
- * version can be in force. Today every entry is `null` and nothing is upcoming, so a
- * sign-in reads nothing and writes nothing. `reader-legal-acceptance.spec.ts` pins this.
+ * version can be in force. Since December 16, 2026 Terms 1.2 is dated in the build
+ * (AECI-2479), so from its moment a sign-in records it. With every version a draft and
+ * nothing upcoming, a sign-in reads nothing and writes nothing: `reader-legal-acceptance.spec.ts`
+ * pins that case on the pre-launch maps.
  *
  * ── `requires_acceptance`: THE TICK BOX (counsel Q63, ruling 53) ────────────────────
  * The flag says a published version reduces rights. It is set at publish time, never read
@@ -454,7 +456,7 @@ async function ticked(db: Db, profileId: string, version: string): Promise<strin
  * waiting for this account's tick, its effective moment, the published summary of its
  * changes and the version that applies to the account until then (its latest acceptance by
  * effective moment). `null` when no box waits, so the page goes on. A read: no write, no
- * audit row. While no Terms version can be in force (today) it reads nothing.
+ * audit row. While no Terms version can be in force it reads nothing.
  */
 export async function readTermsBoxPending(
   db: Db,

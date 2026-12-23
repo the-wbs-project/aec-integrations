@@ -201,7 +201,7 @@ import {
                     [class]="linkClass + ' me-3'"
                     data-testid="notification-thread-link"
                     i18n="@@vendor.thread.closedNotify.read"
-                    >Read the conversation</a
+                    >Read the discussion</a
                   >
                 }
                 @if (reviewsLink(notification); as link) {
@@ -620,12 +620,12 @@ function titleOf(notification: VendorNotification): string {
     const company = notification.other_vendor_name;
     const data = notification.data_object?.name;
     if (company && data) {
-      return $localize`:@@vendor.thread.closedNotify.title:Your conversation with ${company}:company: about ${data}:data: closed`;
+      return $localize`:@@vendor.thread.closedNotify.title:Your discussion with ${company}:company: about ${data}:data: closed`;
     }
     if (data) {
-      return $localize`:@@vendor.thread.closedNotify.titleNoCompany:A conversation about ${data}:data: closed`;
+      return $localize`:@@vendor.thread.closedNotify.titleNoCompany:A discussion about ${data}:data: closed`;
     }
-    return $localize`:@@vendor.thread.closedNotify.titleBare:A conversation about a data row closed`;
+    return $localize`:@@vendor.thread.closedNotify.titleBare:A discussion about a data row closed`;
   }
   if (notification.kind === 'thread_message') {
     // AECI-1539 / `STAGE_2_ATTESTATIONS_SPEC.md` §15.8.
@@ -983,17 +983,17 @@ function pairRightNote(notification: VendorPairRightNotification): string | null
 function threadClosedNote(reason: ThreadClosedReason, cause: ThreadCloseCause | null): string {
   // AECI-2452 (§4.9.9, ruling 6): the claim stayed, but one company left the integration.
   if (cause === 'integration_moved') {
-    return $localize`:@@vendor.thread.closedNotify.note.moved:AEC Integrations moved the integration to another product, and one of your two companies is no longer on it. The conversation is read-only, and its messages are kept.`;
+    return $localize`:@@vendor.thread.closedNotify.note.moved:AEC Integrations moved the integration to another product, and one of your two companies is no longer on it. The discussion is read-only, and its messages are kept.`;
   }
   switch (reason) {
     case 'retired':
-      return $localize`:@@vendor.thread.closedNotify.note.retired:The integration was retired. The conversation is read-only, and its messages are kept.`;
+      return $localize`:@@vendor.thread.closedNotify.note.retired:The integration was retired. The discussion is read-only, and its messages are kept.`;
     case 'withdrawn':
-      return $localize`:@@vendor.thread.closedNotify.note.withdrawn:The company that added this row withdrew it. The conversation is read-only, and its messages are kept.`;
+      return $localize`:@@vendor.thread.closedNotify.note.withdrawn:The company that added this row withdrew it. The discussion is read-only, and its messages are kept.`;
     case 'claim_removed':
-      return $localize`:@@vendor.thread.closedNotify.note.removed:The row was removed from the directory. The conversation is read-only, and its messages are kept.`;
+      return $localize`:@@vendor.thread.closedNotify.note.removed:The row was removed from the directory. The discussion is read-only, and its messages are kept.`;
     case 'not_attestable':
-      return $localize`:@@vendor.thread.closedNotify.note.notAttestable.v3:The integration moved to a connector product, so neither product vendor can answer its data. The conversation is read-only, and its messages are kept.`;
+      return $localize`:@@vendor.thread.closedNotify.note.notAttestable.v3:The integration moved to a connector product, so neither product vendor can answer its data. The discussion is read-only, and its messages are kept.`;
   }
 }
 

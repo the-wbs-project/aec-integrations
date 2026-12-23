@@ -14,7 +14,9 @@ import { connectorZeroStatLabel } from './connector-kind-labels';
  *
  * Two visual weights via `variant`:
  *   - `inline` the number and its noun on one line (table cells, the wide
- *     lead card), so every table row is the same height (AECI-1793)
+ *     lead card), so every table row is the same height (AECI-1793).
+ *     `stackBelowMd` puts the noun under the number below `md`, so the product
+ *     table's count column fits a phone (AECI-2517)
  *   - `badge`  a quiet chip with a link glyph (card grid top-right). At zero
  *     the words take the chip's 32px line, so the card's top row keeps its height
  *
@@ -41,7 +43,7 @@ export type IntegrationStatVariant = 'inline' | 'badge';
           <span class="tabular-nums">{{ count() }}</span> {{ noun() }}
         </aec-chip>
       } @else {
-        <span class="inline-flex items-baseline gap-2 leading-[1.2] whitespace-nowrap">
+        <span [class]="inlineClass()">
           <span
             class="font-display text-t-20 leading-[1.1] font-semibold tabular-nums text-(--text-primary)"
             >{{ count() }}</span
@@ -49,12 +51,14 @@ export type IntegrationStatVariant = 'inline' | 'badge';
         </span>
       }
     } @else if (connectorZero(); as words) {
-      <span class="text-t-13 text-(--text-secondary)" [class.leading-8]="variant() === 'badge'">{{
-        words
-      }}</span>
+      <span
+        [class]="'text-t-13 text-(--text-secondary)'"
+        [class.leading-8]="variant() === 'badge'"
+        >{{ words }}</span
+      >
     } @else {
       <span
-        class="text-t-13 text-(--text-secondary)"
+        [class]="'text-t-13 text-(--text-secondary)'"
         [class.leading-8]="variant() === 'badge'"
         i18n="@@products.stat.none"
         >Not yet connected</span
@@ -65,10 +69,21 @@ export type IntegrationStatVariant = 'inline' | 'badge';
 export class IntegrationStat {
   readonly count = input.required<number>();
   readonly variant = input<IntegrationStatVariant>('inline');
+  /**
+   * `inline` only. Below `md` the noun sits under the number, end-aligned, so the cell
+   * is as narrow as the noun (AECI-2517). From `md` it is one line, as before.
+   */
+  readonly stackBelowMd = input(false);
 
   /** The product's role and kind, when the caller knows them. */
   readonly role = input<string | null | undefined>(null);
   readonly kind = input<string | null | undefined>(null);
+
+  protected readonly inlineClass = computed(() =>
+    this.stackBelowMd()
+      ? 'inline-flex items-baseline gap-2 leading-[1.2] whitespace-nowrap max-md:flex-col max-md:items-end max-md:gap-0.5'
+      : 'inline-flex items-baseline gap-2 leading-[1.2] whitespace-nowrap',
+  );
 
   protected readonly noun = computed(() => integrationNoun(this.count()));
 

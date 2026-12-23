@@ -20,6 +20,7 @@ import {
 } from './console-capture';
 import { untilHydrated } from './hydration';
 import { LEGAL_CURRENT_VERSIONS } from '../src/app/legal/legal-manifest';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 const PAGES = [
   {
@@ -28,8 +29,6 @@ const PAGES = [
     heading: 'Terms of Service',
     footerLink: 'Terms',
     bodyMarker: 'How listings are sourced',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/privacy',
@@ -44,9 +43,6 @@ const PAGES = [
     heading: 'Review Guidelines',
     footerLink: 'Review guidelines',
     bodyMarker: 'Moderation process',
-    // Ruling 78 (AECI-2330): the final attorney read is waived for these guidelines too, so
-    // their notice also says only that the document is a draft and not yet in force.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/listing-accuracy',
@@ -54,9 +50,6 @@ const PAGES = [
     heading: 'Listing Accuracy Policy',
     footerLink: 'Listing accuracy',
     bodyMarker: 'Requesting a correction',
-    // Ruling 73 (AECI-2315): the final attorney read is waived for this policy only, so
-    // its notice says it is a draft and claims no pending or completed legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/vendor-terms',
@@ -64,8 +57,6 @@ const PAGES = [
     heading: 'Vendor Terms',
     footerLink: 'Vendor terms',
     bodyMarker: 'Who may claim',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/managed-plan-agreement',
@@ -73,8 +64,6 @@ const PAGES = [
     heading: 'Managed Plan Agreement',
     footerLink: 'Managed plan agreement',
     bodyMarker: 'Renewal notice',
-    // Ruling 95 (AECI-2461): no attorney sign-off, so the notice claims no legal review.
-    draftNotice: 'this document is a draft and is not yet in force',
   },
 ] as const;
 
@@ -94,12 +83,12 @@ for (const pageDef of PAGES) {
     test('returns 200 with the 24h-edge static-page cache headers + route:index tag', async ({
       request,
     }) => {
+      const sentAt = Date.now();
       const res = await request.get(pageDef.path, { maxRedirects: 0 });
       expect(res.status()).toBe(200);
 
       const cacheControl = res.headers()['cache-control'] ?? '';
-      expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-      expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+      expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
       expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     });
@@ -109,10 +98,9 @@ for (const pageDef of PAGES) {
       // The page title (h1) and a section marker both appear in the raw SSR HTML.
       expect(html).toContain(pageDef.heading);
       expect(html).toContain(pageDef.bodyMarker);
-      // The pre-launch draft notice ships visibly until the first effective date. The
-      // Privacy Policy has none (ruling 95, AECI-2461): Google's OAuth brand review read
-      // "not yet in force" as no policy. No page claims a legal review.
-      if ('draftNotice' in pageDef) expect(html.toLowerCase()).toContain(pageDef.draftNotice);
+      // Since December 16, 2026 every current version is in force (AECI-2479), so no page
+      // carries the draft notice. No page claims a legal review (ruling 95, AECI-2461).
+      expect(html.toLowerCase()).not.toContain('not yet in force');
       expect(html.toLowerCase()).not.toContain('legal review');
     });
 
@@ -176,11 +164,11 @@ for (const pageDef of PAGES) {
 
 test.describe('/legal — the index of every document (AECI-2237)', () => {
   test('returns 200 on the /legal/* cache rules, SSR-rendered, indexable', async ({ request }) => {
+    const sentAt = Date.now();
     const res = await request.get('/legal', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     const html = await res.text();
     for (const pageDef of PAGES) expect(html).toContain(`href="${pageDef.path}"`);
@@ -255,9 +243,10 @@ test.describe('/legal/terms/v1.0 — archived version (AECI-1361)', () => {
   const ARCHIVE = '/legal/terms/v1.0';
 
   test('returns 200 on the /legal/* cache rules with X-Robots-Tag noindex', async ({ request }) => {
+    const sentAt = Date.now();
     const res = await request.get(ARCHIVE, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
-    expect(res.headers()['cache-control'] ?? '').toContain('s-maxage=86400');
+    expectLegalCappedTtl(res.headers()['cache-control'] ?? '', { sMaxage: 86400 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     // Stamped in every env, the indexed one included (`NOINDEX_PATH_PREFIXES`).
     expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');

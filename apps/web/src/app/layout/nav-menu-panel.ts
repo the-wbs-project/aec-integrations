@@ -97,7 +97,7 @@ const TOP_ROW = `group flex min-h-[58px] w-full items-center justify-between gap
             <!-- aec-icon's host is display: contents, so the turn goes on a wrapper. -->
             <span
               data-chevron
-              class="inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none"
+              [class]="'inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none'"
               [class.rotate-180]="isOpen(section.kind)"
               ><aec-icon name="chevron-down" decorative [size]="5"
             /></span>

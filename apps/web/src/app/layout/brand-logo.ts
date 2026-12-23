@@ -54,8 +54,7 @@ export type BrandLogoTone = 'default' | 'on-dark';
   template: `
     <a
       routerLink="/"
-      class="inline-flex items-center rounded-md"
-      [class]="ringClass() + ' ' + sizeClass()"
+      [class]="'inline-flex items-center rounded-md ' + (ringClass() + ' ' + sizeClass())"
       [style.height.px]="responsive() ? null : height()"
       i18n-aria-label="@@app.brand.aria"
       aria-label="AEC Integrations home"

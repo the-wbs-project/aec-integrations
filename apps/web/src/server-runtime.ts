@@ -104,7 +104,7 @@ import {
   SITEMAP_FRAGMENT_HEADERS,
 } from '@aeci/shared';
 import { isHeldRegionCountry } from '@aeci/shared/api/held-region';
-import type { IntegrationDetailResponse, PageViewPayload } from '@aeci/shared';
+import type { IntegrationDetailResponse, PageViewPayload, TaxonomyResponse } from '@aeci/shared';
 import { isPublicSite } from '@aeci/shared/deploy-env';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import { Hono } from 'hono';
@@ -117,6 +117,7 @@ import {
   isAdminPath,
   isAudiencesPath,
   isCategoriesPath,
+  isListingPath,
   isNeverCacheablePath,
   isPairPagePath,
   isPhasesPath,
@@ -131,6 +132,11 @@ import type { WebEnv } from './env';
 import { logToPosthog, submitCount, submitDistribution } from './server-posthog';
 import { createServerApiClient, isServerApiError } from './server-api-client';
 import {
+  NO_TERMS,
+  hasLegacyFilterParams,
+  legacyFilterLocation,
+} from './server/legacy-filter-redirect';
+import {
   cacheTagInputsForPath,
   composeCacheTags,
   type CacheTagComposition,
@@ -139,6 +145,7 @@ import {
 } from './server/cache-tags';
 import { createRequestContext, type AeciRequestContext } from './server/request-context';
 import { webMyStackEnabled } from './my-stack-bootstrap-inject';
+import { buildLlmsTxt } from './server/llms';
 import { buildRobotsTxt } from './server/robots';
 import { NOINDEX_DIRECTIVE, indexingAllowed, pathForcesNoindex } from './server/robots-policy';
 import { applySecurityHeaders, applySeoHeaders } from './server/seo-headers';
@@ -151,6 +158,8 @@ import {
 import { refreshSessionCookies, withRefreshedCookies } from './server/auth/session-refresh';
 import { createAuthWhoamiHandler } from './server/routes/auth-whoami';
 import { createIndexNowKeyHandler } from './server/routes/indexnow-key';
+import { htmlRequestFor, markdownRequestFor, markdownResponseFrom } from './server/markdown-copy';
+import { markdownTwinPath } from './app/core/markdown-twin';
 import { createVersionHandler } from './server/routes/version';
 import { SITEMAP_MAX_URLS, staticSitemapEntries, streamSitemapXml } from './server/sitemap';
 
@@ -726,7 +735,7 @@ export function buildCacheControl(ttl: CacheTtl): string {
  * query-independent pages share one entry, keeps only the content-affecting
  * params declared per route in `ROUTE_CACHE_PATTERNS`, and canonicalizes order —
  * `URLSearchParams.sort()` on names (`?sort=name&page=2` == `?page=2&sort=name`)
- * plus a value sort on multi-select facet CSVs (`category_id=a,b` == `b,a`). A
+ * plus a value sort on multi-select facet CSVs (`category=a,b` == `b,a`). A
  * path with no matching pattern (or no cache-key params) yields the bare
  * `pathname` — the safe "strip everything" default. The pathname (incl. any
  * locale prefix) is preserved verbatim; locale variance is segmented by URL
@@ -799,6 +808,30 @@ export const cacheGateway = {
       );
     }
     let response: Response;
+    // AECI-1433 — a Markdown copy (`/x.md`, or `/x` with `Accept: text/markdown`). Made
+    // here from the HTML page's own cache entry, so it needs no entry or tag of its own
+    // (`server/markdown-copy.ts`). No arrival row: a copy is not a page view.
+    const mdRequest =
+      request.method === 'GET' || request.method === 'HEAD'
+        ? markdownRequestFor(url, request.headers.get('Accept'), stripLocalePrefix)
+        : null;
+    if (mdRequest) {
+      const cf = {
+        ...(request as { cf?: CfLike }).cf,
+        cacheKey: cacheKeyFor(mdRequest.htmlUrl),
+      };
+      const html = await Renderer.fetch(htmlRequestFor(request, mdRequest.htmlUrl), { cf });
+      const copy = await markdownResponseFrom(request, mdRequest, html, stripLocalePrefix);
+      const routeClass = cacheTagInputsForPath(
+        stripLocalePrefix(mdRequest.htmlUrl.pathname).path,
+      )?.route;
+      submitCount(ctx, env, request, 'aeci.markdown.served', 1, [
+        `route_class:${routeClass ?? 'other'}`,
+        `via:${mdRequest.via}`,
+        `status_class:${Math.floor(copy.status / 100)}xx`,
+      ]);
+      return withGatewayServerTiming(copy, request);
+    }
     if (request.method === 'GET' || request.method === 'HEAD') {
       // Structural `CfLike` rather than the global `IncomingRequestCfProperties`,
       // matching `applyCfContextHeaders` below — it names only the fields we read,
@@ -1111,6 +1144,14 @@ function applyCacheHeaders(
     statusText: response.statusText,
     headers,
   });
+}
+
+/** The OAuth discovery paths the SSR Worker forwards to the API Worker (AECI-2574). */
+export function isOAuthWellKnownPath(path: string): boolean {
+  return (
+    path.startsWith('/.well-known/oauth-authorization-server') ||
+    path.startsWith('/.well-known/oauth-protected-resource')
+  );
 }
 
 /**
@@ -1779,7 +1820,30 @@ async function handleSsr(
   emitRenderMetric(response.status);
   emitRenderCount('miss', response.status);
 
-  return response;
+  return withMarkdownAlternateLink(response, url.pathname, localePath);
+}
+
+/**
+ * AECI-1433 — a 200 page that has a Markdown copy names it in a `Link` header, beside
+ * the `<link rel="alternate">` `MetaService` writes into the head. Path-derived, so it
+ * is the same for every visitor and safe in the cached payload.
+ */
+function withMarkdownAlternateLink(
+  response: Response,
+  pathname: string,
+  localePath: string,
+): Response {
+  if (response.status !== 200) return response;
+  const twin = markdownTwinPath(localePath);
+  if (twin === null) return response;
+  const prefix = pathname.slice(0, pathname.length - localePath.length);
+  const headers = new Headers(response.headers);
+  headers.append('Link', `<${prefix}${twin}>; rel="alternate"; type="text/markdown"`);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 // ─── Hono app wiring ───────────────────────────────────────────────────────
@@ -1880,6 +1944,17 @@ export function createApp(options: {
     return neverEdgeCachedApi(await c.env.API.fetch(withoutTrustedForwardHeaders(req)));
   });
 
+  // AECI-2574: OAuth discovery for the admin MCP server. Clients look for
+  // `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`
+  // at the host root, so these two families forward to the API Worker like `/api/*`
+  // (`apps/api/src/lib/admin-mcp/`). Any other `/.well-known/` path falls through.
+  // Never edge-cached, whatever the API sets: the API answers 404 on a tier where the
+  // server is off, and a header-less answer would fall to Cloudflare's default heuristics.
+  app.all('/.well-known/*', async (c, next) => {
+    if (!isOAuthWellKnownPath(c.req.path)) return next();
+    return forceNoStore(await c.env.API.fetch(withoutTrustedForwardHeaders(c.req.raw)));
+  });
+
   // POST /admin/purge: manual cache invalidation (AECI-56, WC-6). Non-cacheable; the handler
   // authenticates with `ADMIN_PURGE_TOKEN` and evicts this SSR Worker's own
   // native cache in-process via `ctx.cache.purge()` (no CF REST call).
@@ -1938,6 +2013,22 @@ export function createApp(options: {
   app.get('/robots.txt', (c) => {
     const origin = new URL(c.req.url).origin;
     return new Response(buildRobotsTxt(origin, indexingAllowed(c.env)), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': buildCacheControl({ edge: 86_400, browser: 86_400 }),
+      },
+    });
+  });
+
+  // GET /llms.txt — the index for AI assistants (AECI-785, STAGE_2_5_SPEC.md §7.3). Static
+  // and build-inlined (`server/llms.ts`), so it changes only on deploy and needs no
+  // `Cache-Tag`; links are built from the request origin, like robots.txt. Served in every
+  // tier; the egress stamp above adds `noindex` off production. Registered before the
+  // IndexNow `*.txt` param route below, which would otherwise answer it with a 404.
+  app.get('/llms.txt', (c) => {
+    const origin = new URL(c.req.url).origin;
+    return new Response(buildLlmsTxt(origin), {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -2140,6 +2231,43 @@ export function createApp(options: {
     });
   };
   app.get('/integrations/:id', pairRedirect);
+
+  // AECI-2572 — an old directory filter link (`/products?category_id=<uuid>`) 301s to
+  // the slug form (`?category=bim`). The sidebar has written slugs since AECI-2572;
+  // the id params are still cache-key params so this redirect is edge-cached per
+  // id set. One `/api/taxonomy` read maps every id. The 301 carries the `taxonomy`
+  // tag, so a purge of the term vocabulary also clears a redirect whose target
+  // names a slug that has since changed.
+  //
+  // A failed read answers an uncached 302 to the same URL without the id params,
+  // never the SSR page: that page would render unfiltered and be edge-cached
+  // under the old link's key until it expired, even after the API recovered.
+  app.get('*', async (c, next) => {
+    const url = new URL(c.req.url);
+    const { path } = stripLocalePrefix(url.pathname);
+    if (!isListingPath(path) || !hasLegacyFilterParams(url.searchParams)) return next();
+    let terms: TaxonomyResponse;
+    try {
+      terms = await createServerApiClient(c.env).request<TaxonomyResponse>('/api/taxonomy');
+    } catch (err) {
+      console.warn('legacy filter redirect: taxonomy read failed', err);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `${url.origin}${legacyFilterLocation(url, NO_TERMS)}`,
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+    return new Response(null, {
+      status: 301,
+      headers: {
+        Location: `${url.origin}${legacyFilterLocation(url, terms)}`,
+        'Cache-Control': buildCacheControl({ edge: 86_400, browser: 3_600 }),
+        'Cache-Tag': 'taxonomy',
+      },
+    });
+  });
 
   // Everything else: cache-aware SSR pipeline.
   app.all('*', async (c) => {

@@ -25,6 +25,10 @@ import {
   moveCheckFromError,
   movedContextSlug,
   moveIsRequest,
+  moveNameHint,
+  moveNameProblem,
+  moveNameStart,
+  moveNameToSend,
   moveOutcomeLists,
   moveRefusalNotice,
   moveRequestProductsLine,
@@ -84,10 +88,59 @@ function check(
       destination_vetoed: false,
       frame_reversed: false,
       module_through: null,
+      name: null,
+      name_locked: false,
       ...status,
     },
   };
 }
+
+describe('the name in the move (AECI-2481)', () => {
+  it('starts with the old product renamed for the new one, and says so', () => {
+    const c = check({ status: { name: 'Summit Coordination for Trimble Connect' } });
+    const start = moveNameStart(c)!;
+    expect(start).toEqual({
+      current: 'Summit Coordination for Trimble Connect',
+      value: 'Summit Platform for Trimble Connect',
+      suggested: true,
+      locked: false,
+    });
+    expect(moveNameHint(c, start)).toBe(
+      'The name mentioned Summit Coordination, so we changed it to Summit Platform. Edit it if you need to.',
+    );
+  });
+
+  it('starts with the current name, or empty, when there is nothing to replace', () => {
+    expect(moveNameStart(check({ status: { name: 'Bridge' } }))).toMatchObject({
+      value: 'Bridge',
+      suggested: false,
+    });
+    expect(moveNameStart(check())).toMatchObject({ current: null, value: '' });
+    expect(moveNameStart(check({ status: { to_product: null } }))).toBeNull();
+  });
+
+  it('keeps a locked name as it is, and never sends it', () => {
+    const start = moveNameStart(
+      check({ status: { name: 'Summit Coordination sync', name_locked: true } }),
+    )!;
+    expect(start).toMatchObject({ value: 'Summit Coordination sync', locked: true });
+    expect(moveNameToSend('Other', start)).toBeUndefined();
+    expect(moveNameProblem('', start)).toBeNull();
+  });
+
+  it('sends only a changed, trimmed name, and refuses to clear one on record', () => {
+    const start = moveNameStart(check({ status: { name: 'Bridge' } }))!;
+    expect(moveNameToSend(' Bridge ', start)).toBeUndefined();
+    expect(moveNameToSend(' New bridge ', start)).toBe('New bridge');
+    expect(moveNameProblem(' ', start)).toBe(
+      "Enter a name. An integration's name cannot be left empty.",
+    );
+    const unnamed = moveNameStart(check())!;
+    expect(moveNameProblem('', unnamed)).toBeNull();
+    expect(moveNameToSend('', unnamed)).toBeUndefined();
+    expect(moveNameToSend('First name', unnamed)).toBe('First name');
+  });
+});
 
 describe('moveOutcomeLists', () => {
   it('lane 1: lists what stays, and leaves the page address to its own line', () => {

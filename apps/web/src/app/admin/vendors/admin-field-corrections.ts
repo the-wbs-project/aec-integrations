@@ -48,6 +48,12 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
 import { queueFocusAfterRemoval } from '../reviews/queue-focus';
@@ -134,6 +140,11 @@ const FACET_VOCABULARY: Readonly<Record<ProductTaxonomyFacetOverrideField, Taxon
   trade_slugs: 'trades',
 };
 
+/** What the dialog shows: the "Correct a field" form, or one lock's lift. */
+type FieldDialog =
+  | { readonly mode: 'correct' }
+  | { readonly mode: 'lift'; readonly lock: AdminFieldOverride; readonly index: number };
+
 /** One row of the terms checklist. */
 interface TermOption {
   readonly slug: string;
@@ -154,13 +165,16 @@ interface TermOption {
  * The vendor page is where an operator already acts on a vendor's records (the logo,
  * the retire), so every record the vendor holds is corrected from here.
  *
- * The pattern is the integrations panel's: an explicit second step, an inline form, no
- * browser dialog, pessimistic writes, and one announcement through the page's live
- * region (`announce`). The labels are AECI-1159's.
+ * The pattern is the integrations panel's: an explicit second step, pessimistic writes,
+ * and one announcement through the page's live region (`announce`). The labels are
+ * AECI-1159's. Since AECI-2483 both forms open in the console's shared dialog
+ * (`AdminFormDialog`, `DESIGN.md` "The Detached-Form Rule"), never inline under the
+ * row: one instance at the section root, outside the list, so a reload cannot destroy
+ * it mid-write. The outcome is announced once the dialog has closed.
  */
 @Component({
   selector: 'aec-admin-field-corrections',
-  imports: [AecButton, AecFormSubmit, DatePipe, NewTabIcon],
+  imports: [AdminDialogBody, AdminFormDialog, AecButton, AecFormSubmit, DatePipe, NewTabIcon],
   templateUrl: './admin-field-corrections.html',
 })
 export class AdminFieldCorrections {
@@ -173,6 +187,7 @@ export class AdminFieldCorrections {
   private readonly api = inject(AdminVendorsApi);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly refocus = injectRefocus();
 
   protected readonly locks = signal<readonly AdminFieldOverride[]>([]);
   protected readonly loading = signal(true);
@@ -180,7 +195,9 @@ export class AdminFieldCorrections {
 
   /** The records the form offers, loaded on first open. */
   protected readonly records = signal<readonly CorrectableRecord[]>([]);
-  protected readonly formOpen = signal(false);
+  /** What the dialog shows. Kept until `(closed)`, so the content does not vanish while
+   *  the dialog closes. */
+  protected readonly dialogFor = signal<FieldDialog | null>(null);
   protected readonly recordKey = signal('');
   protected readonly field = signal('');
   protected readonly value = signal('');
@@ -202,8 +219,11 @@ export class AdminFieldCorrections {
   private readonly dataObjects = signal<readonly TermOption[]>([]);
   private taxonomyLoad: Promise<void> | null = null;
 
-  /** The lock whose lift form is open. */
-  protected readonly liftFor = signal<string | null>(null);
+  /** The lock whose lift dialog is open, for the row's highlight. */
+  protected readonly liftFor = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? d.lock.id : null;
+  });
   protected readonly liftReason = signal('');
   protected readonly liftNote = signal('');
   protected readonly liftError = signal<string | null>(null);
@@ -211,7 +231,7 @@ export class AdminFieldCorrections {
   protected readonly reasonMax = ADMIN_REASON_MAX;
   protected readonly mechanismKinds = OWNER_EDITABLE_MECHANISM_KINDS;
 
-  private readonly recordEl = viewChild<ElementRef<HTMLSelectElement>>('recordInput');
+  private readonly dialog = viewChild.required(AdminFormDialog);
   private readonly sourceEl = viewChild<ElementRef<HTMLInputElement>>('sourceInput');
   private readonly reasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
   private readonly liftReasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('liftReasonInput');
@@ -249,6 +269,28 @@ export class AdminFieldCorrections {
     return [...known, ...extra];
   });
 
+  /** The dialog's title, subtitle and description, by mode. */
+  protected readonly dialogTitle = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.fieldCorrections.lift.title:Lift this lock?`
+      : $localize`:@@admin.fieldCorrections.form.title:Correct a field`,
+  );
+  protected readonly dialogSubtitle = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift' ? (d.lock.entity_name ?? d.lock.entity_id) : null;
+  });
+  protected readonly dialogSubtitleDetail = computed(() => {
+    const d = this.dialogFor();
+    return d?.mode === 'lift'
+      ? `${this.fieldLabel(d.lock.field)}: ${this.valueLabel(d.lock)}`
+      : null;
+  });
+  protected readonly dialogDescription = computed(() =>
+    this.dialogFor()?.mode === 'lift'
+      ? $localize`:@@admin.fieldCorrections.lift.description:The vendor can edit the field again. The vendor reads your reason in its portal messages.`
+      : $localize`:@@admin.fieldCorrections.form.description:The correction is locked until you lift it. The vendor is told, with your reason.`,
+  );
+
   protected readonly termCounter = computed(
     () =>
       $localize`:@@admin.fieldCorrections.terms.counter:${this.terms().size}:COUNT: of ${this.maxTerms()}:MAX: selected`,
@@ -273,21 +315,43 @@ export class AdminFieldCorrections {
     }
   }
 
+  /** "Correct a field". Opens from the click, never from an effect (NG0602), on the
+   *  dialog's title; the records load behind it on first open. */
   protected async openForm(): Promise<void> {
-    this.formOpen.set(true);
-    this.formError.set(null);
-    this.sourceError.set(false);
-    this.reasonError.set(false);
+    this.resetForm();
+    this.dialogFor.set({ mode: 'correct' });
+    this.dialog().open();
     if (this.records().length === 0) await this.loadRecords();
-    afterNextRender(() => this.recordEl()?.nativeElement.focus(), { injector: this.injector });
   }
 
-  protected closeForm(): void {
-    this.formOpen.set(false);
+  /** Cancel. The dialog ignores it while a write is in flight. */
+  protected closeDialog(): void {
+    this.dialog().close();
+  }
+
+  /**
+   * The dialog has closed, so the page's region can speak (AECI-2126). Focus goes back
+   * to the opener through the CDK; when a lift removed that row, to the row that took
+   * its place, or the section intro when none is left (AECI-2112).
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    this.dialogFor.set(null);
     this.resetForm();
-    afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-      injector: this.injector,
-    });
+    this.liftError.set(null);
+    if (result.message) this.announce.emit(result.message);
+    if (!open) return;
+    if (open.mode === 'correct') {
+      this.refocus([this.id('open')]);
+      return;
+    }
+    if (result.reload) await this.loadLocks();
+    const next = queueFocusAfterRemoval(open.index, 1, 1, this.locks());
+    this.refocus([
+      this.liftTriggerId(open.lock),
+      next.kind === 'row' ? this.liftTriggerId(next.row) : null,
+      this.id('heading'),
+    ]);
   }
 
   private resetForm(): void {
@@ -462,14 +526,9 @@ export class AdminFieldCorrections {
           ),
         );
       }
-      this.formOpen.set(false);
-      this.resetForm();
-      this.announce.emit(
+      this.dialog().finish(
         $localize`:@@admin.fieldCorrections.announce.saved:Field corrected and locked. The vendor was told, with your reason.`,
       );
-      afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-        injector: this.injector,
-      });
     } catch (err) {
       this.formError.set(fieldCorrectionErrorMessage(err));
       // The disabled submit drops focus: move it to the refusal (AECI-1994).
@@ -479,34 +538,21 @@ export class AdminFieldCorrections {
     }
   }
 
-  /** Escape closes the correction form, as Cancel does, except while it sends. */
-  protected onFormEscape(): void {
-    if (!this.pending()) this.closeForm();
-  }
-
-  /** Escape closes a lift form, as Cancel does, except while it sends. */
-  protected onLiftEscape(lock: AdminFieldOverride): void {
-    if (!this.pending()) this.closeLift(lock);
-  }
-
   private focusAfterRender(id: string): void {
     afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
   }
 
+  /** A row's Lift. Opens from the click, never from an effect (NG0602). */
   protected openLift(lock: AdminFieldOverride): void {
-    this.liftFor.set(lock.id);
     this.liftReason.set('');
     this.liftNote.set('');
     this.liftError.set(null);
-    afterNextRender(() => this.liftReasonEl()?.nativeElement.focus(), { injector: this.injector });
-  }
-
-  protected closeLift(lock: AdminFieldOverride): void {
-    this.liftFor.set(null);
-    this.liftError.set(null);
-    afterNextRender(() => this.document.getElementById(this.liftTriggerId(lock))?.focus(), {
-      injector: this.injector,
+    this.dialogFor.set({
+      mode: 'lift',
+      lock,
+      index: this.locks().findIndex((l) => l.id === lock.id),
     });
+    this.dialog().open();
   }
 
   protected onLiftReason(event: Event): void {
@@ -530,21 +576,19 @@ export class AdminFieldCorrections {
     this.liftError.set(null);
     try {
       await this.api.liftFieldOverride(lock.id, this.liftReason().trim(), this.liftNote());
-      const index = this.locks().findIndex((l) => l.id === lock.id);
+      // The row is gone: `(closed)` sends focus to the row that took its place.
       this.locks.update((list) => list.filter((l) => l.id !== lock.id));
-      this.liftFor.set(null);
-      this.announce.emit(
+      this.dialog().finish(
         $localize`:@@admin.fieldCorrections.announce.lifted:Lock lifted. The vendor can edit the field again and was told why.`,
       );
-      // The row is gone: the queues' focus rule picks the row that took its place,
-      // or the section's intro when none is left (AECI-2112).
-      const next = queueFocusAfterRemoval(index, 1, 1, this.locks());
-      if (next.kind === 'row') this.focusAfterRender(this.liftTriggerId(next.row));
-      else if (next.kind === 'heading') this.focusAfterRender(this.id('heading'));
     } catch (err) {
-      this.liftError.set(fieldCorrectionErrorMessage(err));
-      if (errorCode(err) === 'FIELD_OVERRIDE_LIFTED') void this.loadLocks();
-      else this.focusAfterRender(this.liftFormId(lock, 'error'));
+      // Lost a race: someone lifted it first. Close, say so and reload the list.
+      if (errorCode(err) === 'FIELD_OVERRIDE_LIFTED') {
+        this.dialog().finish(fieldCorrectionErrorMessage(err), { reload: true });
+      } else {
+        this.liftError.set(fieldCorrectionErrorMessage(err));
+        this.focusAfterRender(this.liftFormId(lock, 'error'));
+      }
     } finally {
       this.pending.set(false);
     }

@@ -99,7 +99,7 @@ function failureStatus(err: unknown): FailureStatus {
     <!-- A focused flow (DESIGN.md "The Page-Width Rule", AECI-1808): a narrow
          centred column on white, like the not-found page. No band. -->
     <div class="mx-auto w-full max-w-2xl px-6 py-16 text-(--text-primary) md:py-24">
-      <div aecCard class="p-6 sm:p-8 md:p-10">
+      <div aecCard [class]="'p-6 sm:p-8 md:p-10'">
         @switch (status()) {
           @case ('confirmed') {
             @if (result(); as r) {
@@ -137,7 +137,7 @@ function failureStatus(err: unknown): FailureStatus {
                 <p [class]="body" i18n="@@claimConfirm.done.claim.body">
                   Thanks for confirming. We've emailed you a receipt.
                 </p>
-                <div aecCard nested class="mt-6 p-4 sm:p-5">
+                <div aecCard nested [class]="'mt-6 p-4 sm:p-5'">
                   <p
                     class="text-t-14 font-semibold text-(--text-primary)"
                     i18n="@@requests.sent.next.heading"
@@ -222,7 +222,12 @@ function failureStatus(err: unknown): FailureStatus {
             <p [class]="body" i18n="@@claimConfirm.rejected.emailed">
               We've emailed you the same details.
             </p>
-            <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimConfirm.restart">
+            <a
+              aecButton
+              routerLink="/vendor-program"
+              [class]="'mt-6'"
+              i18n="@@claimConfirm.restart"
+            >
               Start again
             </a>
           }
@@ -253,7 +258,12 @@ function failureStatus(err: unknown): FailureStatus {
               Confirm links work for {{ confirmDays }} days. Nothing was sent. Start again and we'll
               email you a new link.
             </p>
-            <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimConfirm.restart">
+            <a
+              aecButton
+              routerLink="/vendor-program"
+              [class]="'mt-6'"
+              i18n="@@claimConfirm.restart"
+            >
               Start again
             </a>
           }
@@ -270,7 +280,12 @@ function failureStatus(err: unknown): FailureStatus {
               Check that you opened the whole link from the email. If it still does not work, start
               again and we'll email you a new link.
             </p>
-            <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimConfirm.restart">
+            <a
+              aecButton
+              routerLink="/vendor-program"
+              [class]="'mt-6'"
+              i18n="@@claimConfirm.restart"
+            >
               Start again
             </a>
           }
@@ -282,7 +297,12 @@ function failureStatus(err: unknown): FailureStatus {
               The listing you claimed was removed after you sent the claim, so nothing was sent.
               Start again and choose Ask us to add it to name your product or company.
             </p>
-            <a aecButton routerLink="/vendor-program" class="mt-6" i18n="@@claimConfirm.restart">
+            <a
+              aecButton
+              routerLink="/vendor-program"
+              [class]="'mt-6'"
+              i18n="@@claimConfirm.restart"
+            >
               Start again
             </a>
           }
@@ -302,7 +322,7 @@ function failureStatus(err: unknown): FailureStatus {
             <button
               aecButton
               type="button"
-              class="mt-6"
+              [class]="'mt-6'"
               [disabled]="status() === 'confirming'"
               (click)="onConfirm()"
             >

@@ -662,6 +662,24 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
 >
 > CTR is not stored. Derive it from summed clicks and impressions. Bing figures are not pulled yet
 > (AECI-821).
+>
+> **AECI-936 addendum (2026-12-15): per-page figures are now pulled automatically.** The
+> `search-console-pages` job runs from the same Sunday 22:00 UTC tick. It stores Google's figures for
+> every `www.` URL and every Pacific day in `search_console_daily`, with the product, vendor or pair
+> it names (`DATABASE_SCHEMA.md` §9.20). It also stores each page's query aggregate per 28-day
+> window: the distinct-query count, the named clicks and impressions, and Google's top ten strings
+> (§9.22). A ledger, `search_console_pulls`, records each day pulled, so a day with no rows reads as
+> zero only when it was pulled (§9.23). `search_console_window_pulls` does the same for windows
+> (§9.24).
+>
+> | Figure | Automatic | Comparable to the numbers above |
+> |---|---|---|
+> | Clicks, impressions, CTR, average position, per `www.` URL, daily | Yes, from 2026-07-05, the launch day. The first run backfills the history | Summed over a day, close to the `www_page` daily keys. Not to the `property` keys, which aggregate by property |
+> | Distinct queries and the top ten, per URL, per 28-day window | Yes, windows ending every 7 days | No. Google leaves out anonymised queries, so the named sums are lower than the page's totals |
+> | Search appearance per page | **No.** Google cannot group it with `page`. A follow-up | No |
+>
+> Bing per-page figures are not pulled (AECI-938). Nothing above changes any number this file
+> records. The per-page tables are a new series, not a re-reading of the baseline.
 
 > **AECI-868 addendum (2026-09-11) — arrivals lost their network metadata for four days, and those
 > days' bot/human splits are not comparable with any other day.** From **2026-09-07T00:44Z** (the
@@ -804,7 +822,9 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
 > its own AC named as a valid outcome.
 >
 > **Re-open trigger, named so this is a decision and not a drift:** re-run this measurement when
-> `app_started` sustains **200+ page loads a day** for a week, or immediately after the first paid or
+> `app_started` sustains **200+ page loads a day** for a week,
+> *(2026-12-17, AECI-2568: `app_started` is retired, so this half of the trigger can no longer be read.
+> It needs restating on another signal. That is Chris's call and is open.)* or immediately after the first paid or
 > outbound marketing campaign lands. The scale, not the mechanism, is what makes the proxy worth it.
 > Watching that no longer needs a manual pull: since **AECI-870** the digest and the `/admin/overview`
 > lead tile print a browser-start line from the same `app_started` beacon (§13 **D21**), so the

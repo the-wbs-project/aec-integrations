@@ -1,5 +1,14 @@
-import { DatePipe } from '@angular/common';
-import { Component, LOCALE_ID, afterNextRender, inject, signal } from '@angular/core';
+import { DOCUMENT, DatePipe } from '@angular/common';
+import {
+  Component,
+  Injector,
+  LOCALE_ID,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import {
@@ -29,6 +38,12 @@ import {
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
 import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
+import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
@@ -41,10 +56,10 @@ import { QUEUE_DETAIL_GRID_CLASS, QUEUE_FORM_CLASS } from '../reviews/queue-clas
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminContestsApi } from './admin-contests-api';
 
-type Form = {
-  id: string;
-  kind: 'accept' | 'decline' | 'lift' | 'upheld' | 'rejected' | 'objAccept' | 'objDecline';
-} | null;
+/** What the dialog shows: a snapshot of its record, kept until `(closed)`. */
+type Form =
+  | { kind: 'accept' | 'decline' | 'upheld' | 'rejected'; report: AdminPairContest }
+  | { kind: 'objAccept' | 'objDecline' | 'lift'; veto: AdminVeto };
 
 /**
  * Sync Service pair reports and endpoint vetoes on `/admin/contests` (AECI-2042,
@@ -80,6 +95,12 @@ type Form = {
  * The forms that stay hand-built (Accept, and the two protest answers) use the console
  * queue's form recipe and the shared field classes (`QUEUE_FORM_CLASS`, `FIELD_*`).
  *
+ * AECI-2549: every decision opens in the section's one `AdminFormDialog`
+ * (`DESIGN.md` "The Detached-Form Rule"). A row keeps only its openers. The danger
+ * forms sit in it `embedded`. A refusal stays in the dialog and focuses its alert. A
+ * decision closes it, and once it has closed the status region announces and focus
+ * goes back to the opener, or to this section's heading when a reload removed it.
+ *
  * AECI-2191: each list is a console table (`CONSOLE_TABLE`), a region named by its
  * visually hidden caption, one `th scope="row"` per record. Reports, protests and
  * removals open a detail row with the record and its forms (`AdminDisclosureButton`).
@@ -89,11 +110,24 @@ type Form = {
  */
 @Component({
   selector: 'aec-admin-pair-rights',
-  imports: [AdminDangerAction, AdminDisclosureButton, AecButton, Chip, DatePipe, RouterLink],
+  imports: [
+    AdminDangerAction,
+    AdminDialogBody,
+    AdminDisclosureButton,
+    AdminFormDialog,
+    AecButton,
+    Chip,
+    DatePipe,
+    RouterLink,
+  ],
   host: { class: 'block' },
   template: `
     <section class="mt-10 space-y-6" aria-labelledby="admin-pair-rights-heading">
-      <h3 id="admin-pair-rights-heading" class="m-0">
+      <h3
+        id="admin-pair-rights-heading"
+        tabindex="-1"
+        class="m-0 rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+      >
         <span
           class="block font-display text-xl font-semibold text-(--text-primary)"
           i18n="@@admin.pairRights.heading"
@@ -223,151 +257,25 @@ type Form = {
                                   aecButton
                                   variant="secondary"
                                   compact
-                                  [attr.aria-expanded]="isOpen(r.id, 'accept')"
+                                  [id]="key + '-accept'"
                                   [attr.aria-describedby]="key + '-head'"
-                                  (click)="openForm(r.id, 'accept')"
+                                  (click)="openForm({ kind: 'accept', report: r })"
                                   i18n="@@admin.pairRights.accept"
                                 >
                                   Accept
                                 </button>
-                                <aec-admin-danger-action
-                                  class="min-w-0 flex-1"
-                                  [openerLabel]="declineCopy.opener"
-                                  [confirmLabel]="declineCopy.confirm"
-                                  [busyLabel]="declineCopy.busy"
-                                  [reasonLabel]="declineCopy.label"
-                                  [reasonRequired]="null"
-                                  [maxLength]="noteMax"
-                                  [busy]="busy() && isOpen(r.id, 'decline')"
-                                  [error]="isOpen(r.id, 'decline') ? error() : null"
-                                  [open]="isOpen(r.id, 'decline')"
-                                  (openChange)="setOpen(r.id, 'decline', $event)"
-                                  (confirmed)="decline(r, $event)"
-                                />
-                              </div>
-                              @if (isOpen(r.id, 'accept')) {
-                                <form
-                                  method="dialog"
-                                  [class]="formClass"
-                                  (submit)="$event.preventDefault(); accept(r)"
-                                  (keydown.escape)="closeForm()"
+                                <button
+                                  type="button"
+                                  aecButton
+                                  variant="secondary"
+                                  compact
+                                  [id]="key + '-decline'"
+                                  [attr.aria-describedby]="key + '-head'"
+                                  (click)="openForm({ kind: 'decline', report: r })"
                                 >
-                                  @if (r.kind === 'existence') {
-                                    @if (r.key_rows; as rows) {
-                                      @let retire = toRetire(rows);
-                                      @let retireCount = retire.length;
-                                      @let retractCount = toRetract(rows).length;
-                                      <div class="space-y-1 text-sm" data-admin-accept-preview>
-                                        <p
-                                          class="font-medium text-(--text-primary)"
-                                          i18n="@@admin.pairRights.accept.retires"
-                                        >
-                                          {retireCount, plural,
-                                            =0 {This retires no listings.}
-                                            =1 {This retires 1 listing:}
-                                            other {This retires {{ retireCount }} listings:}
-                                          }
-                                        </p>
-                                        @if (retireCount > 0) {
-                                          <ul
-                                            class="m-0 list-disc space-y-0.5 ps-5 text-(--text-secondary)"
-                                          >
-                                            @for (k of retire; track k.id) {
-                                              <li data-admin-accept-retire>
-                                                {{ keyRowLabel(r, k) }}
-                                              </li>
-                                            }
-                                          </ul>
-                                        }
-                                        @if (retractCount > 0) {
-                                          <p
-                                            class="text-(--text-secondary)"
-                                            data-admin-accept-upstream
-                                            i18n="@@admin.pairRights.accept.upstream"
-                                          >
-                                            {retractCount, plural,
-                                              =1 {
-                                                1 listing AEC Integrations holds. Retract it in the
-                                                review app within five business days.
-                                              }
-                                              other {
-                                                {{ retractCount }} listings AEC Integrations holds.
-                                                Retract them in the review app within five business
-                                                days.
-                                              }
-                                            }
-                                          </p>
-                                        }
-                                      </div>
-                                    } @else {
-                                      <p
-                                        [class]="hintClass"
-                                        i18n="@@admin.pairRights.accept.existenceHelp.v2"
-                                      >
-                                        This retires every listing of this pair that a vendor holds.
-                                        Retract the ones AEC Integrations holds in the review app.
-                                      </p>
-                                    }
-                                  }
-                                  <label
-                                    [class]="labelClass"
-                                    for="rpt-note-{{ r.id }}"
-                                    i18n="@@admin.pairRights.note"
-                                    >Note shown to the vendor</label
-                                  >
-                                  <textarea
-                                    id="rpt-note-{{ r.id }}"
-                                    rows="3"
-                                    [attr.maxlength]="noteMax"
-                                    [class]="inputClass"
-                                    class="min-h-24 resize-y py-3"
-                                    (input)="note.set(valueOf($event))"
-                                  ></textarea>
-                                  @if (r.kind === 'existence') {
-                                    <label
-                                      [class]="labelClass"
-                                      class="pt-2"
-                                      for="rpt-src-{{ r.id }}"
-                                      i18n="@@admin.pairRights.source"
-                                      >Proof link (required)</label
-                                    >
-                                    <input
-                                      id="rpt-src-{{ r.id }}"
-                                      type="url"
-                                      inputmode="url"
-                                      autocomplete="off"
-                                      placeholder="https://"
-                                      [class]="inputClass"
-                                      (input)="source.set(valueOf($event))"
-                                    />
-                                  }
-                                  @if (error()) {
-                                    <p role="alert" [class]="errorClass">{{ error() }}</p>
-                                  }
-                                  <div class="mt-2 flex flex-wrap gap-3">
-                                    <button
-                                      type="submit"
-                                      aecButton
-                                      compact
-                                      [disabled]="busy()"
-                                      i18n="@@admin.pairRights.confirm"
-                                    >
-                                      Confirm
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aecButton
-                                      variant="ghost"
-                                      compact
-                                      [disabled]="busy()"
-                                      (click)="closeForm()"
-                                      i18n="@@admin.pairRights.cancel"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </form>
-                              }
+                                  {{ declineCopy.opener }}
+                                </button>
+                              </div>
                             </div>
                           }
                         </div>
@@ -607,9 +515,9 @@ type Form = {
                                 aecButton
                                 variant="secondary"
                                 compact
-                                [attr.aria-expanded]="isOpen(r.id, 'upheld')"
+                                [id]="key + '-upheld'"
                                 [attr.aria-describedby]="key + '-head'"
-                                (click)="openForm(r.id, 'upheld')"
+                                (click)="openForm({ kind: 'upheld', report: r })"
                                 i18n="@@admin.pairRights.upheld"
                               >
                                 Agree with the report
@@ -619,63 +527,14 @@ type Form = {
                                 aecButton
                                 variant="secondary"
                                 compact
-                                [attr.aria-expanded]="isOpen(r.id, 'rejected')"
+                                [id]="key + '-rejected'"
                                 [attr.aria-describedby]="key + '-head'"
-                                (click)="openForm(r.id, 'rejected')"
+                                (click)="openForm({ kind: 'rejected', report: r })"
                                 i18n="@@admin.pairRights.rejected"
                               >
                                 Agree with the owner
                               </button>
                             </div>
-                            @if (form()?.id === r.id) {
-                              <form
-                                method="dialog"
-                                [class]="formClass"
-                                (submit)="$event.preventDefault(); decideProtest(r)"
-                                (keydown.escape)="closeForm()"
-                              >
-                                <label
-                                  [class]="labelClass"
-                                  for="pp-note-{{ r.id }}"
-                                  i18n="@@admin.pairRights.noteRequired"
-                                  >Note shown to both vendors (required)</label
-                                >
-                                <textarea
-                                  id="pp-note-{{ r.id }}"
-                                  rows="3"
-                                  [attr.maxlength]="noteMax"
-                                  required
-                                  [class]="inputClass"
-                                  class="min-h-24 resize-y py-3"
-                                  (input)="note.set(valueOf($event))"
-                                ></textarea>
-                                @if (error()) {
-                                  <p role="alert" [class]="errorClass">{{ error() }}</p>
-                                }
-                                <div class="mt-2 flex flex-wrap gap-3">
-                                  <button
-                                    type="submit"
-                                    aecButton
-                                    compact
-                                    [disabled]="busy()"
-                                    i18n="@@admin.pairRights.confirm"
-                                  >
-                                    Confirm
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aecButton
-                                    variant="ghost"
-                                    compact
-                                    [disabled]="busy()"
-                                    (click)="closeForm()"
-                                    i18n="@@admin.pairRights.cancel"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </form>
-                            }
                           </div>
                         </div>
                       </div>
@@ -860,35 +719,28 @@ type Form = {
                                   integration.
                                 </p>
                                 <div class="mt-2 flex flex-wrap items-start gap-2">
-                                  <aec-admin-danger-action
-                                    class="min-w-0"
-                                    [openerLabel]="objAcceptCopy.opener"
-                                    [confirmLabel]="objAcceptCopy.confirm"
-                                    [busyLabel]="objAcceptCopy.busy"
-                                    [reasonLabel]="objAcceptCopy.label"
-                                    [reasonRequired]="objAcceptCopy.required"
-                                    [warning]="objAcceptCopy.warning"
-                                    [maxLength]="noteMax"
-                                    [busy]="busy() && isOpen(o.id, 'objAccept')"
-                                    [error]="isOpen(o.id, 'objAccept') ? error() : null"
-                                    [open]="isOpen(o.id, 'objAccept')"
-                                    (openChange)="setOpen(o.id, 'objAccept', $event)"
-                                    (confirmed)="decideObjection(o.id, 'accept', $event)"
-                                  />
-                                  <aec-admin-danger-action
-                                    class="min-w-0"
-                                    [openerLabel]="objDeclineCopy.opener"
-                                    [confirmLabel]="objDeclineCopy.confirm"
-                                    [busyLabel]="objDeclineCopy.busy"
-                                    [reasonLabel]="objDeclineCopy.label"
-                                    [reasonRequired]="objDeclineCopy.required"
-                                    [maxLength]="noteMax"
-                                    [busy]="busy() && isOpen(o.id, 'objDecline')"
-                                    [error]="isOpen(o.id, 'objDecline') ? error() : null"
-                                    [open]="isOpen(o.id, 'objDecline')"
-                                    (openChange)="setOpen(o.id, 'objDecline', $event)"
-                                    (confirmed)="decideObjection(o.id, 'decline', $event)"
-                                  />
+                                  <button
+                                    type="button"
+                                    aecButton
+                                    variant="secondary"
+                                    compact
+                                    [id]="key + '-objAccept'"
+                                    [attr.aria-describedby]="key + '-head'"
+                                    (click)="openForm({ kind: 'objAccept', veto: v })"
+                                  >
+                                    {{ objAcceptCopy.opener }}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aecButton
+                                    variant="secondary"
+                                    compact
+                                    [id]="key + '-objDecline'"
+                                    [attr.aria-describedby]="key + '-head'"
+                                    (click)="openForm({ kind: 'objDecline', veto: v })"
+                                  >
+                                    {{ objDeclineCopy.opener }}
+                                  </button>
                                 </div>
                               </div>
                             }
@@ -898,91 +750,13 @@ type Form = {
                                 aecButton
                                 variant="secondary"
                                 compact
-                                [attr.aria-expanded]="isOpen(v.id, 'lift')"
-                                [attr.aria-controls]="'lift-form-' + v.id"
+                                [id]="key + '-lift'"
                                 [attr.aria-describedby]="key + '-head'"
-                                (click)="
-                                  isOpen(v.id, 'lift') ? closeForm() : openForm(v.id, 'lift')
-                                "
+                                (click)="openForm({ kind: 'lift', veto: v })"
                                 i18n="@@admin.pairRights.lift"
                               >
                                 End this removal
                               </button>
-                              @if (isOpen(v.id, 'lift')) {
-                                <form
-                                  [id]="'lift-form-' + v.id"
-                                  method="dialog"
-                                  novalidate
-                                  [class]="formClass"
-                                  class="mt-3"
-                                  (submit)="$event.preventDefault(); lift(v)"
-                                  (keydown.escape)="closeForm()"
-                                >
-                                  <fieldset class="m-0 max-w-2xl space-y-2 border-0 p-0">
-                                    <legend
-                                      [class]="labelClass"
-                                      i18n="@@admin.pairRights.lift.endReason"
-                                    >
-                                      Why it ends (required)
-                                    </legend>
-                                    @for (r of endReasons; track r) {
-                                      <label [class]="choiceCardClass">
-                                        <input
-                                          type="radio"
-                                          [class]="choiceInputClass"
-                                          [attr.name]="'end-reason-' + v.id"
-                                          [value]="r"
-                                          [checked]="endReason() === r"
-                                          (change)="endReason.set(r)"
-                                        />
-                                        {{ endReasonLabel(r) }}
-                                      </label>
-                                    }
-                                  </fieldset>
-                                  <label
-                                    [class]="labelClass"
-                                    class="pt-2"
-                                    [for]="'lift-note-' + v.id"
-                                    i18n="@@admin.pairRights.noteLift"
-                                    >Why it ends, shown to the vendors (required)</label
-                                  >
-                                  <textarea
-                                    [id]="'lift-note-' + v.id"
-                                    rows="3"
-                                    [attr.maxlength]="noteMax"
-                                    required
-                                    [class]="inputClass"
-                                    class="min-h-24 resize-y py-3"
-                                    (input)="note.set(valueOf($event))"
-                                  ></textarea>
-                                  @if (error()) {
-                                    <p role="alert" [class]="errorClass">{{ error() }}</p>
-                                  }
-                                  <div class="mt-2 flex flex-wrap gap-3">
-                                    <button
-                                      type="submit"
-                                      aecButton
-                                      variant="danger"
-                                      compact
-                                      [disabled]="busy()"
-                                      i18n="@@admin.pairRights.lift.confirm"
-                                    >
-                                      End the removal
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aecButton
-                                      variant="ghost"
-                                      compact
-                                      [disabled]="busy()"
-                                      (click)="closeForm()"
-                                      i18n="@@admin.pairRights.cancel"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </form>
-                              }
                             </div>
                           </div>
                         </div>
@@ -996,8 +770,298 @@ type Form = {
         }
       </div>
 
-      @if (error() && !form()) {
-        <p role="alert" class="text-sm font-medium text-(--text-primary)">{{ error() }}</p>
+      <!-- AECI-2549: the section's one decision dialog, outside every list, so a
+           reload cannot destroy it mid-write. It shows a snapshot of its record. -->
+      <aec-admin-form-dialog
+        #dlg
+        [dialogTitle]="dialogTitle()"
+        [subtitle]="dialogSubtitle()"
+        [busy]="busy()"
+        [wide]="form()?.kind === 'accept' || form()?.kind === 'lift'"
+        testId="pair-rights-dialog"
+        (closed)="onDialogClosed($event)"
+      >
+        <ng-template aecAdminDialogBody>
+          @let kind = form()?.kind;
+          @if (dialogReport(); as r) {
+            @if (kind === 'accept') {
+              <form
+                method="dialog"
+                [class]="formClass"
+                (submit)="$event.preventDefault(); accept(r)"
+              >
+                @if (r.kind === 'existence') {
+                  @if (r.key_rows; as rows) {
+                    @let retire = toRetire(rows);
+                    @let retireCount = retire.length;
+                    @let retractCount = toRetract(rows).length;
+                    <div class="space-y-1 text-sm" data-admin-accept-preview>
+                      <p
+                        class="font-medium text-(--text-primary)"
+                        i18n="@@admin.pairRights.accept.retires"
+                      >
+                        {retireCount, plural,
+                          =0 {This retires no listings.}
+                          =1 {This retires 1 listing:}
+                          other {This retires {{ retireCount }} listings:}
+                        }
+                      </p>
+                      @if (retireCount > 0) {
+                        <ul class="m-0 list-disc space-y-0.5 ps-5 text-(--text-secondary)">
+                          @for (k of retire; track k.id) {
+                            <li data-admin-accept-retire>
+                              {{ keyRowLabel(r, k) }}
+                            </li>
+                          }
+                        </ul>
+                      }
+                      @if (retractCount > 0) {
+                        <p
+                          class="text-(--text-secondary)"
+                          data-admin-accept-upstream
+                          i18n="@@admin.pairRights.accept.upstream"
+                        >
+                          {retractCount, plural,
+                            =1 {
+                              1 listing AEC Integrations holds. Retract it in the review app within
+                              five business days.
+                            }
+                            other {
+                              {{ retractCount }} listings AEC Integrations holds. Retract them in
+                              the review app within five business days.
+                            }
+                          }
+                        </p>
+                      }
+                    </div>
+                  } @else {
+                    <p [class]="hintClass" i18n="@@admin.pairRights.accept.existenceHelp.v2">
+                      This retires every listing of this pair that a vendor holds. Retract the ones
+                      AEC Integrations holds in the review app.
+                    </p>
+                  }
+                }
+                <label [class]="labelClass" for="rpt-note-{{ r.id }}" i18n="@@admin.pairRights.note"
+                  >Note shown to the vendor</label
+                >
+                <textarea
+                  id="rpt-note-{{ r.id }}"
+                  rows="3"
+                  [attr.maxlength]="noteMax"
+                  [class]="inputClass"
+                  class="min-h-24 resize-y py-3"
+                  (input)="note.set(valueOf($event))"
+                ></textarea>
+                @if (r.kind === 'existence') {
+                  <label
+                    [class]="labelClass"
+                    class="pt-2"
+                    for="rpt-src-{{ r.id }}"
+                    i18n="@@admin.pairRights.source"
+                    >Proof link (required)</label
+                  >
+                  <input
+                    id="rpt-src-{{ r.id }}"
+                    type="url"
+                    inputmode="url"
+                    autocomplete="off"
+                    placeholder="https://"
+                    [class]="inputClass"
+                    (input)="source.set(valueOf($event))"
+                  />
+                }
+                @if (error()) {
+                  <p [id]="errorId" tabindex="-1" role="alert" [class]="errorClass">
+                    {{ error() }}
+                  </p>
+                }
+                <div class="mt-2 flex flex-wrap gap-3">
+                  <button
+                    type="submit"
+                    aecButton
+                    compact
+                    [disabled]="busy()"
+                    i18n="@@admin.pairRights.confirm"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    aecButton
+                    variant="ghost"
+                    compact
+                    [disabled]="busy()"
+                    (click)="dlg.close()"
+                    i18n="@@admin.pairRights.cancel"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            } @else if (kind === 'decline') {
+              <aec-admin-danger-action
+                embedded
+                [open]="true"
+                [openerLabel]="declineCopy.opener"
+                [confirmLabel]="declineCopy.confirm"
+                [busyLabel]="declineCopy.busy"
+                [reasonLabel]="declineCopy.label"
+                [reasonRequired]="null"
+                [maxLength]="noteMax"
+                [busy]="busy()"
+                [error]="error()"
+                (cancelled)="dlg.close()"
+                (confirmed)="decline(r, $event)"
+              />
+            } @else {
+              <form
+                method="dialog"
+                novalidate
+                [class]="formClass"
+                (submit)="$event.preventDefault(); decideProtest(r)"
+              >
+                <label
+                  [class]="labelClass"
+                  for="pp-note-{{ r.id }}"
+                  i18n="@@admin.pairRights.noteRequired"
+                  >Note shown to both vendors (required)</label
+                >
+                <textarea
+                  id="pp-note-{{ r.id }}"
+                  rows="3"
+                  [attr.maxlength]="noteMax"
+                  required
+                  [class]="inputClass"
+                  class="min-h-24 resize-y py-3"
+                  (input)="note.set(valueOf($event))"
+                ></textarea>
+                @if (error()) {
+                  <p [id]="errorId" tabindex="-1" role="alert" [class]="errorClass">
+                    {{ error() }}
+                  </p>
+                }
+                <div class="mt-2 flex flex-wrap gap-3">
+                  <button
+                    type="submit"
+                    aecButton
+                    compact
+                    [disabled]="busy()"
+                    i18n="@@admin.pairRights.confirm"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    aecButton
+                    variant="ghost"
+                    compact
+                    [disabled]="busy()"
+                    (click)="dlg.close()"
+                    i18n="@@admin.pairRights.cancel"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            }
+          } @else if (dialogVeto(); as v) {
+            @if (kind === 'lift') {
+              <form
+                [id]="'lift-form-' + v.id"
+                method="dialog"
+                novalidate
+                [class]="formClass"
+                (submit)="$event.preventDefault(); lift(v)"
+              >
+                <fieldset class="m-0 max-w-2xl space-y-2 border-0 p-0">
+                  <legend [class]="labelClass" i18n="@@admin.pairRights.lift.endReason">
+                    Why it ends (required)
+                  </legend>
+                  @for (r of endReasons; track r) {
+                    <label [class]="choiceCardClass">
+                      <input
+                        type="radio"
+                        [class]="choiceInputClass"
+                        [attr.name]="'end-reason-' + v.id"
+                        [value]="r"
+                        [checked]="endReason() === r"
+                        (change)="endReason.set(r)"
+                      />
+                      {{ endReasonLabel(r) }}
+                    </label>
+                  }
+                </fieldset>
+                <label
+                  [class]="labelClass"
+                  class="pt-2"
+                  [for]="'lift-note-' + v.id"
+                  i18n="@@admin.pairRights.noteLift"
+                  >Why it ends, shown to the vendors (required)</label
+                >
+                <textarea
+                  [id]="'lift-note-' + v.id"
+                  rows="3"
+                  [attr.maxlength]="noteMax"
+                  required
+                  [class]="inputClass"
+                  class="min-h-24 resize-y py-3"
+                  (input)="note.set(valueOf($event))"
+                ></textarea>
+                @if (error()) {
+                  <p [id]="errorId" tabindex="-1" role="alert" [class]="errorClass">
+                    {{ error() }}
+                  </p>
+                }
+                <div class="mt-2 flex flex-wrap gap-3">
+                  <button
+                    type="submit"
+                    aecButton
+                    variant="danger"
+                    compact
+                    [disabled]="busy()"
+                    i18n="@@admin.pairRights.lift.confirm"
+                  >
+                    End the removal
+                  </button>
+                  <button
+                    type="button"
+                    aecButton
+                    variant="ghost"
+                    compact
+                    [disabled]="busy()"
+                    (click)="dlg.close()"
+                    i18n="@@admin.pairRights.cancel"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            } @else {
+              @let copy = kind === 'objAccept' ? objAcceptCopy : objDeclineCopy;
+              <aec-admin-danger-action
+                embedded
+                [open]="true"
+                [openerLabel]="copy.opener"
+                [confirmLabel]="copy.confirm"
+                [busyLabel]="copy.busy"
+                [reasonLabel]="copy.label"
+                [reasonRequired]="copy.required"
+                [warning]="copy.warning"
+                [maxLength]="noteMax"
+                [busy]="busy()"
+                [error]="error()"
+                (cancelled)="dlg.close()"
+                (confirmed)="
+                  decideObjection(v, kind === 'objAccept' ? 'accept' : 'decline', $event)
+                "
+              />
+            }
+          }
+        </ng-template>
+      </aec-admin-form-dialog>
+
+      @if (loadError(); as message) {
+        <p role="alert" class="text-sm font-medium text-(--text-primary)">{{ message }}</p>
       }
       <p class="sr-only" role="status">{{ status() }}</p>
     </section>
@@ -1009,6 +1073,14 @@ export class AdminPairRights {
    *  §5.0c). Each decision ticks it down; a refusal does not. */
   private readonly summaryStore = inject(AdminSummaryStore);
   private readonly locale = inject(LOCALE_ID);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dlg = viewChild.required(AdminFormDialog);
+  /** The list reload a decision started. `(closed)` waits for it before refocusing. */
+  private reloaded: Promise<void> | null = null;
+  /** The dialog's alert, for a refusal inside a hand-built form. */
+  protected readonly errorId = 'pair-rights-form-error';
 
   /** An objection past its five business days is a missed policy clock: critical. */
   protected readonly overdueTone: ConsoleChipTone = adminStatusTone('overdue');
@@ -1036,11 +1108,50 @@ export class AdminPairRights {
   /** AECI-2170: accepted existence reports with an AECi-held listing still live. */
   protected readonly retractions = signal<readonly AdminPairContest[]>([]);
   protected readonly vetoes = signal<readonly AdminVeto[]>([]);
-  protected readonly form = signal<Form>(null);
+  protected readonly form = signal<Form | null>(null);
+  protected readonly dialogReport = computed(() => {
+    const f = this.form();
+    return f && 'report' in f ? f.report : null;
+  });
+  protected readonly dialogVeto = computed(() => {
+    const f = this.form();
+    return f && 'veto' in f ? f.veto : null;
+  });
+  /** The dialog's title, by the decision it records. */
+  protected readonly dialogTitle = computed(() => {
+    switch (this.form()?.kind) {
+      case 'accept':
+        return $localize`:@@admin.pairRights.dialog.accept:Accept the report`;
+      case 'decline':
+        return $localize`:@@admin.pairRights.dialog.decline:Decline the report`;
+      case 'upheld':
+        return $localize`:@@admin.pairRights.dialog.upheld:Agree with the report`;
+      case 'rejected':
+        return $localize`:@@admin.pairRights.dialog.rejected:Agree with the owner`;
+      case 'objAccept':
+        return $localize`:@@admin.pairRights.dialog.objAccept:Accept the objection and end the removal`;
+      case 'objDecline':
+        return $localize`:@@admin.pairRights.dialog.objDecline:Decline the objection`;
+      case 'lift':
+        return $localize`:@@admin.pairRights.dialog.lift:End this removal`;
+      default:
+        return '';
+    }
+  });
+  /** The record the dialog acts on. */
+  protected readonly dialogSubtitle = computed(() => {
+    const report = this.dialogReport();
+    if (report) return this.title(report);
+    const veto = this.dialogVeto();
+    return veto ? this.pairName(veto.pair) : null;
+  });
   protected readonly note = signal('');
   protected readonly source = signal('');
   protected readonly busy = signal(false);
+  /** The dialog's refusal for the last decision. */
   protected readonly error = signal<string | null>(null);
+  /** The lists could not be read. */
+  protected readonly loadError = signal<string | null>(null);
   protected readonly status = signal('');
 
   /** The Label role (AECI-2083 admin recipe) and the shared field recipe. */
@@ -1088,6 +1199,7 @@ export class AdminPairRights {
     required: $localize`:@@admin.pairRights.err.noteRequired:A note is required.`,
     confirm: $localize`:@@admin.pairRights.objection.declineConfirm:Confirm decline`,
     busy: $localize`:@@admin.pairRights.declining:Declining…`,
+    warning: null,
   } as const;
 
   protected objectionOutcome(o: VetoObjection): string {
@@ -1098,18 +1210,18 @@ export class AdminPairRights {
   }
 
   protected decideObjection(
-    id: string,
+    v: AdminVeto,
     decision: 'accept' | 'decline',
     note: string,
   ): Promise<void> {
+    const id = v.objection?.id;
+    if (!id) return Promise.resolve();
     return this.write(async () => {
       await this.api.decideVetoObjection(id, { decision, note });
       this.summaryStore.decrement('contests');
-      this.status.set(
-        decision === 'accept'
-          ? $localize`:@@admin.pairRights.objection.accepted:Objection accepted. The removal ended and the integration is back on the site.`
-          : $localize`:@@admin.pairRights.objection.declined:Objection declined. The removal stands.`,
-      );
+      return decision === 'accept'
+        ? $localize`:@@admin.pairRights.objection.accepted:Objection accepted. The removal ended and the integration is back on the site.`
+        : $localize`:@@admin.pairRights.objection.declined:Objection declined. The removal stands.`;
     });
   }
 
@@ -1220,36 +1332,59 @@ export class AdminPairRights {
     return $localize`:@@admin.pairRights.row.veto:Removal of ${pair}:pair: by ${v.vendor_name}:vendor:`;
   }
 
-  protected openForm(id: string, kind: NonNullable<Form>['kind']): void {
+  /**
+   * A row's opener: open the dialog on this decision. Runs in the click handler,
+   * never an effect (NG0602). The dialog opens on its title.
+   */
+  protected openForm(form: Form): void {
     if (this.busy()) return;
     this.note.set('');
     this.source.set('');
     this.endReason.set(null);
     this.error.set(null);
-    this.form.set({ id, kind });
+    this.reloaded = null;
+    this.form.set(form);
+    this.dlg().open();
   }
 
-  protected closeForm(): void {
-    if (this.busy()) return;
-    this.error.set(null);
+  /** The id of the row button that opened a decision. */
+  private openerId(form: Form): string {
+    if ('veto' in form) return `veto-${form.veto.id}-${form.kind}`;
+    const list = form.kind === 'upheld' || form.kind === 'rejected' ? 'pp' : 'rpt';
+    return `${list}-${form.report.id}-${form.kind}`;
+  }
+
+  /**
+   * The dialog has closed and the page is visible again (AECI-2126). The status
+   * region announces, then, once the lists have reloaded, focus goes back to the
+   * opener or, when the decided row left its list, to this section's heading. A
+   * Cancel leaves focus on the opener, which the CDK restores.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const form = this.form();
+    const reloaded = this.reloaded;
+    this.reloaded = null;
     this.form.set(null);
+    this.error.set(null);
+    if (result.message) this.status.set(result.message);
+    if (reloaded) await reloaded;
+    if (form) this.refocus([this.openerId(form), 'admin-pair-rights-heading']);
   }
 
-  protected isOpen(id: string, kind: NonNullable<Form>['kind']): boolean {
-    const f = this.form();
-    return f?.id === id && f.kind === kind;
-  }
-
-  /** The danger form's two-way `open`. */
-  protected setOpen(id: string, kind: NonNullable<Form>['kind'], open: boolean): void {
-    if (open) this.openForm(id, kind);
-    else if (this.isOpen(id, kind)) this.closeForm();
+  /** A refusal in a hand-built form: show it in the dialog and move focus to it. The
+   *  dialog renders in the CDK overlay, so the id is looked up on the document. */
+  private refuse(message: string): void {
+    this.error.set(message);
+    afterNextRender(
+      { write: () => this.document.getElementById(this.errorId)?.focus() },
+      { injector: this.injector },
+    );
   }
 
   protected accept(r: PairContest): Promise<void> {
     const note = this.note().trim();
     if (!note) {
-      this.error.set($localize`:@@admin.pairRights.err.note:A note is required to accept.`);
+      this.refuse($localize`:@@admin.pairRights.err.note:A note is required to accept.`);
       return Promise.resolve();
     }
     return this.write(async () => {
@@ -1263,7 +1398,7 @@ export class AdminPairRights {
       if (!res.contest.retract_by || this.keyAwaitsRetraction(res.contest)) {
         this.summaryStore.decrement('contests');
       }
-      this.status.set(this.acceptedStatus(res.contest));
+      return this.acceptedStatus(res.contest);
     });
   }
 
@@ -1308,7 +1443,7 @@ export class AdminPairRights {
         ...(reason ? { note: reason } : {}),
       });
       this.summaryStore.decrement('contests');
-      this.status.set($localize`:@@admin.pairRights.done:Decided.`);
+      return $localize`:@@admin.pairRights.done:Decided.`;
     });
   }
 
@@ -1316,13 +1451,13 @@ export class AdminPairRights {
     const decision = this.form()?.kind === 'upheld' ? 'upheld' : 'rejected';
     const note = this.note().trim();
     if (!note) {
-      this.error.set($localize`:@@admin.pairRights.err.noteRequired:A note is required.`);
+      this.refuse($localize`:@@admin.pairRights.err.noteRequired:A note is required.`);
       return Promise.resolve();
     }
     return this.write(async () => {
       await this.api.decidePairProtest(r.id, { decision, note });
       this.summaryStore.decrement('contests');
-      this.status.set($localize`:@@admin.pairRights.done:Decided.`);
+      return $localize`:@@admin.pairRights.done:Decided.`;
     });
   }
 
@@ -1330,38 +1465,49 @@ export class AdminPairRights {
     const endReason = this.endReason();
     const note = this.note().trim();
     if (!endReason) {
-      this.error.set($localize`:@@admin.pairRights.err.endReason:Choose why the removal ends.`);
+      this.refuse($localize`:@@admin.pairRights.err.endReason:Choose why the removal ends.`);
       return Promise.resolve();
     }
     if (!note) {
-      this.error.set($localize`:@@admin.pairRights.err.noteRequired:A note is required.`);
+      this.refuse($localize`:@@admin.pairRights.err.noteRequired:A note is required.`);
       return Promise.resolve();
     }
     return this.write(async () => {
       const res = await this.api.liftVeto(v.id, endReason, note);
-      this.status.set(
-        res.pair_public
-          ? $localize`:@@admin.pairRights.lifted.public:Removal ended. The integration is back on the site.`
-          : $localize`:@@admin.pairRights.lifted.hidden:Removal ended. Another removal or a retire still keeps it off the site.`,
-      );
+      return res.pair_public
+        ? $localize`:@@admin.pairRights.lifted.public:Removal ended. The integration is back on the site.`
+        : $localize`:@@admin.pairRights.lifted.hidden:Removal ended. Another removal or a retire still keeps it off the site.`;
     });
   }
 
-  private async write(action: () => Promise<void>): Promise<void> {
+  /**
+   * One decision. `action` returns the outcome the status region says. The danger
+   * forms' contract: clear the error and go busy, both synchronously. On success the
+   * dialog closes and the lists reload; on a refusal it stays open with the error, and
+   * the lists reload behind it, as the message says.
+   */
+  private async write(action: () => Promise<string>): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
     try {
-      await action();
-      this.form.set(null);
+      const message = await action();
+      this.busy.set(false);
+      this.reloaded = this.load();
+      this.dlg().finish(message);
     } catch (e) {
+      this.busy.set(false);
       const field = (e as { error?: { error?: { field?: string } } }).error?.error?.field;
-      this.error.set(
+      const message =
         field === 'sourceUrl'
           ? $localize`:@@admin.pairRights.err.source:Add an https proof link to accept.`
-          : $localize`:@@admin.pairRights.err.generic:Not saved. It may have changed. The lists are reloaded.`,
-      );
-    } finally {
-      this.busy.set(false);
+          : $localize`:@@admin.pairRights.err.generic:Not saved. It may have changed. The lists are reloaded.`;
+      // The danger forms focus their own alert. The hand-built forms' alert takes it here.
+      const kind = this.form()?.kind;
+      if (kind === 'decline' || kind === 'objAccept' || kind === 'objDecline') {
+        this.error.set(message);
+      } else {
+        this.refuse(message);
+      }
       await this.load();
     }
   }
@@ -1400,8 +1546,9 @@ export class AdminPairRights {
       this.retractions.set(retractions.data);
       this.vetoes.set(vetoes.data);
       this.readAt.set(Date.now());
+      this.loadError.set(null);
     } catch {
-      this.error.set(
+      this.loadError.set(
         $localize`:@@admin.pairRights.err.load:Could not load the Sync Service lists.`,
       );
     }

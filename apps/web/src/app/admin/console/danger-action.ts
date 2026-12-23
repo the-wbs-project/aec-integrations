@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   TemplateRef,
+  booleanAttribute,
   afterNextRender,
   computed,
   effect,
@@ -88,7 +89,23 @@ export interface AdminDangerConfirmStep {
  * - Content marked `dangerFacts` is projected between the warning and the reason.
  *   Read-only text only ("3 open product proposals will be discarded"): a control
  *   inside it would submit the form on Enter.
- * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`.
+ * - Content marked `dangerFields` (AECI-2481) is projected after the facts and before
+ *   the reason: the caller's own fields, such as the move's "Integration name". The
+ *   caller owns their values and reads them in `(confirmed)`. Enter in a text input
+ *   there never submits the form. `(lockedChange)` says when step two locks the
+ *   reason, and the caller sets its fields read-only to match.
+ * - `fieldsProblem` (AECI-2481): the caller's verdict on its `dangerFields`, or null
+ *   (the default: nothing changes). While it is set, a press of "Continue" (or of
+ *   the confirm on a one-step form) stays on step one, shows the message in the
+ *   form's error spot and focuses the first input, textarea or select in
+ *   `[dangerFields]`. It is checked before the reason, in the order the form reads.
+ *   The message clears once the caller sets it back to null.
+ * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`,
+ *   `lockedChange`.
+ * - `embedded` (AECI-2482): the form is inside a dialog the host opened from a row's
+ *   button. No opener renders and the host sets `open`. Cancel and Escape fire
+ *   `(cancelled)`, and the host closes its dialog on it. The dialog, not the piece,
+ *   returns focus. `openerLabel` is still required but not shown.
  *
  * Opening and closing
  * - Every open starts on step one with no refusal showing, however it opened.
@@ -144,19 +161,21 @@ export interface AdminDangerConfirmStep {
   imports: [AecButton, NgTemplateOutlet],
   host: { class: 'block' },
   template: `
-    <button
-      #opener
-      aecButton
-      variant="secondary"
-      compact
-      [attr.aria-expanded]="open()"
-      [attr.aria-controls]="ids.form"
-      [attr.aria-describedby]="openerDescribedBy()"
-      [attr.aria-disabled]="openerDisabled() ? 'true' : null"
-      (click)="toggle()"
-    >
-      {{ openerLabel() }}
-    </button>
+    @if (!embedded()) {
+      <button
+        #opener
+        aecButton
+        variant="secondary"
+        compact
+        [attr.aria-expanded]="open()"
+        [attr.aria-controls]="ids.form"
+        [attr.aria-describedby]="openerDescribedBy()"
+        [attr.aria-disabled]="openerDisabled() ? 'true' : null"
+        (click)="toggle()"
+      >
+        {{ openerLabel() }}
+      </button>
+    }
 
     <form
       [id]="ids.form"
@@ -164,14 +183,17 @@ export interface AdminDangerConfirmStep {
       method="dialog"
       novalidate
       [attr.aria-busy]="busy() ? 'true' : null"
-      class="mt-4 grid max-w-[36rem] gap-4 border-t border-(--border-default) pt-4"
+      class="grid max-w-[36rem] gap-4"
+      [class]="embedded() ? '' : 'mt-4 border-t border-(--border-default) pt-4'"
       (submit)="submit($event)"
       (keydown.escape)="onEscape($event)"
+      (keydown.enter)="onEnter($event)"
     >
       @if (warning(); as text) {
         <p [id]="ids.warning" [class]="boneClass">{{ text }}</p>
       }
       <ng-content select="[dangerFacts]" />
+      <ng-content select="[dangerFields]" />
       <div class="grid gap-2">
         <label [for]="ids.reason" [class]="labelClass">{{ reasonLabel() }}</label>
         @if (reasonHelp(); as text) {
@@ -317,13 +339,27 @@ export class AdminDangerAction {
   /** The note as typed, two-way. Cleared on open after a Cancel or a close by the parent. The caller trims it. */
   readonly note = model('');
   readonly open = model(false);
+  /**
+   * AECI-2482: the form sits inside a dialog the host opened from a row's button
+   * (`DESIGN.md` "The Detached-Form Rule"). No opener is rendered: the host sets
+   * `open`. Cancel and Escape still fire `(cancelled)`, which the host answers by
+   * closing its dialog; the dialog returns focus to the row's button, so the piece
+   * moves no focus on a close. Everything else is unchanged.
+   */
+  readonly embedded = input(false, { transform: booleanAttribute });
   /** The confirm pressed with a valid reason: the trimmed reason. */
   readonly confirmed = output<string>();
   readonly cancelled = output<void>();
+  /** The caller's own fields are not ready (an emptied name). Null: no problem. */
+  readonly fieldsProblem = input<string | null>(null);
+  /** Step two locked the reason (`true`), or step one unlocked it (`false`). */
+  readonly lockedChange = output<boolean>();
 
   protected readonly draft = signal('');
   /** The reason's own refusal on the last confirm, until the operator fixes it. */
   protected readonly problem = signal<'missing' | 'long' | null>(null);
+  /** The last press was refused for `fieldsProblem`, so its message shows. */
+  private readonly fieldsRefused = signal(false);
   /** On step two of a two-step form. */
   protected readonly locked = signal(false);
   /** One emit per attempt: set on confirm, cleared when the parent answers. */
@@ -366,7 +402,7 @@ export class AdminDangerAction {
   /** The native cap applies only when there is no message to explain a refusal. */
   protected readonly hardCap = computed(() => (this.lengthMessage() ? null : this.maxLength()));
 
-  private readonly opener = viewChild.required<ElementRef<HTMLButtonElement>>('opener');
+  private readonly opener = viewChild<ElementRef<HTMLButtonElement>>('opener');
   private readonly reasonEl = viewChild.required<ElementRef<HTMLTextAreaElement>>('reason');
   private readonly errorEl = viewChild<ElementRef<HTMLElement>>('errorEl');
   private readonly stepEl = viewChild<ElementRef<HTMLElement>>('stepEl');
@@ -388,12 +424,17 @@ export class AdminDangerAction {
             this.note.set('');
           }
           this.problem.set(null);
+          this.fieldsRefused.set(false);
           this.staleError.set(false);
           this.keepDraft = false;
         }
         wasOpen = isOpen;
         this.inFlight = false;
       });
+    });
+    // The caller's fields are fixed: the refusal ends, so a later problem waits for a press.
+    effect(() => {
+      if (this.fieldsProblem() === null) untracked(() => this.fieldsRefused.set(false));
     });
     // The parent answered with a new error: it ends the attempt and is shown on either step.
     effect(() => {
@@ -421,6 +462,22 @@ export class AdminDangerAction {
     });
   }
 
+  /**
+   * Enter in a text input (a caller's `dangerFields`) never submits. Implicit
+   * submission presses the form's first submit button, which on step two is the
+   * danger confirm.
+   */
+  protected onEnter(event: Event): void {
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.type !== 'checkbox' &&
+      target.type !== 'radio'
+    ) {
+      event.preventDefault();
+    }
+  }
+
   /** Escape inside the open form is Cancel, on either step. */
   protected onEscape(event: Event): void {
     event.stopPropagation();
@@ -446,6 +503,8 @@ export class AdminDangerAction {
     const problem = this.problem();
     if (problem === 'missing') return this.reasonRequired();
     if (problem === 'long') return this.lengthMessage();
+    const fields = this.fieldsRefused() ? this.fieldsProblem() : null;
+    if (fields) return fields;
     return this.parentError();
   }
 
@@ -487,6 +546,18 @@ export class AdminDangerAction {
   protected submit(event: Event): void {
     event.preventDefault();
     if (this.busy() || this.inFlight) return;
+    // The caller's fields come before the reason in the form, so they are checked first.
+    if (!this.locked() && this.fieldsProblem()) {
+      this.problem.set(null);
+      this.fieldsRefused.set(true);
+      this.host.nativeElement
+        .querySelector<HTMLElement>(
+          '[dangerFields] input:not([readonly]), [dangerFields] textarea:not([readonly]), [dangerFields] select',
+        )
+        ?.focus();
+      return;
+    }
+    this.fieldsRefused.set(false);
     const reason = this.draft().trim();
     const problem = this.check(reason);
     if (problem) {
@@ -551,6 +622,7 @@ export class AdminDangerAction {
     // An old failure must not sit beside a new confirmation.
     if (this.error() || this.errorTemplate()) this.staleError.set(true);
     this.locked.set(true);
+    this.lockedChange.emit(true);
     this.armed = false;
     afterNextRender(
       () => {
@@ -563,6 +635,7 @@ export class AdminDangerAction {
   }
 
   private leaveStepTwo(): void {
+    if (this.locked()) this.lockedChange.emit(false);
     this.locked.set(false);
     this.armed = false;
   }
@@ -573,7 +646,7 @@ export class AdminDangerAction {
         const host = this.host.nativeElement;
         const active = host.ownerDocument.activeElement;
         const lost = active === null || active === host.ownerDocument.body;
-        if (always || lost || host.contains(active)) this.opener().nativeElement.focus();
+        if (always || lost || host.contains(active)) this.opener()?.nativeElement.focus();
       },
       { injector: this.injector },
     );

@@ -15,17 +15,18 @@ import {
   expectConsoleClean,
   waitForHydrationSettle,
 } from './console-capture';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 test.describe('/about — Phase 7.3 (AECI-238)', () => {
   test('GET /about returns 200 with the 24h-edge static-page cache headers + route:index tag', async ({
     request,
   }) => {
+    const sentAt = Date.now();
     const res = await request.get('/about', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });
@@ -115,6 +116,25 @@ test.describe('/about — Phase 7.3 (AECI-238)', () => {
 
     await expect(page).toHaveURL(/\/about$/);
     await expect(page.getByRole('heading', { level: 1 })).toContainText("couldn't find anywhere");
+  });
+
+  test('places the hero lede beside its heading on desktop and below it on mobile', async ({
+    page,
+  }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/about');
+      const heading = await page.locator('aec-bone-band h1').boundingBox();
+      const lede = await page.locator('aec-bone-band p').last().boundingBox();
+      expect(heading).not.toBeNull();
+      expect(lede).not.toBeNull();
+      if (width === 1440) {
+        expect(lede!.x).toBeGreaterThan(heading!.x + heading!.width);
+      } else {
+        expect(lede!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
+      }
+      expect(lede!.width).toBeLessThanOrEqual(528);
+    }
   });
 
   test('has zero axe violations at WCAG AA', async ({ page }) => {

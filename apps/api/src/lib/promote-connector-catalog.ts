@@ -91,6 +91,7 @@ import {
 import { claimProvenance } from './attestation-authority';
 import type { BatchStmt, BatchTuple } from './audit';
 import {
+  loadThreadsOnClaims,
   planClaimRemovedThreadCloses,
   threadsOnClaimsQuery,
   type ClaimThreadRow,
@@ -135,7 +136,10 @@ export const SKIP_CLAIM_FOREIGN_PAIR =
 export const SKIP_CLAIM_DATA_OBJECT =
   'did not resolve to the seeded data_object vocabulary (find-only; promote may not mint a term)';
 /** Not re-sendable as-is: two review records assert one `(pair, dataObject, direction)`,
- *  which `claims_identity_key` permits exactly one of. */
+ *  which `claims_identity_key` permits exactly one of. Since AECI-2440 a stored twin of a
+ *  different id is replaced instead, so this now means one of: two claims on this page
+ *  assert the identity, the twin is vendor-origin, the twin has an open private thread,
+ *  or this page re-asserts the twin. */
 export const SKIP_CLAIM_IDENTITY_TAKEN =
   'asserts a (pair, dataObject, direction) another claim already holds; claim identity is unique';
 /** Rule 2 of `STAGE_2_ATTESTATIONS_SPEC.md` §3, applied to the delete path. */
@@ -255,7 +259,7 @@ export async function isCatalogVendorManaged(db: Db, catalogId: string): Promise
  */
 function replacedRowGoneSentinel(
   db: Db,
-  table: typeof connectorStubMappings | typeof connectorCatalogSurfaces,
+  table: typeof connectorStubMappings | typeof connectorCatalogSurfaces | typeof claims,
   id: string,
 ) {
   return db
@@ -286,6 +290,9 @@ export async function anyReplacedRowRemains(
         .select({ id: connectorCatalogSurfaces.id })
         .from(connectorCatalogSurfaces)
         .where(inArray(connectorCatalogSurfaces.id, c)),
+    ),
+    ...chunked(ids('claim')).map((c) =>
+      db.select({ id: claims.id }).from(claims).where(inArray(claims.id, c)),
     ),
   ];
   if (!reads.length) return false;
@@ -1163,6 +1170,37 @@ export async function planConnectorCatalogPage(
       );
   }
 
+  // ── reach-claim natural-key replacement (AECI-2440, ruled 2026-12-16) ─────
+  // The AECI-2439 rule, extended to claims. The review app re-keys a claim when it
+  // deletes it and re-creates the same `(pair, dataObject, direction)`, and its deletes
+  // ride later pages. Skipping the new claim as `SKIP_CLAIM_IDENTITY_TAKEN` left the pair
+  // with neither claim once the later page deleted the old one.
+  //
+  // So a STORED twin of a different id is deleted in this batch and the new claim takes
+  // its identity, reported in `replaced[]`. Two guards keep today's skip:
+  //   - a vendor-origin twin, because promote never deletes a vendor's claim (rule 2);
+  //   - a twin with an OPEN private thread, because a live conversation is not closed by
+  //     a re-key. A twin whose threads are all closed is detached as a delete would be.
+  // A twin this page re-asserts, or an earlier claim on this page, also keeps the skip:
+  // the review app still asserts it.
+  //
+  // The thread read is the one extra round trip, and it runs only when a page carries a
+  // candidate twin, which a steady-state sync never does.
+  const pageClaimIdSet = new Set(pageClaims(page).map((c) => c.id));
+  const twinCandidates = new Set<string>();
+  for (const c of pageClaims(page)) {
+    const term = resolveDataObject?.(c.dataObject);
+    if (!term) continue;
+    const holder = identityHolder.get(identityKey(c.connectorPairId, term.id, c.direction));
+    if (holder !== undefined && holder !== c.id && !pageClaimIdSet.has(holder))
+      twinCandidates.add(holder);
+  }
+  const threadsOnTwins = twinCandidates.size
+    ? await loadThreadsOnClaims(db, [...twinCandidates])
+    : [];
+  const twinHasOpenThread = (id: string) =>
+    threadsOnTwins.some((t) => t.claimId === id && t.closedAt === null);
+
   for (const c of pageClaims(page)) {
     const storedPair = existingPairs.get(c.connectorPairId);
     if (!pairsWrittenThisPage.has(c.connectorPairId) && !storedPair) {
@@ -1199,7 +1237,13 @@ export async function planConnectorCatalogPage(
 
     const key = identityKey(c.connectorPairId, term.id, c.direction);
     const holder = identityHolder.get(key);
-    if (holder !== undefined && holder !== c.id) {
+    const twin =
+      holder !== undefined && holder !== c.id && twinCandidates.has(holder)
+        ? existingClaims.get(holder)
+        : undefined;
+    const replaceable =
+      twin !== undefined && twin.origin !== 'vendor' && !twinHasOpenThread(holder as string);
+    if (holder !== undefined && holder !== c.id && !replaceable) {
       skipped.push({ ref: c.id, kind: 'claim', reason: SKIP_CLAIM_IDENTITY_TAKEN });
       counts.claims.skipped += 1;
       continue;
@@ -1212,6 +1256,52 @@ export async function planConnectorCatalogPage(
       skipped.push({ ref: c.id, kind: 'claim', reason: SKIP_CLAIM_VENDOR_ORIGIN });
       counts.claims.skipped += 1;
       continue;
+    }
+
+    let replacedTwin = false;
+    if (replaceable && twin) {
+      const twinId = holder as string;
+      // A closed thread on the twin is detached as a `deleted.claims` delete detaches it,
+      // and the detach's guard aborts the page if a thread opened on the twin after this
+      // read. Both land in `deletes`, ahead of every upsert, so the identity is free by
+      // the time the new claim is written.
+      const detach = planClaimRemovedThreadCloses(db, {
+        claim: {
+          id: twinId,
+          anchorId: twin.anchorId as string,
+          dataObjectId: twin.dataObjectId as string,
+        },
+        threads: threadsOnTwins,
+        now,
+        actor: { actorId: null, actorType: 'system' },
+        metadata: { catalogId, connectorPairId: c.connectorPairId, replacedBy: c.id },
+      });
+      threadCloseAudits.push(...detach.audits);
+      plannedThreadDetaches.push(detach.planned);
+      deletes.push(
+        ...detach.stmts,
+        // Guarded on everything the plan read, so a twin another write moved, re-termed
+        // or handed to a vendor survives, and the sentinel then aborts the page.
+        db
+          .delete(claims)
+          .where(
+            and(
+              eq(claims.id, twinId),
+              eq(claims.anchorId, c.connectorPairId),
+              eq(claims.dataObjectId, term.id),
+              eq(claims.direction, c.direction),
+              eq(claims.origin, 'aeci'),
+            ),
+          ),
+        replacedRowGoneSentinel(db, claims, twinId),
+      );
+      replaced.push({
+        entity: 'claim',
+        id: twinId,
+        replacedBy: c.id,
+        key: { connectorPairId: c.connectorPairId, dataObjectId: term.id, direction: c.direction },
+      });
+      replacedTwin = true;
     }
     // Claim this identity before the write, so a second page entry asserting it is
     // reported rather than colliding at commit.
@@ -1231,7 +1321,10 @@ export async function planConnectorCatalogPage(
       // without a vendor id unrepresentable (`STAGE_2_ATTESTATIONS_SPEC.md` §2.2).
       ...claimProvenance(null),
     };
-    const outcome = tally(counts.claims, existing, values);
+    // A replacement counts the incoming claim as `updated`, as AECI-2439 counts a
+    // replaced mapping or surface: the identity existed and now holds the new record.
+    const outcome = replacedTwin ? 'updated' : tally(counts.claims, existing, values);
+    if (replacedTwin) counts.claims.updated += 1;
     if (outcome !== 'unchanged') {
       upserts.push(
         db

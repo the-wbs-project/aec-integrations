@@ -42,8 +42,8 @@ export type AgreementAcceptanceSource = (typeof AGREEMENT_ACCEPTANCE_SOURCES)[nu
  * `legal-current-readers.spec.ts` fails on any other reader.
  */
 export const LEGAL_AGREEMENT_CURRENT_VERSIONS = {
-  vendor_terms: '1.4',
-  managed_plan: '1.1',
+  vendor_terms: '1.5',
+  managed_plan: '1.2',
 } as const satisfies Record<LegalAgreementDocument, string>;
 
 /**
@@ -60,8 +60,8 @@ export interface LegalAgreementUpcomingVersion {
  * The web manifest `LEGAL_UPCOMING` (`apps/web/src/app/legal/legal-manifest.ts`) is
  * the source: `legal-page.component.spec.ts` asserts this map equals its
  * `vendor-terms` and `managed-plan-agreement` entries. Add an entry here in the same
- * change that adds the upcoming file, and remove it in the bump-day change. Empty
- * today. The admin publish (`/api/admin/legal-versions`, AECI-1688) reads it: only the
+ * change that adds the upcoming file, and remove it in the bump-day change.
+ * The admin publish (`/api/admin/legal-versions`, AECI-1688) reads it: only the
  * version listed here can be published, on its `effectiveOn` day at 12:00 UTC
  * (`legalEffectiveAtMs`). Since AECI-1689 the version becomes the one in force at that
  * moment, with no deploy, but only once it has a `legal_versions` row
@@ -82,8 +82,8 @@ export const LEGAL_AGREEMENT_UPCOMING_VERSIONS: Readonly<
  * when you bump the map above.
  */
 export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
-  vendor_terms: ['1.0', '1.1', '1.2', '1.3', '1.4'],
-  managed_plan: ['1.0', '1.1'],
+  vendor_terms: ['1.0', '1.1', '1.2', '1.3', '1.4', '1.5'],
+  managed_plan: ['1.0', '1.1', '1.2'],
 } as const satisfies Record<LegalAgreementDocument, readonly string[]>;
 
 /**
@@ -102,12 +102,19 @@ export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
  * Keep it a plain object literal. Add the new version's entry when you append it to
  * `LEGAL_AGREEMENT_KNOWN_VERSIONS`.
  *
- * Today every entry is `null`: no agreement is in force, so the acceptance screen never
- * shows and nothing is blocked (`apps/api/src/lib/legal-acceptance.ts`).
+ * Vendor Terms 1.5 and Managed Plan Agreement 1.2 are the first versions in force, from
+ * December 16, 2026 (AECI-2479). Every earlier version is a draft and stays `null`.
  */
 export const LEGAL_AGREEMENT_EFFECTIVE_ON = {
-  vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null, '1.4': null },
-  managed_plan: { '1.0': null, '1.1': null },
+  vendor_terms: {
+    '1.0': null,
+    '1.1': null,
+    '1.2': null,
+    '1.3': null,
+    '1.4': null,
+    '1.5': '2026-12-16',
+  },
+  managed_plan: { '1.0': null, '1.1': null, '1.2': '2026-12-16' },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string | null>>;
 
 /** The effective day of one version, or `null` for a draft or a version this map lacks. */
@@ -160,11 +167,13 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
-    '1.4': '3bb58d30e90b59edd628616fa6c6ca55dfd69a861f5eb7607ae51342a3fdbc74',
+    '1.4': '47e67190d6f20e1397dc67f87fa8118cfd09d1de298615fb7ec5a1f8a1ae101f',
+    '1.5': '84579bfe99434a595e363de3f5b7ed0da7c6a5f270f287f71a3dbe5970e532ff',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
     '1.1': 'e62d643e8b0e90d90fc9815938fa4fb8ccc6b6f1989e18ee345e243fac0fa33b',
+    '1.2': 'ef0e9f147f13a68bece523989b3acf24537b56df14a3bf48cc2740f18a9cf668',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -209,8 +218,8 @@ export type LegalPolicyDocument = (typeof LEGAL_POLICY_DOCUMENTS)[number];
  * `legalPolicyVersionInForce` (AECI-1689).
  */
 export const LEGAL_POLICY_CURRENT_VERSIONS = {
-  listing_accuracy: '1.1',
-  review_guidelines: '1.1',
+  listing_accuracy: '1.2',
+  review_guidelines: '1.2',
 } as const satisfies Record<LegalPolicyDocument, string>;
 
 /**
@@ -219,7 +228,8 @@ export const LEGAL_POLICY_CURRENT_VERSIONS = {
  * manifest `LEGAL_UPCOMING`, and `legal-page.component.spec.ts` pins the two equal. Since
  * AECI-1969 (ruling 54) only the version listed here can be published on `/admin/legal`,
  * and it switches in at 12:00 UTC of `effectiveOn` only once it has a `legal_versions` row
- * (`legalPolicyVersionInForce`). Publishing emails every claimed company. Empty today.
+ * (`legalPolicyVersionInForce`). Publishing emails every claimed company. Empty since the
+ * first in-force versions became current (AECI-2479).
  */
 export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalPolicyDocument, LegalAgreementUpcomingVersion>>
@@ -228,8 +238,8 @@ export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
 /** Every version of each policy that was ever current, oldest first. A claim may record
  *  any of them: a submit made before a bump is confirmed with the versions it showed. */
 export const LEGAL_POLICY_KNOWN_VERSIONS = {
-  listing_accuracy: ['1.0', '1.1'],
-  review_guidelines: ['1.0', '1.1'],
+  listing_accuracy: ['1.0', '1.1', '1.2'],
+  review_guidelines: ['1.0', '1.1', '1.2'],
 } as const satisfies Record<LegalPolicyDocument, readonly string[]>;
 
 /**
@@ -315,8 +325,8 @@ export function isLegalReaderDocument(document: string): document is LegalReader
  * version in force now": readers ask `legalReaderVersionInForce`.
  */
 export const LEGAL_READER_CURRENT_VERSIONS = {
-  terms: '1.1',
-  privacy: '1.1',
+  terms: '1.2',
+  privacy: '1.2',
 } as const satisfies Record<LegalReaderDocument, string>;
 
 /**
@@ -324,7 +334,7 @@ export const LEGAL_READER_CURRENT_VERSIONS = {
  * Mirrors the `terms` and `privacy` entries of the web manifest `LEGAL_UPCOMING`, and
  * `legal-page.component.spec.ts` pins the two equal. Only the version listed here can be
  * published, and it switches in at 12:00 UTC of `effectiveOn` only once it has a
- * `legal_versions` row. Empty today.
+ * `legal_versions` row. Empty since the first in-force versions became current (AECI-2479).
  */
 export const LEGAL_READER_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalReaderDocument, LegalAgreementUpcomingVersion>>
@@ -332,8 +342,8 @@ export const LEGAL_READER_UPCOMING_VERSIONS: Readonly<
 
 /** Every version of each reader document that was ever current, oldest first. */
 export const LEGAL_READER_KNOWN_VERSIONS = {
-  terms: ['1.0', '1.1'],
-  privacy: ['1.0', '1.1'],
+  terms: ['1.0', '1.1', '1.2'],
+  privacy: ['1.0', '1.1', '1.2'],
 } as const satisfies Record<LegalReaderDocument, readonly string[]>;
 
 /**
@@ -341,12 +351,12 @@ export const LEGAL_READER_KNOWN_VERSIONS = {
  * UTC, or `null` for a draft that never took effect. The same rules as
  * `LEGAL_AGREEMENT_EFFECTIVE_ON`: `legal-page.component.spec.ts` (web) asserts each entry
  * equals that version's frontmatter `effective_date`, and a draft stays `null` for good.
- * Every entry is `null` today: no Terms version is in force, so a sign-in records nothing
- * (`apps/api/src/lib/reader-legal-acceptance.ts`).
+ * Terms 1.2 and Privacy 1.2 are the first versions in force, from December 16, 2026
+ * (AECI-2479). Every earlier version is a draft and stays `null`.
  */
 export const LEGAL_READER_EFFECTIVE_ON = {
-  terms: { '1.0': null, '1.1': null },
-  privacy: { '1.0': null, '1.1': null },
+  terms: { '1.0': null, '1.1': null, '1.2': '2026-12-16' },
+  privacy: { '1.0': null, '1.1': null, '1.2': '2026-12-16' },
 } as const satisfies Record<LegalReaderDocument, Record<string, string | null>>;
 
 /**

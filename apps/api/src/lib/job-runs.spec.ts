@@ -20,6 +20,7 @@ import type { DataQualityCheckResult } from './data-quality';
 import {
   DETAIL_MAX_BYTES,
   finishJobRun,
+  JOB_RUN_FINISH_RETRY_BACKOFF_MS,
   latestCompletedJobRun,
   latestJobRun,
   latestJobRuns,
@@ -27,6 +28,7 @@ import {
   orphanSweepDetail,
   startJobRun,
   withJobRun,
+  type JobRunHandle,
   type JobRunSink,
 } from './job-runs';
 
@@ -43,6 +45,27 @@ const rows = () => t.db.select().from(jobRuns).orderBy(asc(jobRuns.id));
 
 /** Simulate D1 failing under the bookkeeping writer. */
 const breakTable = () => t.raw.prepare('DROP TABLE job_runs').run();
+
+/** The finish write's retry back-off, skipped so a spec does not wait for it. */
+const noSleep = vi.fn(async () => {});
+
+/** A handle whose first `update` throws as D1 does when overloaded (AECI-2582). */
+function overloadedOnce(handle: NonNullable<JobRunHandle>): NonNullable<JobRunHandle> {
+  let updates = 0;
+  const db = new Proxy(handle.db, {
+    get(target, prop, receiver) {
+      if (prop === 'update' && updates++ === 0) {
+        return () => {
+          throw new Error(
+            'D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+          );
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  return { ...handle, db };
+}
 
 describe('startJobRun / finishJobRun', () => {
   it('writes the entry row with NO finish stamp and NO outcome', async () => {
@@ -107,11 +130,44 @@ describe('startJobRun / finishJobRun', () => {
     breakTable();
 
     await expect(
-      finishJobRun(handle, { outcome: 'ok', finishedAt: DONE }, sink as JobRunSink),
+      finishJobRun(handle, { outcome: 'ok', finishedAt: DONE }, sink as JobRunSink, noSleep),
     ).resolves.toBeUndefined();
+    expect(sink).toHaveBeenCalledTimes(1);
     expect(sink).toHaveBeenCalledWith(
-      expect.objectContaining({ phase: 'finish', outcome: 'failed' }),
+      expect.objectContaining({ phase: 'finish', outcome: 'failed', retried: true }),
     );
+  });
+
+  it('retries a failed finish once after the back-off, and reports one ok marked retried (AECI-2582)', async () => {
+    const sink = vi.fn();
+    const sleep = vi.fn(async () => {});
+    const handle = await startJobRun(t.db, 'traffic-classify', AT);
+
+    await finishJobRun(
+      overloadedOnce(handle as NonNullable<JobRunHandle>),
+      { outcome: 'failed', finishedAt: DONE },
+      sink as JobRunSink,
+      sleep,
+    );
+
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledWith(JOB_RUN_FINISH_RETRY_BACKOFF_MS);
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink).toHaveBeenCalledWith({
+      phase: 'finish',
+      job: 'traffic-classify',
+      outcome: 'ok',
+      reason: expect.stringMatching(/overloaded/),
+      retried: true,
+    });
+    expect((await rows())[0]).toMatchObject({ outcome: 'failed', finishedAt: DONE.toISOString() });
+  });
+
+  it('does not wait or retry when the first finish write lands', async () => {
+    const sleep = vi.fn(async () => {});
+    const handle = await startJobRun(t.db, 'waf-poll', AT);
+    await finishJobRun(handle, { outcome: 'ok', finishedAt: DONE }, undefined, sleep);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it('reports the D1 cause of a failed write, not the params dump (AECI-2326)', async () => {
@@ -135,6 +191,7 @@ describe('startJobRun / finishJobRun', () => {
         finishedAt: DONE,
       },
       sink as JobRunSink,
+      noSleep,
     );
     const reason = (sink.mock.calls[0]?.[0] as { reason?: string }).reason ?? '';
     expect(reason).toMatch(/no such table/i);
@@ -312,6 +369,24 @@ describe('withJobRun', () => {
       finishedAt: AT.toISOString(),
       detail: { job: 'request-reconcile', reason: 'boom' },
     });
+  });
+
+  it('still rethrows when the finish write needs its retry (AECI-2582)', async () => {
+    const boom = new Error('D1 DB is overloaded.');
+    const sink = vi.fn();
+    const sleep = vi.fn(async () => {});
+    // The handler fails, and the failed-row write fails because the job's own table
+    // is gone: the retry runs, fails too, and the job's error still reaches the queue.
+    await expect(
+      withJobRun({ db: t.db, job: 'traffic-classify', sink, sleep }, async () => {
+        breakTable();
+        throw boom;
+      }),
+    ).rejects.toThrow(boom);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sink).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: 'finish', outcome: 'failed', retried: true }),
+    );
   });
 
   it('does NOT throw when the handler merely REPORTS failure', async () => {

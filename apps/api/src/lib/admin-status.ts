@@ -69,6 +69,7 @@ import type { AlgoliaIndexDrift } from './algolia-drift';
 import { createDriftRunner } from './algolia-drift-deps';
 import type { DataQualityCheckResult } from './data-quality';
 import { browserEvidenceCaptureEnabled, runDataQualityChecks } from './data-quality';
+import { searchConsolePullEnabled } from './search-console-health';
 import { HOME_STATS_KEY_PATTERN } from './home-stats';
 import { latestCompletedJobRun } from './job-runs';
 import { createReviewMirrorDriftDeps } from './review-mirror-drift-deps';
@@ -263,6 +264,8 @@ export async function runExpensiveStatusItems(
     unclaimedLogoReader: createUnclaimedLogoReader(env),
     reviewMirror: createReviewMirrorDriftDeps(env),
     browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+    searchConsolePullEnabled: searchConsolePullEnabled(env),
+    outboundClicksEnabled: Boolean(env.OUTBOUND_CLICKS_INGEST_TOKEN),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 

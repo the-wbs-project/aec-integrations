@@ -1,4 +1,4 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, afterNextRender, computed, inject, input } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   ActivatedRoute,
@@ -22,6 +22,9 @@ import { VENDOR_NAV_ITEMS, productNavItemsFor, type VendorNavItem } from './vend
 import { VendorLegalAcceptance, VendorLegalAccepted } from './components/vendor-legal-acceptance';
 import { VendorLegalAcceptanceState } from './vendor-legal-acceptance-state';
 import { VendorPortalNav } from './vendor-portal-nav';
+import { VendorPortalStore } from './vendor-portal-store';
+import { buildNeedsNow, needsTabCounts } from './overview/vendor-overview-model';
+import { needsNowInputFrom } from './overview/vendor-needs-now';
 import { VendorPlanBadge } from './components/vendor-plan-badge';
 import { VendorPlanEndedBanner } from './components/vendor-plan-ended-banner';
 import { VendorProductEndedBanner } from './components/vendor-product-ended-banner';
@@ -238,7 +241,11 @@ import { PORTAL_HEADER_CLASS, PORTAL_WRAP_CLASS } from './shared/portal-layout';
           />
         }
 
-        <aec-vendor-portal-nav [items]="navItems()" [ariaLabel]="navLabel()" />
+        <aec-vendor-portal-nav
+          [items]="navItems()"
+          [ariaLabel]="navLabel()"
+          [counts]="tabCounts()"
+        />
 
         <div class="min-w-0">
           <router-outlet />
@@ -290,6 +297,20 @@ export class VendorDashboardTabbed {
 
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  /** Optional, so a spec that mounts the shell alone needs no store. The surface owners
+   *  (`VendorPage`, the preview) provide it. */
+  private readonly store = inject(VendorPortalStore, { optional: true });
+
+  /**
+   * AECI-1952 (§6.26): each vendor-row tab's count of "Needs you now" items, from the
+   * Overview's own builder over the same store input, so the tab and the list cannot
+   * disagree. Empty on a product row: the counts are the vendor row's.
+   */
+  protected readonly tabCounts = computed<Readonly<Record<string, number>>>(() => {
+    const store = this.store;
+    if (!store || this.product()) return {};
+    return needsTabCounts(buildNeedsNow(needsNowInputFrom(store, this.me())));
+  });
 
   /** The `:productSlug` somewhere below this shell's route, or null. Re-read on
    *  every completed navigation, because moving between products reuses the
@@ -301,6 +322,20 @@ export class VendorDashboardTabbed {
     ),
     { initialValue: productSlugBelow(this.route.snapshot) },
   );
+
+  constructor() {
+    // AECI-1952: the reads the tab counts need, on every portal page, after first
+    // render (browser only, never in the cached SSR shell). Each is a no-op once loaded,
+    // and each stays live on its own scope (`integrations`, `contests`) or, for the
+    // counts read, on any scope move and on visibility regain.
+    afterNextRender(() => {
+      const store = this.store;
+      if (!store) return;
+      void store.ensure('integrations');
+      void store.ensure('contests');
+      void store.ensureNeeds();
+    });
+  }
 
   /** The product the header is about: only an OWNED product switches context. */
   protected readonly product = computed(() => {
@@ -326,7 +361,7 @@ export class VendorDashboardTabbed {
       // AECI-1390: Billing is an owner's tab (decision 10), so a member seat's row
       // does not offer it.
       const owner = this.me().seat_owner;
-      // AECI-1553: Conversations only while the threads release switch is on.
+      // AECI-1553: Discussions only while the threads release switch is on.
       const threads = this.me().threads_enabled;
       return VENDOR_NAV_ITEMS.filter(
         (item) => (owner || !item.ownerOnly) && (threads || !item.threadsOnly),

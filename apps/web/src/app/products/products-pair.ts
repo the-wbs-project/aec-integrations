@@ -24,6 +24,7 @@ import { CONTEXT_VERSION_PARAM, OTHER_VERSION_PARAM } from '@aeci/shared/version
 import type { ExternalLinkContext } from '../analytics/analytics';
 import { ExternalLinkTracker } from '../analytics/external-link-tracker';
 import { NotFound } from '../not-found/not-found';
+import { pairIntroText } from './pair-intro';
 import {
   contextDirectionLabel,
   dataObjectCountLabel,
@@ -624,7 +625,9 @@ function writePairViewCookie(mode: PairViewMode): void {
  * yet (or a pair with none) falls back to the Layer-A arrow + the empty heading.
  *
  * Since AECI-1798 (mock-up 12) the page opens on the shared Forest hero band: the
- * statement h1 and the two products as its diagram. The data band below holds the h2,
+ * statement h1 and the two products as its diagram. Since AECI-340 the h1 reads
+ * "{context} integrations with {other}" and a data-derived intro sits under it, so
+ * the pair's two orientations, each indexable, do not read as mirrors. The data band below holds the h2,
  * the toggle and the cards (h3), whose lanes and At a glance strips are h4.
  *
  * A **Basic/Detailed** disclosure toggle sits beside the data h2 (URL `?view=`, default
@@ -639,7 +642,7 @@ function writePairViewCookie(mode: PairViewMode): void {
  *     `RESPONSE_INIT.status = 404` + `setNotFoundMeta`).
  *   - set → the rail + section heading + mechanism cards.
  *
- * No JSON-LD (§9.2 defers integration structured data to Stage 2). Cache tags
+ * JSON-LD is set by the resolver when the page is indexable (AECI-518). Cache tags
  * are written by the SSR runtime (the path matcher emits `route:detail` +
  * `pair:{min}__{max}` + both `product:` tags; the resolver pushes per-mechanism
  * vendor / connector tags).
@@ -688,7 +691,7 @@ function writePairViewCookie(mode: PairViewMode): void {
         [panelFrom]="v.mechanisms.length > 0 ? 'lg' : 'wide'"
         [bottom]="v.mechanisms.length > 0 ? 'overlap' : 'band'"
       >
-        <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" />
+        <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" [truncate]="true" />
 
         <div heroKicker class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <!-- AECI-1827, ruling 98: the empty pair drops the word, so "Integration" never
@@ -714,12 +717,15 @@ function writePairViewCookie(mode: PairViewMode): void {
                this listing" after the cards, or at the end of an empty pair's body. -->
         </div>
 
-        <!-- The h1 keeps its words (ruling 8). The names are Bone at 600, the rest of the
-             statement at 400. The band puts the Statement size on its inner span. -->
+        <!-- AECI-340 (STAGE_1_5_SPEC.md section 11.2): the h1 is framed from the context
+             product, so the pair's two pages answer two questions. Wording ruled by Chris
+             2026-12-16; it replaces ruling 8's "How {A} and {B} exchange data". The names
+             are Bone at 600, the rest at 400. The band puts the Statement size on its
+             inner span. -->
         @if (v.mechanisms.length > 0) {
-          <span heroTitle i18n="@@pair.heading"
-            >How <span class="font-semibold">{{ context.name }}</span> and
-            <span class="font-semibold">{{ other.name }}</span> exchange data</span
+          <span heroTitle i18n="@@pair.heading.directional"
+            ><span class="font-semibold">{{ context.name }}</span> integrations with
+            <span class="font-semibold">{{ other.name }}</span></span
           >
         } @else {
           <!-- AECI-1827: the empty pair (STAGE_1_5_SPEC.md section 11.4). The statement is
@@ -729,6 +735,16 @@ function writePairViewCookie(mode: PairViewMode): void {
             <span [class]="statementName(context.name)">{{ context.name }}</span> and
             <span [class]="statementName(other.name)">{{ other.name }}</span> on record.</span
           >
+        }
+        <!-- AECI-340: the data-derived intro, in the band's default slot under the h1. The
+             resolver's meta description is built from the same sentences (pair-intro.ts). -->
+        @if (intro(); as introText) {
+          <p
+            class="max-w-[36em] text-t-16 leading-normal text-pretty text-(--text-on-brand-secondary) md:text-t-20"
+            data-testid="pair-intro"
+          >
+            {{ introText }}
+          </p>
         }
         <!-- The caveat, in the band's default slot directly under the statement. Its own
              block: content projection matches only a control-flow block with one root. -->
@@ -781,7 +797,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               <a
                 aecButton
                 variant="on-brand"
-                class="max-md:w-full"
+                [class]="'max-md:w-full'"
                 aecRequestTrigger
                 [entity]="'product'"
                 [kind]="'correction'"
@@ -835,7 +851,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               <div [class]="side.offsetClass">
                 <div
                   aecCard
-                  class="p-6 text-(--text-primary)"
+                  [class]="'p-6 text-(--text-primary)'"
                   [attr.data-testid]="'pair-side-' + side.key"
                 >
                   <div class="flex min-w-0 items-center gap-4">
@@ -939,7 +955,7 @@ function writePairViewCookie(mode: PairViewMode): void {
           @let pv = v.provenance;
           @if (pv.groups.length === 0 && pv.corrections.length === 0 && pv.underReviewCount === 0) {
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               data-testid="listing-provenance"
               variant="line"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -949,7 +965,7 @@ function writePairViewCookie(mode: PairViewMode): void {
             />
           } @else {
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               data-testid="listing-provenance"
               variant="card"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -961,7 +977,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               [page]="v.captionPage"
             />
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               variant="disclosure"
               [maintainedBy]="v.pair.maintenance.maintained_by"
               [reviewedAt]="null"
@@ -1074,7 +1090,7 @@ function writePairViewCookie(mode: PairViewMode): void {
                the shared card (ruling A7). Headings nest h2, h3, h4 (ruling 10). -->
             <div class="grid gap-8">
               @for (m of v.mechanisms; track m.id) {
-                <article aecCard class="space-y-4 p-6 md:p-8">
+                <article aecCard [class]="'space-y-4 p-6 md:p-8'">
                   <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
                     @if (m.name) {
                       <!-- AECI-1142: the kind lives in "How you get it" when a name
@@ -1347,12 +1363,12 @@ function writePairViewCookie(mode: PairViewMode): void {
                     <!-- Lanes in DIRECTION_ORDER. Nested Forest-soft panels; two or more sit
                        side by side from lg, in the same reading order (mock-up 12). -->
                     <div
-                      class="grid items-start gap-4"
+                      [class]="'grid items-start gap-4'"
                       [class.lg:grid-cols-2]="m.claimGroups.length > 1"
                       data-testid="pair-lanes"
                     >
                       @for (g of m.claimGroups; track g.direction) {
-                        <div aecCard nested class="p-4">
+                        <div aecCard nested [class]="'p-4'">
                           <div class="flex items-center gap-3">
                             <!-- The lane heading beside it says the same words, so the glyph
                                is decorative. An aria-label on a plain span is not reliably
@@ -1377,11 +1393,13 @@ function writePairViewCookie(mode: PairViewMode): void {
                                badge: left = what changed in this version, right = who
                                agrees about it. Two questions, two zones. -->
                               <li
-                                class="flex min-h-13 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-control border bg-(--surface-base) py-1 ps-4 pe-1"
-                                [class]="r.rowClass"
+                                [class]="
+                                  'flex min-h-13 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-control border bg-(--surface-base) py-1 ps-4 pe-1 ' +
+                                  r.rowClass
+                                "
                               >
                                 <span class="flex min-w-0 flex-col gap-1">
-                                  <span class="text-sm" [class]="r.nameClass">{{
+                                  <span [class]="'text-sm ' + r.nameClass">{{
                                     r.claim.data_object_name
                                   }}</span>
                                   @if (r.diffLabel) {
@@ -1472,7 +1490,7 @@ function writePairViewCookie(mode: PairViewMode): void {
                disclosure below it. Only the card copy carries the test id. -->
             @let pv = v.provenance;
             <aec-listing-provenance
-              class="mt-8"
+              [class]="'mt-8'"
               data-testid="listing-provenance"
               variant="card"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -1484,7 +1502,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               [page]="v.captionPage"
             />
             <aec-listing-provenance
-              class="mt-8"
+              [class]="'mt-8'"
               variant="disclosure"
               [maintainedBy]="v.pair.maintenance.maintained_by"
               [reviewedAt]="null"
@@ -1552,6 +1570,12 @@ export class ProductsPairPage {
   });
   /** Whether the caveat shows: exactly when the statement does (no mechanism). */
   protected readonly caveatShown = computed(() => this.pair()?.mechanisms.length === 0);
+
+  /** AECI-340: the direction-framed intro of a pair with an integration, or `''`. */
+  protected readonly intro = computed(() => {
+    const pair = this.pair();
+    return pair ? pairIntroText(pair, this.locale) : '';
+  });
 
   /** Resolved pair (or `null` on NOT_FOUND); SSR-hydrated from `TransferState`. */
   private readonly pair = toSignal<PairPageData | null, PairPageData | null>(

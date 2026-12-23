@@ -85,7 +85,8 @@ import { orderUsefulness, phaseDisplayOrdersQuery, toPhaseOrderMap } from '../li
  * (`GET /api/account/stack/products`, AECI-2217), so the two cannot drift.
  *
  * `narrow` is an extra WHERE clause ANDed onto the filters. It can only remove
- * products. It never reaches the ORDER BY, which comes from `query.sort` alone
+ * products. It never reaches the ORDER BY, which comes from `query.sort` alone (and the
+ * `search` text, for the picker-only `name_prefix`)
  * (`MY_STACK_SPEC.md` §13: the filter changes which products appear, never their order).
  */
 export async function readProductsPage(
@@ -95,7 +96,7 @@ export async function readProductsPage(
 ): Promise<ProductsListResponse> {
   const filters = buildProductsWhere(db, query);
   const where = narrow ? and(filters, narrow) : filters;
-  const orderBy = resolveProductOrderBy(query.sort);
+  const orderBy = resolveProductOrderBy(query.sort, query.search);
   const offset = (query.page - 1) * query.perPage;
 
   const [rows, countRows] = await Promise.all([

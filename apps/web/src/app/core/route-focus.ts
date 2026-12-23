@@ -25,6 +25,21 @@
  *     keeps their place in the row (Chris's ruling on AECI-1855, option A);
  *   - it is the initial (hydration) navigation.
  *
+ * Back and Forward (AECI-2009). The router puts the page back at the scroll position
+ * the reader left it at, so the `h1` at the top is the wrong place for focus: the next
+ * Tab would scroll the page back up. When a link sent the reader away from a history
+ * entry, this remembers it by its `href` and its position among the links with that
+ * `href`, keyed by the history entry's id. A Back or Forward to that entry
+ * focuses the same link again, without scrolling. A persistent section row still wins.
+ * When the link is not there (it sat in a menu that is now closed, the tab was
+ * reloaded in between, or the page renders it later), focus goes to the `h1` as after
+ * any other navigation. The link is focusable already, so it takes no `tabindex` and
+ * keeps its focus ring, which shows the reader where they are.
+ *
+ * Every routed page renders its `h1` on its first render. A page that loads its data
+ * in the component puts an `h1` in its loading state (`claims/claim-offer.ts`,
+ * `vendor/vendor-invite-page.ts`); this service does not wait for a late heading.
+ *
  * A link to the page already showing ends in `NavigationSkipped`. Then focus moves
  * only if it was lost, as it is when the Browse menu or the mobile menu closes
  * around the link. A press on a control that stays on screen keeps its focus.
@@ -77,6 +92,24 @@ export function focusIsLost(doc: Document): boolean {
   return !active || active === doc.body || !active.isConnected || !isRendered(active);
 }
 
+/** How many history entries keep a remembered link. Oldest out first. */
+export const ROUTE_FOCUS_HISTORY_LIMIT = 50;
+
+/**
+ * Where a link was, in a form that survives the page being rendered again: its `href`
+ * attribute and its position among the links with that same `href`.
+ */
+interface LinkLocator {
+  readonly href: string;
+  readonly index: number;
+}
+
+function linksWithHref(doc: Document, href: string): HTMLAnchorElement[] {
+  return [...doc.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(
+    (link) => link.getAttribute('href') === href,
+  );
+}
+
 /** The path of a router URL: no query, no fragment. */
 function pathOf(url: string): string {
   return url.split(/[?#]/, 1)[0] ?? url;
@@ -89,25 +122,49 @@ export class RouteFocus {
   private readonly injector = inject(Injector);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   private started = false;
+  /** The link that sent the reader away from each history entry, by entry id. */
+  private readonly pressed = new Map<number, LinkLocator>();
 
   /** Watch navigations. Idempotent and a no-op on the server. */
   start(): void {
     if (this.started || !this.isBrowser) return;
     this.started = true;
-
     let lastPath: string | null = null;
     let trigger: Element | null = null;
+    // History entry ids, as `HistoryTraversal` (`shared/paginated-index/
+    // listing-history-store.ts`) reads them. Kept here rather than injected, so this
+    // eager service does not pull that module into the initial bundle. The entry on
+    // screen carries the id of its last `NavigationEnd`. A Back or Forward to it carries
+    // that id in `restoredState.navigationId`, then the router rewrites the entry with
+    // the traversal's own id.
+    let onScreen: number | null = null;
+    let startId = 0;
+    let restoredId: number | null = null;
     this.router.events.subscribe((event) => {
       if (event instanceof NavigationStart) {
         trigger = this.document.activeElement;
+        this.rememberPressed(onScreen, trigger);
+        startId = event.id;
+        restoredId =
+          event.navigationTrigger === 'popstate'
+            ? (event.restoredState?.navigationId ?? null)
+            : null;
       } else if (event instanceof NavigationEnd) {
+        // On a Back or Forward that landed, the id the entry carried before the router
+        // rewrote it: the key its link was remembered under. `null` on any other navigation.
+        const retired = startId === event.id ? restoredId : null;
+        onScreen = event.id;
+        const restored = retired === null ? null : this.pressed.get(retired);
+        if (retired !== null) this.pressed.delete(retired);
         const path = pathOf(event.urlAfterRedirects);
         const previous = lastPath;
         lastPath = path;
         if (previous === null || path === previous) return;
         const from = trigger;
         this.afterRender(() => {
-          if (this.keepRowHoldsFocus() || this.pageTookFocus(from)) return;
+          if (this.keepRowHoldsFocus()) return;
+          if (restored && this.focusLink(restored)) return;
+          if (this.pageTookFocus(from)) return;
           this.focusPage();
         });
       } else if (event instanceof NavigationSkipped) {
@@ -143,6 +200,35 @@ export class RouteFocus {
       doc.addEventListener('focusin', onFocusIn, true);
     }
     target.focus({ preventScroll: true });
+  }
+
+  /**
+   * Remember the focused link as the one that sent the reader away from history entry
+   * `entryId`. Anything but a rendered `a[href]` is not remembered.
+   */
+  private rememberPressed(entryId: number | null, active: Element | null): void {
+    if (entryId === null) return;
+    this.pressed.delete(entryId);
+    if (!(active instanceof HTMLAnchorElement) || !active.isConnected || !isRendered(active)) {
+      return;
+    }
+    const href = active.getAttribute('href');
+    if (href === null) return;
+    const index = linksWithHref(this.document, href).indexOf(active);
+    if (index < 0) return;
+    this.pressed.set(entryId, { href, index });
+    if (this.pressed.size > ROUTE_FOCUS_HISTORY_LIMIT) {
+      // A Map iterates in insertion order, so the first key is the oldest.
+      this.pressed.delete(this.pressed.keys().next().value!);
+    }
+  }
+
+  /** Focus the remembered link if it is on the page and visible. Never scrolls. */
+  private focusLink(locator: LinkLocator): boolean {
+    const link = linksWithHref(this.document, locator.href)[locator.index];
+    if (!link || !isRendered(link)) return false;
+    link.focus({ preventScroll: true });
+    return this.document.activeElement === link;
   }
 
   /**

@@ -1336,6 +1336,25 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   // A `warn`: the click totals read as 28 days and cover fewer, so a reader who
   // misses the note reads a figure that is too low.
   search_window_incomplete: 'warn',
+  // AECI-940, the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.4). On the
+  // standard test: a stale search pull and a failed section leave figures a reader would
+  // misread as current or complete, so they `warn`. The other four explain a reading
+  // that is still correct, so they are `info`.
+  days_unclassified: 'info',
+  search_console_not_connected: 'info',
+  search_console_stale: 'warn',
+  pair_attribution_starts_at: 'info',
+  small_group_suppressed: 'info',
+  partial_failure: 'warn',
+  // A total that covers fewer days than the window reads as a fall: `warn`.
+  window_partly_measured: 'warn',
+  // A dated seam, like `pair_attribution_starts_at` and the classifier version seam:
+  // it explains a change in what was counted, and the figures on each side stand.
+  in_app_navigation_counted_from: 'info',
+  // Click totals over fewer days than the window read as a fall: `warn`.
+  outbound_clicks_partial: 'warn',
+  // A day cut at the row cap: its click totals are a floor.
+  outbound_clicks_truncated: 'warn',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders

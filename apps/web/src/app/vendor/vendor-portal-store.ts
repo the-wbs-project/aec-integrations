@@ -71,7 +71,10 @@ import type {
   VendorProductChecklistResponse,
   VendorAgreementAcceptance,
   VendorBillingResponse,
+  VendorNeedsResponse,
 } from '@aeci/shared';
+
+import { NO_VENDOR_NEEDS } from '@aeci/shared';
 
 import { VendorApi } from './vendor-api';
 import { readVendorSuspended, type VendorSuspendedGate } from './vendor-gate';
@@ -341,7 +344,7 @@ export class VendorPortalStore {
   /**
    * The tier's threads release switch, from `me.threads_enabled` (AECI-1553,
    * `STAGE_2_ATTESTATIONS_SPEC.md` §15.16). False until `me` loads. Off, the portal
-   * renders no thread panel, no Conversations entry and no thread page, and never
+   * renders no thread panel, no Discussions entry and no thread page, and never
    * calls a thread route, which would answer `404` anyway.
    */
   readonly threadsEnabled = computed(() => this.state.me()?.threads_enabled === true);
@@ -466,6 +469,74 @@ export class VendorPortalStore {
   /** One product's checklist read state. `idle` until its page asks. */
   productChecklistStatusOf(productId: string): VendorPortalStatus {
     return this.productChecklistStatus().get(productId) ?? 'idle';
+  }
+
+  // ── "What needs you" counts (AECI-1952, `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.26) ──
+  //
+  // `GET /api/vendor/needs`: one count per kind of pending work no other read carries
+  // (unread discussions, data flow reports, removals, seat claims, license grants,
+  // proposals, rejected review replies). The Overview's list and the tab counts read
+  // it. Outside the resource machinery for the checklists' reasons: no scope maps to
+  // it, no form edits it, and a failed read must hold back no cursor. It refetches
+  // whenever ANY scope moves (`revalidate`), when the tab is visible again
+  // (`VendorLiveSync`), and after a portal write that changes a kind
+  // ({@link refreshNeeds}). Never from cold: the shell ensures it after first render.
+
+  private readonly needsData = signal<VendorNeedsResponse | null>(null);
+  private readonly needsStatusSig = signal<VendorPortalStatus>('idle');
+  private needsInFlight: Promise<void> | null = null;
+  private needsAgain: Promise<void> | null = null;
+  /** The last good counts, `null` until the first read lands. A failed refetch keeps
+   *  the last good value, as every other read here does. */
+  readonly needs: Signal<VendorNeedsResponse | null> = this.needsData.asReadonly();
+  readonly needsStatus: Signal<VendorPortalStatus> = this.needsStatusSig.asReadonly();
+
+  /** Load the counts if they have never been asked for. */
+  ensureNeeds(): Promise<void> {
+    if (this.needsStatusSig() !== 'idle') return this.needsInFlight ?? Promise.resolve();
+    return this.fetchNeeds();
+  }
+
+  /**
+   * Refetch the counts once they have loaded. Called by {@link revalidate} on any moved
+   * scope, by `VendorLiveSync` when the tab is visible again, and by a portal write that
+   * changes a kind (a thread opened, a report decided, a claim answered, a grant
+   * accepted, a proposal decided, a reply resubmitted). Never rejects.
+   */
+  refreshNeeds(): Promise<void> {
+    if (this.needsStatusSig() === 'idle') return Promise.resolve();
+    // A read already in flight may have left before the write that asked for this one,
+    // so it cannot answer for it. Chain one more read behind it.
+    if (this.needsInFlight) {
+      this.needsAgain ??= this.needsInFlight.then(() => {
+        this.needsAgain = null;
+        return this.fetchNeeds();
+      });
+      return this.needsAgain;
+    }
+    return this.fetchNeeds();
+  }
+
+  private fetchNeeds(): Promise<void> {
+    if (this.needsInFlight) return this.needsInFlight;
+    const run = (async () => {
+      this.needsStatusSig.set(this.needsData() ? 'refreshing' : 'loading');
+      try {
+        const next = await this.api.getNeeds();
+        // Defaulted for deploy skew: an API that predates a field reads as none.
+        this.needsData.set({ ...NO_VENDOR_NEEDS, ...next });
+        this.needsStatusSig.set('loaded');
+      } catch (err) {
+        this.needsStatusSig.set('failed');
+        const suspended = readVendorSuspended(err);
+        if (suspended) this.markSuspended(suspended);
+      }
+    })();
+    this.needsInFlight = run;
+    void run.finally(() => {
+      if (this.needsInFlight === run) this.needsInFlight = null;
+    });
+    return run;
   }
 
   private readonly owned = signal<readonly OwnedIntegration[]>([]);
@@ -600,9 +671,13 @@ export class VendorPortalStore {
     const checklists = scopes.some((scope) => CHECKLIST_SCOPES.has(scope))
       ? [this.refreshChecklists()]
       : [];
+    // AECI-1952: none of the counts has a scope of its own, so any movement refetches
+    // them. One cheap read, and only once loaded.
+    const needs = scopes.length > 0 ? [this.refreshNeeds()] : [];
     return Promise.all([
       ...[...resources].map((resource) => this.fetch(resource)),
       ...checklists,
+      ...needs,
     ]).then(() => undefined);
   }
 
@@ -933,6 +1008,10 @@ export class VendorPortalStore {
       if (resource === 'integrations' || resource === 'contests') {
         this.serverReads[resource].update((n) => n + 1);
       }
+      // AECI-1952: the seat claims and the grants have no scope, and every claim answer
+      // and grant accept re-reads its tab's resource. So a landed seats or billing read
+      // brings the "What needs you" counts with it, once they have loaded.
+      if (resource === 'seats' || resource === 'billing') void this.refreshNeeds();
     } catch (err) {
       // Keep whatever we already hold. A failed refresh is a stale surface, not
       // an empty one.

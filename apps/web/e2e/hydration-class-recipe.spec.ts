@@ -30,7 +30,10 @@ const HOSTS = [
 
 const PROBE = 'aec-recipe-probe';
 
-/** Each route hydrates guarded elements that have a static `class` beside the directive. */
+/**
+ * Each route hydrates many guarded elements. They had a static `class` beside the directive
+ * until AECI-1938 moved those into `[class]` bindings; the guard stays for new pairs.
+ */
 const ROUTES = ['/never-a-real-route', '/', '/products', '/vendor-program', '/docs'];
 
 function installProbe({

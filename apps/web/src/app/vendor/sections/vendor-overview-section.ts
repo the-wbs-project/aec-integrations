@@ -33,6 +33,7 @@ import {
   type ProductGapField,
   type ProfileGapField,
 } from '../overview/vendor-overview-model';
+import { needsNowInputFrom } from '../overview/vendor-needs-now';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { isCatalogueProduct, vendorCan, vendorIsCatalogueSeat } from '../vendor-capabilities';
@@ -45,7 +46,7 @@ interface NeedsRow {
   readonly queryParams: Readonly<Record<string, string>> | null;
   /** The section an integration page link lands on (AECI-1149). */
   readonly fragment: string | null;
-  readonly icon: 'alert' | 'clock' | 'pencil' | 'users';
+  readonly icon: 'alert' | 'clock' | 'pencil' | 'users' | 'mail';
   readonly tone: 'conflict' | 'attention' | 'quiet';
   readonly pill: string;
   readonly title: string;
@@ -66,9 +67,13 @@ interface NeedsRow {
  *     (decision 2), so there is no vendor-level plan card: the plan panel is on
  *     each product's overview. A plan that ended is the shell's banner, above the tabs.
  *  3. **What needs you.** One prioritised list, each row a link to where the work
- *     is done. "Needs you now" is conflicts and open corrections. "Worth doing" is
- *     waiting positions, incomplete products, the company profile and unaccepted
- *     seat invites, each gated on the capability that lets the vendor act.
+ *     is done. "Needs you now" is the work only the vendor can do: conflicts, change
+ *     requests, appeals, rows another company added, and since AECI-1952 proposed
+ *     products, license grants, people asking to join, unread discussions and data
+ *     flow reports. The portal's tab counts are built from the same group. "Worth
+ *     doing" is waiting positions, reviews to answer, removals to object to, replies
+ *     not published, open corrections, incomplete products, the company profile and
+ *     unaccepted seat invites, each gated on the capability that lets the vendor act.
  *
  * Every rule is in `vendor-overview-model.ts`; this component turns it into copy.
  *
@@ -404,21 +409,10 @@ export class VendorOverviewSection {
     const me = this.me();
     if (!me) return { now: [], worthDoing: [], paused: false };
     return buildNeedsItems({
-      me,
-      integrations: this.store.integrations(),
+      // AECI-1952: the same "Needs you now" input the shell's tab counts read.
+      ...needsNowInputFrom(this.store, me),
       ownedIntegrations: this.store.ownedIntegrations(),
-      integrationsReady: this.integrationsReady(),
       seatInviteCount: this.store.seatInvites().length,
-      contestsToDecide: this.store.contests().received.filter((c) => c.status === 'open').length,
-      protestsToReply: this.store
-        .contests()
-        .received.filter(
-          (c) =>
-            c.protest?.status === 'open' &&
-            c.protest.reply === null &&
-            Date.parse(c.protest.reply_due_at) > Date.now(),
-        ).length,
-      counterpartAddedUnanswered: this.store.counterpartAddedUnanswered(),
       reviewsToAnswer: this.reviewsToAnswer(),
       canManageSeats: this.store.canManageSeats(),
       // The same capability the Integrations tab gates on (AECI-623).
@@ -462,6 +456,7 @@ export class VendorOverviewSection {
       void this.store.ensure('integrations');
       void this.store.ensure('seats');
       void this.store.ensure('contests');
+      void this.store.ensureNeeds();
       void this.store.ensureChecklist();
       this.rendered.set(true);
     });
@@ -555,6 +550,8 @@ export class VendorOverviewSection {
         return 'pencil';
       case 'users':
         return 'users';
+      case 'mail':
+        return 'mail';
     }
   }
 
@@ -594,8 +591,9 @@ export class VendorOverviewSection {
           commands,
           queryParams,
           fragment,
+          // AECI-1952: "Worth doing" reading, so the quiet chip. AEC Integrations acts.
           icon: 'clock',
-          tone: 'attention',
+          tone: 'quiet',
           pill:
             item.request.status === 'open'
               ? $localize`:@@vendor.overview.item.correction.pill.open:Open`
@@ -763,6 +761,130 @@ export class VendorOverviewSection {
           body: $localize`:@@vendor.overview.item.profile.body:This is the company record behind every one of your product listings.`,
         };
       }
+      case 'proposals':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'clock',
+          tone: 'attention',
+          pill: $localize`:@@vendor.overview.item.proposals.pill:To decide`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.proposals.title.one:AEC Integrations found a product for you to review`
+              : $localize`:@@vendor.overview.item.proposals.title.many:AEC Integrations found ${item.count}:COUNT: products for you to review`,
+          body: $localize`:@@vendor.overview.item.proposals.body:Accept or decline each one in Proposed products. Only an account owner sees this.`,
+        };
+      case 'grants':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'clock',
+          tone: 'attention',
+          pill: $localize`:@@vendor.overview.item.grants.pill:To accept`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.grants.title.one:AEC Integrations offered your company licenses`
+              : $localize`:@@vendor.overview.item.grants.title.many:AEC Integrations made your company ${item.count}:COUNT: license offers`,
+          body: $localize`:@@vendor.overview.item.grants.body:Accept an offer in Billing before it ends. Only an account owner sees this.`,
+        };
+      case 'seatClaims': {
+        const company = this.me()?.vendor.company_name ?? '';
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'users',
+          tone: 'attention',
+          pill: $localize`:@@vendor.overview.item.seatClaims.pill:To decide`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.seatClaims.title.one:1 person asked to join ${company}:COMPANY:`
+              : $localize`:@@vendor.overview.item.seatClaims.title.many:${item.count}:COUNT: people asked to join ${company}:COMPANY:`,
+          body: $localize`:@@vendor.overview.item.seatClaims.body:Accept or decline each request in Seats. Only an account owner sees this.`,
+        };
+      }
+      case 'unreadThreads':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'mail',
+          tone: 'attention',
+          pill: $localize`:@@vendor.overview.item.unread.pill:${item.count}:COUNT: unread`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.unread.title.one:1 discussion has a message you have not read`
+              : $localize`:@@vendor.overview.item.unread.title.many:${item.count}:COUNT: discussions have messages you have not read`,
+          body: $localize`:@@vendor.overview.item.unread.body:Open each one in Discussions. Reading a discussion clears it from this list.`,
+        };
+      case 'reports':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'clock',
+          tone: 'attention',
+          pill: $localize`:@@vendor.overview.item.reports.pill:To answer`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.reports.title.one:1 data flow report on your integrations needs your answer`
+              : $localize`:@@vendor.overview.item.reports.title.many:${item.count}:COUNT: data flow reports on your integrations need your answer`,
+          body: $localize`:@@vendor.overview.item.reports.body:Accept or decline each one in Messages. An accept changes the flow on the public page.`,
+        };
+      case 'removals':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'clock',
+          tone: 'quiet',
+          pill: $localize`:@@vendor.overview.item.removals.pill:Can object`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.removals.title.one:A vendor removed one of your pairs`
+              : $localize`:@@vendor.overview.item.removals.title.many:Vendors removed ${item.count}:COUNT: of your pairs`,
+          body: $localize`:@@vendor.overview.item.removals.body:The pair is off the public site. You can object to the removal in Messages.`,
+        };
+      case 'replies': {
+        const name = item.product.name;
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'pencil',
+          tone: 'quiet',
+          pill: $localize`:@@vendor.overview.item.replies.pill:Not published`,
+          title:
+            item.count === 1
+              ? $localize`:@@vendor.overview.item.replies.title.one:Your reply to a review of ${name}:PRODUCT: was not published`
+              : $localize`:@@vendor.overview.item.replies.title.many:${item.count}:COUNT: of your replies to reviews of ${name}:PRODUCT: were not published`,
+          body: $localize`:@@vendor.overview.item.replies.body:Read why in Reviews. You can change a reply and send it again.`,
+        };
+      }
+      case 'repliesMore':
+        return {
+          key: item.key,
+          commands,
+          queryParams,
+          fragment,
+          icon: 'pencil',
+          tone: 'quiet',
+          pill: $localize`:@@vendor.overview.item.more.pill:More`,
+          title:
+            item.products === 1
+              ? $localize`:@@vendor.overview.item.repliesMore.title.one:And 1 more product with replies not published`
+              : $localize`:@@vendor.overview.item.repliesMore.title.many:And ${item.products}:COUNT: more products with replies not published`,
+          body: $localize`:@@vendor.overview.item.more.body:Open Products to see them all.`,
+        };
       case 'seatInvites':
         return {
           key: item.key,

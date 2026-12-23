@@ -4,7 +4,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import type { VendorIntegration, VendorMeResponse, VendorProduct } from '@aeci/shared';
+import type {
+  VendorIntegration,
+  VendorMeResponse,
+  VendorNeedsResponse,
+  VendorProduct,
+} from '@aeci/shared';
 
 import {
   VENDOR_INTEGRATIONS_FIXTURE,
@@ -16,7 +21,10 @@ import {
   claimsOnRecord,
   PRODUCT_ROW_CAP,
   buildNeedsItems,
+  buildNeedsNow,
   conflictsByProduct,
+  needsTabCounts,
+  needsTabOf,
   linkCommands,
   linkFragment,
   linkQueryParams,
@@ -198,11 +206,15 @@ describe('productGaps / profileGaps', () => {
 });
 
 describe('buildNeedsItems', () => {
-  it('orders Needs you now as conflicts, then open corrections', () => {
-    const { now } = buildNeedsItems(input());
-    const types = now.map((i) => i.type);
-    expect(types[0]).toBe('conflict');
-    expect(types.lastIndexOf('conflict')).toBeLessThan(types.indexOf('correction'));
+  it('leads Needs you now with conflicts, and lists open corrections under Worth doing (AECI-1952)', () => {
+    const { now, worthDoing } = buildNeedsItems(input());
+    expect(now[0]?.type).toBe('conflict');
+    // Ruled 2026-12-16: AEC Integrations answers a correction, so it is reading.
+    expect(now.some((i) => i.type === 'correction')).toBe(false);
+    const types = worthDoing.map((i) => i.type);
+    expect(types).toContain('correction');
+    // After the reply rows and before the product gaps.
+    expect(types.lastIndexOf('correction')).toBeLessThan(types.indexOf('productGaps'));
   });
 
   it('never lists a claim request', () => {
@@ -247,7 +259,8 @@ describe('buildNeedsItems', () => {
       ],
     };
     const { worthDoing } = buildNeedsItems(input({ me, canAttest: false }));
-    expect(worthDoing.map((i) => linkCommands(i.link))).toEqual([
+    const gapRows = worthDoing.filter((i) => i.type === 'productGaps' || i.type === 'profileGaps');
+    expect(gapRows.map((i) => linkCommands(i.link))).toEqual([
       ['..', 'products', 'a', 'categories'],
       ['..', 'products', 'b', 'profile'],
       ...(profileGaps(VENDOR_ME_FIXTURE.vendor).length > 0 ? [['..', 'profile']] : []),
@@ -320,13 +333,17 @@ describe('buildNeedsItems', () => {
       }),
     );
     expect(result.paused).toBe(true);
-    expect(result.worthDoing.map((i) => i.type)).toEqual(['seatInvites']);
-    expect(result.now.some((i) => i.type === 'correction')).toBe(true);
+    // Corrections are reading, never capability-gated, and in Worth doing since AECI-1952.
+    expect(result.worthDoing.map((i) => i.type).filter((t) => t !== 'correction')).toEqual([
+      'seatInvites',
+    ]);
+    expect(result.worthDoing.some((i) => i.type === 'correction')).toBe(true);
+    expect(result.now.some((i) => i.type === 'correction')).toBe(false);
   });
 });
 
 describe('buildNeedsItems — field contests to decide (AECI-1008)', () => {
-  it('adds one Needs you now row, linked to Messages, after conflicts and corrections', () => {
+  it('adds one Needs you now row, linked to Messages, after conflicts', () => {
     const { now } = buildNeedsItems(input({ contestsToDecide: 2 }));
     const row = now.find((i) => i.type === 'contests');
     expect(row).toMatchObject({ count: 2, link: { kind: 'messages' } });
@@ -524,5 +541,174 @@ describe('linkQueryParams and linkFragment (AECI-999, AECI-1149)', () => {
       integrationId: procore.id,
       fragment: 'change-requests',
     });
+  });
+});
+
+describe('buildNeedsItems — the GET /api/vendor/needs kinds (AECI-1952)', () => {
+  const ref = (n: number) => ({ id: `prod-${n}`, slug: `p${n}`, name: `P${n}` });
+  const NEEDS: VendorNeedsResponse = {
+    unread_threads: 3,
+    reports_to_answer: 1,
+    removals_to_object: 2,
+    seat_claims: 1,
+    license_grants: 1,
+    proposals: 2,
+    replies_not_published: [{ product: ref(1), count: 1 }],
+  };
+  const owner: VendorMeResponse = { ...VENDOR_ME_FIXTURE, seat_owner: true, threads_enabled: true };
+  const member: VendorMeResponse = { ...owner, seat_owner: false };
+
+  it('adds each kind to its group, in order, after the existing Needs you now rows', () => {
+    const { now, worthDoing } = buildNeedsItems(
+      input({ me: owner, needs: NEEDS, contestsToDecide: 2 }),
+    );
+    const types = now.map((i) => i.type);
+    expect(types.slice(types.indexOf('contests'))).toEqual([
+      'contests',
+      'proposals',
+      'grants',
+      'seatClaims',
+      'unreadThreads',
+      'reports',
+    ]);
+    expect(worthDoing.map((i) => i.type)).toEqual(expect.arrayContaining(['removals', 'replies']));
+    const w = worthDoing.map((i) => i.type);
+    // Removals and replies sit after reviews and before corrections and product gaps.
+    expect(w.indexOf('removals')).toBeLessThan(w.indexOf('replies'));
+    expect(w.indexOf('replies')).toBeLessThan(w.indexOf('correction'));
+  });
+
+  it('links each kind to where it is answered', () => {
+    const { now, worthDoing } = buildNeedsItems(input({ me: owner, needs: NEEDS }));
+    const at = (type: string) => [...now, ...worthDoing].find((i) => i.type === type)!;
+    expect(linkCommands(at('proposals').link)).toEqual(['..', 'proposals']);
+    expect(linkCommands(at('grants').link)).toEqual(['..', 'billing']);
+    expect(linkCommands(at('seatClaims').link)).toEqual(['..', 'seats']);
+    expect(linkCommands(at('unreadThreads').link)).toEqual(['..', 'threads']);
+    expect(linkQueryParams(at('unreadThreads').link)).toEqual({ status: 'unread' });
+    expect(linkCommands(at('reports').link)).toEqual(['..', 'messages']);
+    expect(linkCommands(at('removals').link)).toEqual(['..', 'messages']);
+    expect(linkCommands(at('replies').link)).toEqual(['..', 'products', 'p1', 'reviews']);
+    expect(linkQueryParams(at('replies').link)).toEqual({ reply: 'rejected' });
+  });
+
+  it('never shows an owner-only kind to a member seat, even if the counts say so', () => {
+    const { now, worthDoing } = buildNeedsItems(input({ me: member, needs: NEEDS }));
+    const types = [...now, ...worthDoing].map((i) => i.type);
+    expect(types).not.toContain('proposals');
+    expect(types).not.toContain('grants');
+    expect(types).not.toContain('seatClaims');
+    // The member's own kinds stay.
+    expect(types).toEqual(
+      expect.arrayContaining(['unreadThreads', 'reports', 'removals', 'replies']),
+    );
+  });
+
+  it('drops the unread row while the threads switch is off', () => {
+    const off: VendorMeResponse = { ...owner, threads_enabled: false };
+    const { now } = buildNeedsItems(input({ me: off, needs: NEEDS }));
+    expect(now.some((i) => i.type === 'unreadThreads')).toBe(false);
+  });
+
+  it('claims nothing before the counts land, and nothing at zero', () => {
+    const before = buildNeedsItems(input({ me: owner, needs: null }));
+    const zero = buildNeedsItems(
+      input({
+        me: owner,
+        needs: {
+          unread_threads: 0,
+          reports_to_answer: 0,
+          removals_to_object: 0,
+          seat_claims: 0,
+          license_grants: 0,
+          proposals: 0,
+          replies_not_published: [],
+        },
+      }),
+    );
+    const fresh = ['proposals', 'grants', 'seatClaims', 'unreadThreads', 'reports'];
+    for (const r of [before, zero]) {
+      expect(r.now.some((i) => fresh.includes(i.type))).toBe(false);
+      expect(r.worthDoing.some((i) => i.type === 'removals' || i.type === 'replies')).toBe(false);
+    }
+  });
+
+  it('caps the reply rows at three, most first, with a More row', () => {
+    const many = [1, 2, 3, 4, 5].map((n) => ({ product: ref(n), count: n }));
+    const { worthDoing } = buildNeedsItems(
+      input({ me: owner, needs: { ...NEEDS, replies_not_published: many } }),
+    );
+    const rows = worthDoing.filter((i) => i.type === 'replies');
+    expect(rows.map((r) => (r.type === 'replies' ? r.count : 0))).toEqual([5, 4, 3]);
+    expect(worthDoing.find((i) => i.type === 'repliesMore')).toMatchObject({ products: 2 });
+  });
+});
+
+describe('needsTabCounts — the tab counts (AECI-1952)', () => {
+  const owner: VendorMeResponse = { ...VENDOR_ME_FIXTURE, seat_owner: true, threads_enabled: true };
+  const NEEDS: VendorNeedsResponse = {
+    unread_threads: 3,
+    reports_to_answer: 1,
+    removals_to_object: 2,
+    seat_claims: 1,
+    license_grants: 1,
+    proposals: 2,
+    replies_not_published: [{ product: { id: 'x', slug: 'x', name: 'X' }, count: 4 }],
+  };
+
+  it('equals, per tab, the sum of the Needs you now items the tab answers', () => {
+    const list = buildNeedsItems(
+      input({
+        me: owner,
+        needs: NEEDS,
+        contestsToDecide: 2,
+        protestsToReply: 1,
+        counterpartAddedUnanswered: 1,
+      }),
+    );
+    const counts = needsTabCounts(list.now);
+    // Derived from the list itself, item by item.
+    const expected: Record<string, number> = {};
+    for (const item of list.now) {
+      const tab = needsTabOf(item);
+      if (tab && 'count' in item) expected[tab] = (expected[tab] ?? 0) + item.count;
+    }
+    expect(counts).toEqual(expected);
+    // And the numbers the mock-up shows for this state.
+    expect(counts).toMatchObject({
+      messages: 2 + 1 + 1,
+      threads: 3,
+      seats: 1,
+      billing: 1,
+      proposals: 2,
+    });
+    const conflicts = conflictsByProduct(INTEGRATIONS).byProduct.reduce((n, r) => n + r.count, 0);
+    expect(counts.products).toBe(conflicts + 1);
+  });
+
+  it('adds nothing for Worth doing: corrections, removals, replies, gaps and invites', () => {
+    const now = buildNeedsNow(input({ me: owner, needs: { ...NEEDS, unread_threads: 0 } }));
+    const counts = needsTabCounts(now);
+    expect(Object.keys(counts).sort()).toEqual(
+      ['billing', 'messages', 'products', 'proposals', 'seats'].filter((k) =>
+        now.some((i) => needsTabOf(i) === k),
+      ),
+    );
+    // No count is ever keyed to Overview, Profile or Changes.
+    for (const key of ['overview', 'profile', 'history']) expect(counts).not.toHaveProperty(key);
+  });
+
+  it('gives a member seat no count on an owner-only tab', () => {
+    const member: VendorMeResponse = { ...owner, seat_owner: false };
+    const counts = needsTabCounts(buildNeedsNow(input({ me: member, needs: NEEDS })));
+    expect(counts.seats).toBeUndefined();
+    expect(counts.billing).toBeUndefined();
+    expect(counts.proposals).toBeUndefined();
+    expect(counts.threads).toBe(3);
+  });
+
+  it('builds the Needs you now group the list shows, item for item', () => {
+    const i = input({ me: owner, needs: NEEDS, contestsToDecide: 1 });
+    expect(buildNeedsNow(i)).toEqual(buildNeedsItems(i).now);
   });
 });

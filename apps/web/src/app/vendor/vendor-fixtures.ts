@@ -445,7 +445,6 @@ export const VENDOR_ME_FIXTURE: VendorMeResponse = {
     facebook_url: null,
     instagram_url: null,
     youtube_url: null,
-    crunchbase_url: null,
     wiki_url: null,
     github_org: 'summit-bim',
 

@@ -388,6 +388,24 @@ to skip themselves in the lite lane.
 > change measured it per shard (see AECI-2372). The accessibility nightly and `legal-pdf.yml`
 > use the same image (§11a-ter, §11a-quater).
 >
+> **AECI-2409 (2026-12): CI prepares the migrated database before boot.** Every job that boots
+> `dev:bound` (the E2E shards, the accessibility nightly, the Lighthouse shards) waited for
+> `/api/health` while the boot migrated and seeded a fresh local D1. That took 57 to 87 s of a
+> 90 s wait. Wrangler starts a Miniflare per migration and a wrangler process per seed file, so
+> the cost was startup, not SQL. Two changes:
+>
+> - `.github/actions/local-d1` restores the migrated database from the Actions cache, keyed on
+>   the migrations, `apps/api/wrangler.jsonc` and the lockfile. On a miss it migrates in its own
+>   step and saves the result. Only the migrated state is cached. Boot still checks migrations,
+>   which is a no-op, and runs the seeds every time.
+> - `db:seed:local` applies the seed files in one wrangler call (`docs/migrations.md`).
+>
+> `scripts/ci/boot-dev-bound.sh` boots and waits. Its 90 s wait is wall-clock seconds. The old
+> loop counted passes of up to 3 s each.
+> `lighthouse.yml` checks out the measured commit, which the demo promote gate can date from
+> before these helpers. It takes both from its own revision (`github.workflow_sha`) in a sparse
+> checkout at `.ci-helpers/`.
+>
 > **AECI-2027 (2026-11): the suite itself got smaller.** An audit cut redundant and misplaced
 > tests, from 1,083 tests to 838. The first sharded run on `main` (run `45148898743`) spent
 > 1,052 s of test time across the four shards. That run is the baseline to compare against.
@@ -706,9 +724,11 @@ Stored in GitHub Settings → Secrets and Variables → Actions. Scoped per envi
 | `LINEAR_WEBHOOK_SIGNING_SECRET` | HMAC-SHA256 signing secret for the inbound Linear webhook (AECI-212, §6.5, `POST /api/webhooks/linear`); pushed to the API Worker by `promote-to-prod.yml` **only** (AECI-851). **Single shared, un-suffixed.** **Recommended + warn-and-skip**, the opposite call from the row above: this one **fails closed** (every delivery rejected 401 before any write) and emits `aeci.webhooks.linear.hmac_failure`, which has its own alert — so its absence is loud, not silent. A prod webhook may not be registered in Linear at all, in which case the secret is moot and must not block a promote. Previously named `LINEAR_WEBHOOK_SECRET` here, which matches nothing in the code. | production |
 | `RESEND_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | Svix signing secret of that tier's Resend delivery-webhook endpoint (AECI-1222, `POST /api/webhooks/resend`), pushed to the API Worker as `RESEND_WEBHOOK_SECRET` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each Resend endpoint has its own secret. **Required on production since AECI-1438** (`REQUIRED_SECRETS` and `REQUIRED_WORKER_SECRETS`, and the push step fails rather than skips), because the warn-and-skip hid a secret that was never created. `apps/api/src/resend-webhook-secrets-ci.spec.ts` gates it. **Recommended + warn-and-skip on staging and demo**, whose endpoints are not registered. Not on PR previews. | staging / demo / production (required) |
 | `TURNSTILE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | Secret of that tier's Invisible Turnstile widget (AECI-1457, ADR 0049), pushed to the API Worker as `TURNSTILE_SECRET_KEY` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each tier has its own widget. **REQUIRED + fail-closed on every tier (ruling 2026-10-29)**: in each workflow's `REQUIRED_SECRETS`, and the push step fails rather than skips. Staging and production also re-assert it in `REQUIRED_WORKER_SECRETS`; demo has no postflight secret check. `apps/api/src/turnstile-secrets-ci.spec.ts` gates all three. Whether Turnstile runs is the web Worker's committed `TURNSTILE_SITE_KEY` (required on staging, demo and production, `apps/web/src/turnstile-site-key.spec.ts`). EU, EEA, UK and Swiss visitors skip it until the AECI-1458 ruling (AECI-1581). Not on PR previews. | staging / demo / production (required) |
-| `STRIPE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` and `STRIPE_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | The tier's Stripe secret API key and the signing secret of its Stripe webhook endpoint (AECI-1499, epic AECI-1339). Pushed to the API Worker as `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each tier has its own Stripe account (two sandboxes and the live account). **Recommended + warn-and-skip on every tier, production included**, and never in `REQUIRED_WORKER_SECRETS`: production checkout is held off by the committed var `STRIPE_CHECKOUT_ENABLED="false"`, not by a missing secret. `apps/api/src/stripe-secrets-ci.spec.ts` gates the wiring. The staging pair is stored unsuffixed today and must be re-set under `_STAGING` (`environments.md` §Stripe secrets per tier). Not on PR previews. | staging / demo / production |
+| `STRIPE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` and `STRIPE_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | The tier's Stripe secret API key and the signing secret of its Stripe webhook endpoint (AECI-1499, epic AECI-1339). Pushed to the API Worker as `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each tier has its own Stripe account (two sandboxes and the live account). **Recommended + warn-and-skip on every tier, production included**, and never in `REQUIRED_WORKER_SECRETS`: production checkout is gated by the committed var `STRIPE_CHECKOUT_ENABLED` (on since December 17, 2026), not by a missing secret. `apps/api/src/stripe-secrets-ci.spec.ts` gates the wiring. The staging pair is stored unsuffixed today and must be re-set under `_STAGING` (`environments.md` §Stripe secrets per tier). Not on PR previews. | staging / demo / production |
 | `REVIEW_APP_OWNERSHIP_URL_PRODUCTION` / `REVIEW_APP_OWNERSHIP_TOKEN_PRODUCTION` | Base URL and bearer for the review app's ownership receiver (AECI-1418, `REVIEW_APP_PROMOTE_API.md` §4d). Pushed to the API Worker as `REVIEW_APP_OWNERSHIP_URL` / `_TOKEN` by `promote-to-prod.yml`. **REQUIRED + fail-closed on production** (AECI-1427, ruling D4): in `REQUIRED_SECRETS` and in `REQUIRED_WORKER_SECRETS`. The `_STAGING` and `_DEMO` pairs stay unset and warn-and-skip. | production |
 | `INDEXNOW_RUNNER_TOKEN_PRODUCTION` | Bearer for the IndexNow runner's internal routes (AECI-1476, `POST /api/internal/indexnow/batch` and `…/result`). Read by **two** workflows from the same secret: `promote-to-prod.yml` pushes it to the API Worker as `INDEXNOW_RUNNER_TOKEN`, and [`indexnow-send.yml`](../.github/workflows/indexnow-send.yml) (§11a-bis) presents it. **Recommended, not required**: without it the routes 401, the send run goes red and the `aeci.indexnow.batch` heartbeat stops. `apps/api/src/indexnow-runner-secrets-ci.spec.ts` keeps the wiring in step. Generate with `openssl rand -hex 32`. | Production |
+| `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` | Bearer for the outbound click ingest route (AECI-940, `POST /api/internal/outbound-clicks/day`). Read by **two** workflows from the same secret: `promote-to-prod.yml` pushes it to the API Worker as `OUTBOUND_CLICKS_INGEST_TOKEN`, and [`outbound-clicks-export.yml`](../.github/workflows/outbound-clicks-export.yml) (§11a-bis-2) presents it. **Recommended, not required**: without it the route 401s, the export run goes red and the `aeci.outbound_clicks.ingest` heartbeat stops. It is in `RECOMMENDED_SECRETS`. Generate with `openssl rand -hex 32`. | Production |
+| `POSTHOG_OUTBOUND_CLICKS_API_KEY` | Personal `phx_` key, scope "query read" only, production project only (AECI-940). **CI-only, never a Worker secret.** Read by `outbound-clicks-export.yml` alone. Not in `RECOMMENDED_SECRETS`: no deploy needs it, and the export fails loudly when it is empty. Optional repo variable `POSTHOG_PROJECT_ID_PROD` (default 354071) names the project. | CI (the export) |
 | `LINEAR_DOCS_MIRROR_API_KEY` | Linear API key for [`mirror-docs-to-linear.yml`](../.github/workflows/mirror-docs-to-linear.yml) (AECI-1549), §11b. The workflow overwrites each Linear Document mapped in `docs/linear-docs.json` through the GraphQL `documentUpdate` mutation, sent as a bare `Authorization` header. **CI-only, never pushed to a Worker.** **Separate from `LINEAR_API_KEY` above** so the production Worker's key and this one rotate and revoke independently. **Owner: chrisw@thewbsproject.com.** **Do not use a personal API key.** A personal key acts as Chris with every team he can see, and it dies or changes owner when his account does. Use a non-human identity limited to the AECi team instead, as in the key setup below. Scope: the narrowest Linear offers that can still update a document. Read access alone is not enough. The secret was set on 2026-10-29. Record the identity and scope chosen here. **Required + fail-closed:** absent, the mirror exits 2 and the run goes red. It never blocks a merge, because the workflow runs only after one. | CI (`mirror-docs-to-linear.yml`) |
 | `ANTHROPIC_API_KEY_STAGING` / `_PRODUCTION` | Anthropic key for review toxicity scoring (Claude Haiku, AECI-258); pushed to the API Worker as `ANTHROPIC_API_KEY`. **Optional + fail-open on every env** (prod included — warn-and-skip, NOT fail-closed): a missing key stores `toxicity_score=null` and the review still enters the moderation queue. Previews reuse the `_STAGING` value. Supersedes the sunsetting `PERSPECTIVE_API_KEY`. **GDPR:** confirm zero-data-retention (ZDR) is enabled on the Anthropic org before provisioning a real key — the Messages API has no per-request no-store control, so otherwise scored review bodies are retained ~30 days outside the §8 erasure boundary. | staging, production |
 | `BRANDFETCH_CLIENT_ID` | Logo CDN | All |
@@ -1488,6 +1508,28 @@ Worker egress IPs. ADR 0025's 2026-10-27 amendment is the record.
 **Liveness.** The batch route emits `aeci.indexnow.batch` on every authenticated call, and the
 CI liveness sweep watches it as `indexnow-send` (`scheduler: github-actions`, 28 h allowance,
 because GitHub delays scheduled runs). A run the schedule never started is caught there.
+
+---
+
+## 11a-bis-2. The daily outbound click export (AECI-940)
+
+| Workflow | Trigger | What it does | On red |
+|---|---|---|---|
+| [`outbound-clicks-export.yml`](../.github/workflows/outbound-clicks-export.yml) | `20 2 * * *` + `workflow_dispatch` (`from`, `to`) | Runs `ops:outbound-clicks-export` (`apps/api/scripts/outbound-clicks-export.ts`) against `https://www.aecintegrations.com` with `POSTHOG_OUTBOUND_CLICKS_API_KEY` and `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION`. It asks PostHog for daily `external_link_clicked` totals, grouped inside PostHog, and posts each of the last 7 complete UTC days to `POST /api/internal/outbound-clicks/day`. The Worker replaces the day and writes its ledger row last. A dispatch with `from` and `to` re-runs days or backfills history from 2026-10-10. Concurrency group `outbound-clicks-export`, no cancel-in-progress, `contents: read` | PostHog refused the key (401 or 403), our API refused the token (401) or a day, a day failed after three tries, or the guard found PostHog holding clicks that the filters dropped entirely. Runbook: `docs/runbooks/alerts.md` "Outbound click export failed or stale" |
+
+**Bounds and races (2026-12-16).** The PostHog project key is public, so the event can be forged. The runner caps
+each day at 5,000 rows, folds the rest into `unattributed` and posts it `truncated`, with a `::warning::` in the log
+and a green run. The concurrency group is also what keeps two posts of one day from interleaving. A manual `curl` to
+the route must not run while the job runs (`API_CONTRACTS.md` §6.12b).
+
+**Why a runner.** Outbound clicks exist only as a PostHog event, and ADR 0024 keeps every PostHog key out
+of the Workers. The key lives here as a GitHub secret and only totals reach D1
+(`VENDOR_PERFORMANCE_SPEC.md` §3.8). Production only: staging and demo hold no token.
+
+**Liveness.** The route emits `aeci.outbound_clicks.ingest` for every stored day, and the CI liveness
+sweep watches it as `outbound-clicks-export` (`scheduler: github-actions`, 28 h allowance). Two `error`
+data-quality checks, `outbound_clicks_stale` and `outbound_clicks_gaps`, watch the stored days. First-time
+setup is `docs/runbooks/alerts.md` "Outbound click export: first-time setup".
 
 ---
 

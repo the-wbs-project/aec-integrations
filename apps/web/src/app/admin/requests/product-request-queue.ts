@@ -1,13 +1,13 @@
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
-  ElementRef,
   Injector,
   afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -33,8 +33,15 @@ import { AdminRequestsApi } from './admin-requests-api';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import {
@@ -48,6 +55,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
+import { RequestDecisionPanel } from './request-decision-panel';
 import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
@@ -72,25 +80,29 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
  * A seated vendor asked us to add the OTHER product of an integration, because the
  * catalog does not list it.
  *
- * Each open row has three decisions, through the page's one decision panel
- * (`RequestDecision`, AECI-1950, §5.17a). **Added** and **Already listed** each take a
- * catalog product, chosen with the shared `aec-product-combobox` over the public
- * `GET /api/products`, which lists promoted products only. The picker is projected
- * into the panel. The order for Added is create, promote, then decide, so the picker
+ * Each open row has three decisions, through the page's one decision pattern
+ * (`RequestDecision`, AECI-1950, §5.17a), each in the section's one dialog (AECI-2483).
+ * **Added** and **Already listed** each take a catalog product, chosen with the shared
+ * `aec-product-combobox` over the public `GET /api/products`, which lists promoted
+ * products only. The picker is projected into the panel, and its result counts speak
+ * in the dialog's own region. The order for Added is create, promote, then decide, so the picker
  * cannot offer a product that is not there yet, and the route's
  * `422 PRODUCT_NOT_PROMOTED` says so if it is raced. **Decline** takes a required
  * reason, which the vendor is shown.
  *
  * The Accepted tab reads two API statuses, `added` and `already_listed`, and merges
  * them newest first in the web layer, so the API keeps its one-status filter. A
- * decided row stays in the list with its outcome chip and line. A request another
- * admin decided first (`422 INVALID_STATE_TRANSITION`, or a `404`) reloads the
- * section with an announcement, as the early-unassign section does.
+ * decided row stays in the list with its outcome chip and line, once the dialog has
+ * closed. A request another admin decided first (`422 INVALID_STATE_TRANSITION`, or a
+ * `404`) closes the dialog and reloads the section with an announcement, as the
+ * early-unassign section does.
  */
 @Component({
   selector: 'aec-product-request-queue',
   imports: [
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AecButton,
     Chip,
     DatePipe,
@@ -98,6 +110,7 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
     NewTabIcon,
     ProductCombobox,
     RequestDecision,
+    RequestDecisionPanel,
     RequestStatusTabs,
     RouterLink,
   ],
@@ -131,13 +144,22 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
           Loading product requests…
         </p>
       } @else if (loadFailed()) {
-        <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
-          <span i18n="@@admin.productRequests.loadFailed">We couldn't load product requests.</span>
-          {{ ' ' }}
-          <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+        <div role="alert" [class]="panelClass" class="mt-6">
+          <p class="text-t-16 font-semibold text-(--text-primary)">
+            <span i18n="@@admin.productRequests.loadFailed"
+              >We couldn't load product requests.</span
+            >
+          </p>
+          <button
+            aecButton
+            variant="secondary"
+            class="mt-4"
+            (click)="load()"
+            i18n="@@admin.requests.retry"
+          >
             Try again
           </button>
-        </p>
+        </div>
       } @else if (rows().length === 0) {
         <p [class]="t.empty" class="mt-6" i18n="@@admin.productRequests.empty">
           No product requests match this filter.
@@ -285,89 +307,13 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
                               {{ outcomeLine(r) }}
                             </p>
                           } @else {
+                            <!-- AECI-2483: each opener opens the section's dialog below. -->
                             <aec-request-decision
                               [idBase]="'product-request-' + r.id"
                               [describedBy]="'product-request-' + r.id"
                               [options]="decisionOptions().get(r.id) ?? []"
-                              [reasonHint]="reasonHint"
-                              [reasonMaxLength]="reasonMaxLength"
-                              [busy]="pendingId() === r.id"
-                              [error]="errorFor(r.id)"
-                              [held]="openId() === null || openId() === r.id"
-                              (opened)="onOpened(r.id, $event)"
-                              (cancelled)="onClosed()"
-                              (confirmed)="decide(r, $event)"
-                            >
-                              <!-- The product picker, projected into Added and Already listed. -->
-                              @if (openId() === r.id && decision() !== 'declined') {
-                                @if (chosen(); as product) {
-                                  <p [class]="labelClass">
-                                    <span i18n="@@admin.productRequests.product.label"
-                                      >The product in the catalog</span
-                                    >
-                                  </p>
-                                  <div
-                                    class="flex max-w-sm items-center gap-3 rounded-control border border-(--border-default) bg-(--surface-base) px-3 py-2"
-                                    data-testid="product-request-chosen"
-                                  >
-                                    <aec-logo-or-initial
-                                      [claimStatus]="'stored'"
-                                      [src]="product.logo_url ?? null"
-                                      [name]="product.name"
-                                      size="sm"
-                                    />
-                                    <span class="flex min-w-0 flex-1 flex-col">
-                                      <span
-                                        class="truncate text-t-14 font-semibold text-(--text-primary)"
-                                        >{{ product.name }}</span
-                                      >
-                                      @if (product.vendor; as vendor) {
-                                        <span class="truncate text-t-13 text-(--text-secondary)">{{
-                                          vendor.name
-                                        }}</span>
-                                      }
-                                    </span>
-                                    <button
-                                      aecButton
-                                      variant="secondary"
-                                      compact
-                                      (click)="chosen.set(null)"
-                                      [attr.aria-label]="changeLabel(product.name)"
-                                      i18n="@@admin.productRequests.product.change"
-                                    >
-                                      Change
-                                    </button>
-                                  </div>
-                                } @else {
-                                  <label
-                                    [for]="'product-request-search-' + r.id"
-                                    [class]="labelClass"
-                                    i18n="@@admin.productRequests.product.label"
-                                    >The product in the catalog</label
-                                  >
-                                  <aec-product-combobox
-                                    class="max-w-sm"
-                                    [inputId]="'product-request-search-' + r.id"
-                                    [search]="search"
-                                    [invalid]="!!errorFor(r.id)"
-                                    [describedBy]="
-                                      'product-request-search-hint-' +
-                                      r.id +
-                                      (errorFor(r.id) ? ' product-request-' + r.id + '-error' : '')
-                                    "
-                                    (picked)="onPicked($event)"
-                                    (announce)="liveMessage.set($event)"
-                                  />
-                                  <p
-                                    [id]="'product-request-search-hint-' + r.id"
-                                    [class]="hintClass"
-                                    i18n="@@admin.productRequests.product.hint"
-                                  >
-                                    Only promoted products are listed. Promote a new product first.
-                                  </p>
-                                }
-                              }
-                            </aec-request-decision>
+                              (opened)="openDecision(r.id, $event)"
+                            />
                           }
                         </div>
                       </div>
@@ -379,17 +325,120 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
           </table>
         </div>
       }
+
+      <!-- AECI-2483: the section's one decision dialog, outside the rows, so the decided
+           row's re-render or a reload cannot destroy it mid-write. -->
+      <aec-admin-form-dialog
+        #dlg
+        [dialogTitle]="dialogOption()?.formLabel ?? ''"
+        [description]="dialogOption()?.summary ?? null"
+        [busy]="pendingId() !== null"
+        [wide]="true"
+        testId="request-decision-dialog"
+        (closed)="onDialogClosed($event)"
+      >
+        <ng-template aecAdminDialogBody>
+          @if (dialogRow(); as r) {
+            @if (dialogOption(); as option) {
+              <aec-request-decision-panel
+                [idBase]="'product-request-' + r.id"
+                [option]="option"
+                [reasonHint]="reasonHint"
+                [reasonMaxLength]="reasonMaxLength"
+                [busy]="pendingId() === r.id"
+                [error]="formError()"
+                (cancelled)="dlg.close()"
+                (confirmed)="decide(r, $event)"
+              >
+                <!-- The product picker, projected into Added and Already listed. -->
+                @if (option.kind === 'accept') {
+                  <div class="grid gap-2">
+                    @if (chosen(); as product) {
+                      <p [class]="labelClass">
+                        <span i18n="@@admin.productRequests.product.label"
+                          >The product in the catalog</span
+                        >
+                      </p>
+                      <div
+                        class="flex max-w-sm items-center gap-3 rounded-control border border-(--border-default) bg-(--surface-base) px-3 py-2"
+                        data-testid="product-request-chosen"
+                      >
+                        <aec-logo-or-initial
+                          [claimStatus]="'stored'"
+                          [src]="product.logo_url ?? null"
+                          [name]="product.name"
+                          size="sm"
+                        />
+                        <span class="flex min-w-0 flex-1 flex-col">
+                          <span class="truncate text-t-14 font-semibold text-(--text-primary)">{{
+                            product.name
+                          }}</span>
+                          @if (product.vendor; as vendor) {
+                            <span class="truncate text-t-13 text-(--text-secondary)">{{
+                              vendor.name
+                            }}</span>
+                          }
+                        </span>
+                        <button
+                          aecButton
+                          variant="secondary"
+                          compact
+                          (click)="changeProduct(r.id)"
+                          [attr.aria-label]="changeLabel(product.name)"
+                          i18n="@@admin.productRequests.product.change"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    } @else {
+                      <label
+                        [for]="'product-request-search-' + r.id"
+                        [class]="labelClass"
+                        i18n="@@admin.productRequests.product.label"
+                        >The product in the catalog</label
+                      >
+                      <aec-product-combobox
+                        class="max-w-sm"
+                        [inputId]="'product-request-search-' + r.id"
+                        [search]="search"
+                        [invalid]="!!formError()"
+                        [describedBy]="
+                          'product-request-search-hint-' +
+                          r.id +
+                          (formError() ? ' product-request-' + r.id + '-error' : '')
+                        "
+                        (picked)="onPicked($event)"
+                        (announce)="dlg.say($event)"
+                      />
+                      <p
+                        [id]="'product-request-search-hint-' + r.id"
+                        [class]="hintClass"
+                        i18n="@@admin.productRequests.product.hint"
+                      >
+                        Only promoted products are listed. Promote a new product first.
+                      </p>
+                    }
+                  </div>
+                }
+              </aec-request-decision-panel>
+            }
+          }
+        </ng-template>
+      </aec-admin-form-dialog>
     </section>
   `,
 })
 export class ProductRequestQueue {
   private readonly api = inject(AdminRequestsApi);
   private readonly summaryStore = inject(AdminSummaryStore);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly refocus = injectRefocus();
+  private readonly dialog = viewChild.required(AdminFormDialog);
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
@@ -415,15 +464,17 @@ export class ProductRequestQueue {
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
 
-  /** The row whose panel is open, and which decision. One at a time. */
-  protected readonly openId = signal<string | null>(null);
-  protected readonly decision = signal<Decision | null>(null);
+  /** The row and decision the dialog shows. Kept until `(closed)`, so the dialog's
+   *  content does not vanish while it closes. */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogKey = signal<Decision | null>(null);
   protected readonly chosen = signal<ProductComboboxItem | null>(null);
   /** The row whose decision is running. */
   protected readonly pendingId = signal<string | null>(null);
-  /** The row whose last decision was refused, and the refusal. */
-  protected readonly errorId = signal<string | null>(null);
+  /** The dialog's refusal, for the panel and the picker. */
   protected readonly formError = signal<string | null>(null);
+  /** The decided row, applied once the dialog has closed. */
+  private decidedOnClose: AdminProductRequest | null = null;
 
   /** The public product search, A to Z: promoted products only. */
   protected readonly search: ProductComboboxSearch = (query) => this.api.searchProducts(query);
@@ -431,6 +482,15 @@ export class ProductRequestQueue {
   /** Each row's decisions, built once per list so the panel's input stays stable. */
   protected readonly decisionOptions = computed(
     () => new Map(this.rows().map((r) => [r.id, this.buildOptions(r)])),
+  );
+  protected readonly dialogRow = computed(
+    () => this.rows().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogOption = computed(
+    () =>
+      this.decisionOptions()
+        .get(this.dialogId() ?? '')
+        ?.find((o) => o.key === this.dialogKey()) ?? null,
   );
 
   constructor() {
@@ -463,32 +523,57 @@ export class ProductRequestQueue {
     if (tab === 'in_review') return;
     if (this.tab() === tab) return;
     this.tab.set(tab);
-    this.onClosed();
+    this.formError.set(null);
     void this.load();
   }
 
-  protected onOpened(id: string, key: string): void {
-    this.openId.set(id);
-    this.decision.set(key as Decision);
+  /** A row's decision: open the dialog. Runs in the opener's click, never an effect. */
+  protected openDecision(id: string, key: string): void {
+    this.dialogId.set(id);
+    this.dialogKey.set(key as Decision);
     this.chosen.set(null);
-    this.clearError();
+    this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialog().open();
   }
 
-  protected onClosed(): void {
-    this.openId.set(null);
-    this.decision.set(null);
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * changes now, the region announces, and focus goes to the row's outcome line. After
+   * a lost race the list reloads first. Cancel leaves focus on the opener.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const id = this.dialogId();
+    const key = this.dialogKey();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogKey.set(null);
     this.chosen.set(null);
-    this.clearError();
+    this.formError.set(null);
+    if (decided) {
+      this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (result.reload) await this.load();
+    if (!id) return;
+    this.refocus([
+      `product-request-${id}-outcome`,
+      `product-request-${id}-${key}`,
+      'admin-product-requests-heading',
+    ]);
+  }
+
+  /** Change: the picker comes back, and focus goes to it, because the button is gone
+   *  and focus must not fall out of the dialog. */
+  protected changeProduct(id: string): void {
+    this.chosen.set(null);
+    this.focusAfterRender(`product-request-search-${id}`);
   }
 
   protected onPicked(product: ProductComboboxItem): void {
     this.chosen.set(product);
-    this.clearError();
-  }
-
-  /** The row's refusal, for its panel and its picker. */
-  protected errorFor(id: string): string | null {
-    return this.errorId() === id ? this.formError() : null;
+    this.formError.set(null);
   }
 
   protected async decide(row: AdminProductRequest, choice: RequestDecisionChoice): Promise<void> {
@@ -502,7 +587,6 @@ export class ProductRequestQueue {
       const product = this.chosen();
       if (!product) {
         // Refused before any request: the picker is the field to fix.
-        this.errorId.set(row.id);
         this.formError.set(
           $localize`:@@admin.productRequests.error.product:Choose the product in the catalog.`,
         );
@@ -512,15 +596,16 @@ export class ProductRequestQueue {
       body = { outcome: kind, product_id: product.id };
     }
 
-    this.clearError();
+    this.formError.set(null);
     this.pendingId.set(row.id);
     try {
       const decided = await this.api.decideProductRequest(row.id, body);
-      this.onClosed();
-      this.settle(decided);
       this.summaryStore.decrement('requests');
-      this.liveMessage.set(this.doneMessage(kind, row.name));
+      this.decidedOnClose = decided;
+      this.pendingId.set(null);
+      this.dialog().finish(this.doneMessage(kind, row.name));
     } catch (err) {
+      this.pendingId.set(null);
       switch (refusalOf(err)) {
         case 'not_promoted':
           this.fail(
@@ -530,11 +615,10 @@ export class ProductRequestQueue {
           break;
         case 'gone':
           // Another admin decided it first. The badge is theirs to have decremented.
-          this.onClosed();
-          this.liveMessage.set(
+          this.dialog().finish(
             $localize`:@@admin.productRequests.announce.alreadyDecidedReloaded:Already decided. The list has been reloaded.`,
+            { reload: true },
           );
-          void this.load();
           break;
         default:
           this.fail(
@@ -542,8 +626,6 @@ export class ProductRequestQueue {
             $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
           );
       }
-    } finally {
-      this.pendingId.set(null);
     }
   }
 
@@ -665,32 +747,18 @@ export class ProductRequestQueue {
     ];
   }
 
-  private clearError(): void {
-    this.errorId.set(null);
-    this.formError.set(null);
-  }
-
-  /** Show a refusal in the row's open panel and move focus to it. */
+  /** Show a refusal in the open dialog and move focus to it: the disabled confirm
+   *  dropped it (AECI-1994). */
   private fail(id: string, message: string): void {
-    this.errorId.set(id);
     this.formError.set(message);
     this.focusAfterRender(`product-request-${id}-error`);
   }
 
-  /** The decided row stays in the list (AECI-1950). Its chip and outcome line change in
-   *  place, and focus moves to the outcome line, because the panel it was in is gone. */
-  private settle(decided: AdminProductRequest): void {
-    this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
-    this.focusAfterRender(`product-request-${decided.id}-outcome`);
-  }
-
-  /** Focus an element of this section once the next render lands. */
+  /** Focus an element once the next render lands. The dialog renders in the CDK
+   *  overlay on `document.body`, outside this component. */
   private focusAfterRender(elementId: string): void {
     afterNextRender(
-      {
-        write: () =>
-          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
-      },
+      { write: () => this.document.getElementById(elementId)?.focus() },
       { injector: this.injector },
     );
   }

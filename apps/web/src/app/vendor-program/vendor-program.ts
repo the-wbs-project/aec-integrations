@@ -172,7 +172,7 @@ const EXAMPLE_UPDATED_AT_KEY = makeStateKey<string>('aeci.vendor-program.example
             </p>
             <aec-plan-cta-actions class="mt-8" page="vendor_program" [portal]="portal()" />
           </div>
-          <div aecCard class="hidden p-8 lg:col-span-5 lg:block" data-testid="vp-how">
+          <div aecCard [class]="'hidden p-8 lg:col-span-5 lg:block'" data-testid="vp-how">
             <p
               id="vp-how-heading"
               class="font-semibold text-(--text-primary)"
@@ -247,7 +247,7 @@ const EXAMPLE_UPDATED_AT_KEY = makeStateKey<string>('aeci.vendor-program.example
                 </p>
               </div>
               <ul class="grid gap-6 sm:grid-cols-2" role="list">
-                <li aecCard class="p-6" data-testid="vp-before">
+                <li aecCard [class]="'p-6'" data-testid="vp-before">
                   <p
                     class="aec-overline text-(--text-secondary)"
                     i18n="@@vendorProgram.whatChanges.before.label"
@@ -263,7 +263,7 @@ const EXAMPLE_UPDATED_AT_KEY = makeStateKey<string>('aeci.vendor-program.example
                     missing or out of date.
                   </p>
                 </li>
-                <li aecCard class="p-6" data-testid="vp-after">
+                <li aecCard [class]="'p-6'" data-testid="vp-after">
                   <p
                     class="aec-overline text-(--text-secondary)"
                     i18n="@@vendorProgram.whatChanges.after.label"
@@ -453,7 +453,7 @@ const EXAMPLE_UPDATED_AT_KEY = makeStateKey<string>('aeci.vendor-program.example
               id="vp-sorting"
               aria-labelledby="vp-sorting-heading"
               aecCard
-              class="grid gap-6 p-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16 lg:p-12"
+              [class]="'grid gap-6 p-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16 lg:p-12'"
             >
               <div>
                 <h2 id="vp-sorting-heading" class="text-(--text-primary)">

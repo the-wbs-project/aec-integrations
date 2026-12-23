@@ -74,6 +74,14 @@ export const LEGAL_ARCHIVES: readonly LegalArchiveEntry[] = [
   // recorded Vendor Terms 1.3 and Review Guidelines 1.0, so neither could change in place.
   { slug: 'vendor-terms', version: '1.3', supersededOn: 'December 1, 2026' },
   { slug: 'review-guidelines', version: '1.0', supersededOn: 'December 1, 2026' },
+  // AECI-2479: the first in-force versions took effect on December 16, 2026 (ruling 74).
+  // Each of these drafts was superseded that day, never in force.
+  { slug: 'terms', version: '1.1', supersededOn: 'December 16, 2026' },
+  { slug: 'privacy', version: '1.1', supersededOn: 'December 16, 2026' },
+  { slug: 'review-guidelines', version: '1.1', supersededOn: 'December 16, 2026' },
+  { slug: 'listing-accuracy', version: '1.1', supersededOn: 'December 16, 2026' },
+  { slug: 'vendor-terms', version: '1.4', supersededOn: 'December 16, 2026' },
+  { slug: 'managed-plan-agreement', version: '1.1', supersededOn: 'December 16, 2026' },
 ];
 
 /** Every archive URL. Held out of the index and the sitemap. */
@@ -92,12 +100,12 @@ export const LEGAL_ARCHIVE_PATHS: readonly string[] = LEGAL_ARCHIVES.map((entry)
  * frontmatter, so the bump-day change must move both.
  */
 export const LEGAL_CURRENT_VERSIONS: Readonly<Record<LegalSlug, string>> = {
-  terms: '1.1',
-  privacy: '1.1',
-  'review-guidelines': '1.1',
-  'listing-accuracy': '1.1',
-  'vendor-terms': '1.4',
-  'managed-plan-agreement': '1.1',
+  terms: '1.2',
+  privacy: '1.2',
+  'review-guidelines': '1.2',
+  'listing-accuracy': '1.2',
+  'vendor-terms': '1.5',
+  'managed-plan-agreement': '1.2',
 };
 
 /**
@@ -128,7 +136,7 @@ export interface LegalUpcomingEntry {
 }
 
 /**
- * Every version not yet in force. Empty until a change is announced. The vendor
+ * Every version not yet in force. The vendor
  * terms and Managed Plan Agreement entries are mirrored in
  * `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (`@aeci/shared/api/agreements`), and
  * `legal-page.component.spec.ts` pins the two equal.

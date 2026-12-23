@@ -94,10 +94,39 @@
  * arrives on an already-open same-origin HTTP/2 connection, which is the main
  * reason the trade lands where it does.
  *
- * **Reversible in one line** — change the `import()` below back to
- * `'posthog-js'` and accept losing `$web_vitals` and window-level exception
- * autocapture (manual `captureException` is bundled in both entries and is
+ * **Reversible in `posthog-sdk.ts`** — change its bundle import back to
+ * `'posthog-js'`, drop the attribution import there, and accept losing
+ * `$web_vitals` and window-level exception autocapture (manual `captureException` is bundled in both entries and is
  * unaffected either way, so `PosthogErrorHandler` keeps working).
+ *
+ * ## Web-vitals attribution (AECI-2502)
+ *
+ * `web_vitals_attribution: true` makes each `$web_vitals` metric carry an
+ * `attribution` object. For CLS that includes `largestShiftTarget`, a CSS
+ * selector for the element that moved. Without it, a
+ * CLS event's `entries` arrive as empty objects and nothing names the element.
+ *
+ * The flag alone does nothing in this bundle. Verified against
+ * `posthog-js@1.393.0`: `module.full.no-external` registers the plain
+ * web-vitals callbacks on `__PosthogExtensions__` when it is evaluated, and
+ * `WebVitalsAutocapture` uses whatever callbacks are already registered. It
+ * only loads the attribution build externally, which this setup refuses.
+ * `posthog-sdk.ts` therefore imports `dist/web-vitals-with-attribution`
+ * right after the bundle, and `createPostHogClient` loads that one module
+ * before `init`. That same-origin script (12 kB raw) replaces the callbacks
+ * with the attribution build. One lazy module, not two `import()` calls: the
+ * second call pushed the initial bundle 3 bytes over its budget.
+ *
+ * Attribution can carry identifiers: an element id such as
+ * `vendor-seat-remove-start-<user_id>`, URLs with query strings, and raw
+ * performance entries. `$web_vitals` runs before consent, so `before_send`
+ * (`beforeSend` in `posthog-sdk.ts`) passes it through `sanitizeWebVitalsEvent`
+ * (`posthog-web-vitals-sanitizer.ts`),
+ * which keeps an allowlist of timings and enums plus cleaned selectors.
+ *
+ * CLS is reported once per browser document, under the URL open when the tab
+ * is hidden. In this single-page app a reading covers every route the visitor
+ * saw, so it is not a per-page number. `docs/OBSERVABILITY.md` has the detail.
  *
  * **`.full.` is required, and that was checked rather than assumed.** The
  * package also ships `dist/module.no-external.js` at 239 kB raw, which looks
@@ -136,8 +165,6 @@ import { InjectionToken } from '@angular/core';
 
 import { analyticsDimensions } from './analytics-dimensions';
 import { readPostHogConfig } from './posthog-config';
-import { dropInjectedScriptExceptions, dropMaskedScriptError } from './posthog-exception-filter';
-import { sanitizePostHogEvent } from './posthog-url-sanitizer';
 
 /**
  * The minimal structural surface `Analytics` uses. The real `posthog`
@@ -215,12 +242,20 @@ export const TIER_2_OPERATIONAL_CONFIG = {
   capture_pageleave: false,
   disable_session_recording: true,
   capture_exceptions: true,
-  capture_performance: { web_vitals: true },
+  // `web_vitals_attribution` only takes effect because `createPostHogClient`
+  // also loads the attribution callbacks; see "Web-vitals attribution" above.
+  capture_performance: { web_vitals: true, web_vitals_attribution: true },
   // See the file header: DNT/GPC must NOT suppress the operational slice.
   respect_dnt: false,
   // Nothing persistent pre-consent: no localStorage entry, no cookie.
   persistence: 'memory',
   disable_external_dependency_loading: true,
+  // Heatmaps and dead clicks record where a visitor clicked: usage data, which the
+  // Privacy Policy says "depends on your consent". The production project turns both on,
+  // and nothing else stops them before consent (AECI-2550, `docs/ANALYTICS.md` §4 rule 5).
+  // Tier 3 hands them back to the project setting with `null`.
+  capture_heatmaps: false,
+  capture_dead_clicks: false,
 } as const;
 
 /**
@@ -243,6 +278,14 @@ export const TIER_3_PRODUCT_ANALYTICS_CONFIG = {
   persistence: 'localStorage+cookie',
   capture_pageview: 'history_change',
   capture_pageleave: 'if_capture_pageview',
+  // AECI-2550: heatmaps and dead clicks follow the project setting once consent is
+  // given. `null`, not `undefined`: `set_config` merges with posthog-js's `extend`, which
+  // skips an `undefined` value, so `false` from Tier 2 would stay. Read from
+  // `posthog-js@1.393.0`: `Heatmaps.isEnabled` and `isDeadClicksEnabledForAutocapture`
+  // both treat `null` as unset and fall back to the project setting, and `set_config`
+  // calls `heatmaps.startIfEnabled()` and `deadClicksAutocapture.startIfEnabledOrStop()`.
+  capture_heatmaps: null,
+  capture_dead_clicks: null,
 } as const;
 
 /**
@@ -254,15 +297,18 @@ export async function createPostHogClient(): Promise<PostHogClient | null> {
   const cfg = readPostHogConfig();
   if (!cfg) return null;
   try {
-    const { default: posthog } = await import('posthog-js/dist/module.full.no-external');
+    // `posthog-sdk.ts` loads `module.full.no-external` plus the web-vitals
+    // attribution build, in that order, and the `before_send` pipeline
+    // (AECI-2502).
+    const { default: posthog, beforeSend } = await import('./posthog-sdk');
     posthog.init(cfg.key, {
       api_host: cfg.host,
       ...TIER_2_OPERATIONAL_CONFIG,
-      // Drops exceptions thrown by browser-injected scripts and autocapture's
-      // masked cross-origin "Script error.", then strips `?token=` from URL
-      // properties before any event leaves the browser.
-      before_send: (event) =>
-        sanitizePostHogEvent(dropMaskedScriptError(dropInjectedScriptExceptions(event))),
+      // AECI-2550: heatmaps and dead clicks stay with the project setting. `beforeSend`
+      // drops them on a product page and `/account/stack` (`posthog-heatmap-scrubber.ts`).
+      // Exception filters, URL secret stripping and the web-vitals attribution
+      // allowlist (AECI-2502). See `beforeSend` in `posthog-sdk.ts`.
+      before_send: beforeSend,
       loaded: (ph) => ph.register(analyticsDimensions()),
     });
     return posthog;

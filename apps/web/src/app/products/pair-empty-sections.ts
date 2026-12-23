@@ -41,9 +41,6 @@ import { integrationsOnRecordCount } from './integrations-on-record';
 const FOCUS_RING =
   'focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)';
 
-/** A 20px mark inside a chip: the 32px logo-or-initial drawn in a 20px box. */
-const CHIP_MARK = '[&>*]:size-5 [&>span]:text-t-12';
-
 type Side = 'context' | 'other';
 type FacetKey = 'audiences' | 'phases' | 'trades';
 
@@ -147,14 +144,14 @@ function share(value: number, a: number, b: number): number {
         </div>
 
         <div [class]="sbsGrid">
-          <div aecCard class="min-w-0 px-4 py-6 md:p-8">
+          <div aecCard [class]="'min-w-0 px-4 py-6 md:p-8'">
             <div
               role="table"
               aria-labelledby="pair-side-by-side-title"
               data-testid="pair-empty-facts"
             >
               <div role="rowgroup">
-                <div [class]="ledgerGrid" class="mb-4" role="row">
+                <div [class]="'mb-4 ' + ledgerGrid" role="row">
                   <div
                     role="columnheader"
                     class="aec-overline hidden text-center text-(--text-secondary) md:col-start-2 md:row-start-1 md:block"
@@ -165,11 +162,11 @@ function share(value: number, a: number, b: number): number {
                   @for (s of sides(); track s.key) {
                     <div
                       role="columnheader"
-                      class="row-start-1 flex min-w-0 items-center gap-3"
                       [class]="
-                        s.key === 'context'
+                        'row-start-1 flex min-w-0 items-center gap-3 ' +
+                        (s.key === 'context'
                           ? 'col-start-1'
-                          : 'col-start-2 flex-row-reverse text-end md:col-start-3'
+                          : 'col-start-2 flex-row-reverse text-end md:col-start-3')
                       "
                     >
                       <aec-logo-or-initial
@@ -341,7 +338,7 @@ function share(value: number, a: number, b: number): number {
             <section
               aecCard
               aria-labelledby="pair-who-title"
-              class="min-w-0 space-y-6 px-4 py-6 md:p-8"
+              [class]="'min-w-0 space-y-6 px-4 py-6 md:p-8'"
               data-testid="pair-empty-who"
             >
               <div class="space-y-2">
@@ -388,7 +385,7 @@ function share(value: number, a: number, b: number): number {
                             <span class="inline-flex">
                               @if (c.side === 'context') {
                                 <aec-logo-or-initial
-                                  [class]="chipMark"
+                                  class="[&>*]:size-5 [&>span]:text-t-12"
                                   [name]="ctx.name"
                                   [src]="ctx.logo_url"
                                   [claimStatus]="ctx.claim_status"
@@ -396,7 +393,7 @@ function share(value: number, a: number, b: number): number {
                                 />
                               } @else {
                                 <aec-logo-or-initial
-                                  [class]="chipMark"
+                                  class="[&>*]:size-5 [&>span]:text-t-12"
                                   [name]="oth.name"
                                   [src]="oth.logo_url"
                                   [claimStatus]="oth.claim_status"
@@ -474,7 +471,7 @@ function share(value: number, a: number, b: number): number {
             <section
               aecCard
               [attr.aria-labelledby]="'pair-look-' + s.key"
-              class="min-w-0 overflow-hidden"
+              [class]="'min-w-0 overflow-hidden'"
               [attr.data-testid]="'pair-empty-look-' + s.key"
             >
               <!-- Mock-up 5's head: a coloured band for a claimed product, in AECi's own
@@ -526,7 +523,7 @@ function share(value: number, a: number, b: number): number {
                     }
                   }
                   @if (p.claim_status === 'unclaimed') {
-                    <aec-unclaimed-note class="mt-1" />
+                    <aec-unclaimed-note [class]="'mt-1'" />
                   }
                 </div>
               </div>
@@ -685,7 +682,6 @@ export class PairEmptySections {
   protected readonly logoAlt = logoAlt;
   protected readonly correctionLabel = correctionLabel;
   protected readonly focusRing = FOCUS_RING;
-  protected readonly chipMark = CHIP_MARK;
   protected readonly display = displayUrl;
 
   /** The vendor card head (mock-up 5 `.lc-head`): Forest for a claimed product, neutral

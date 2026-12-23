@@ -536,9 +536,9 @@ The cause is structural rather than a defect in the promote: an edge's identity 
 
 ### 7.3 SEO
 
-> **Superseded in part by §11 (Addendum A, 2026-07-08).** The single-canonical rule below was the shipped Layer-A behaviour and remains accurate until AECI-340 lands; from then on, **pairs with ≥1 mechanism carry a self-referential canonical on each orientation** (two indexable URLs per real pair, each direction-framed). Empty pairs are unchanged (render + `noindex`). See §11.2 for the replacement contract and §11.1 for why the alphabetical default survives everywhere else.
+> **Superseded in part by §11 (Addendum A, 2026-07-08).** The single-canonical rule below was the shipped Layer-A behaviour until AECI-340 landed (2026-12-16). Now **pairs with ≥1 mechanism carry a self-referential canonical on each orientation** (two indexable URLs per real pair, each direction-framed). Empty pairs are unchanged (render + `noindex`). See §11.2 for the replacement contract and §11.1 for why the alphabetical default survives everywhere else.
 
-- **Canonical** uses the serving origin (ADR 0011) — the default-context pair URL is the canonical; the non-default orientation (viewing from the other product) is a secondary entry that canonicalises to the default. Avoid two indexable URLs for one pair. _(Superseded by §11.2 for pairs with mechanisms — see the note above.)_
+- **Canonical** uses the serving origin (ADR 0011) — the default-context pair URL is the canonical; the non-default orientation (viewing from the other product) is a secondary entry that canonicalises to the default. Avoid two indexable URLs for one pair. _(Superseded by §11.2 for pairs with mechanisms, shipped by AECI-340. Only an empty pair still canonicalises to the default orientation.)_
 - JSON-LD and per-pair meta describe the product pair. _(Per-pair meta shipped with the page in 1.5. **JSON-LD did not** — Phase 2 §9.2 had deferred integration structured data to Stage 2, so this line described an intent rather than the build for as long as the page has existed. ✅ **Closed 2026-08-20 by AECI-518**: a `schema.org/WebPage` whose `about` names both endpoint products, plus a `BreadcrumbList` mirroring the visible trail, emitted only when the page is indexable. Contract: `STAGE_2_SPEC.md` §8.7.)_
 - **Cache tags** per `CACHE_STRATEGY.md` — tag the pair page by both product slugs so a promote touching either product (or its claims) purges it (§6.2).
 
@@ -598,7 +598,7 @@ Follow-through after the pair page lands.
 
 - **Defer per-pair Algolia records.** The `/search` integrations tab is already hidden (`STAGE_1_SPEC.md` §7.5). Stage 1.5 does **not** add a per-pair search record; document the deferral in `SEARCH_RANKING.md` and record the **future `{prefix}_pairs` record shape** there for Stage 2. (The existing per-integration index continues to be built/maintained by the sync; it is simply not surfaced.)
 - **No dead `/integrations/:id` links.** Ensure the still-built per-integration Algolia records and any internal links resolve **through the §7.2 301** to the pair page, never to a dead route. Audit internal link generation and the sitemap so they emit pair URLs (or 301-safe legacy URLs), not orphaned integration URLs.
-- **Sitemap.** Pair pages are the canonical integration surface; reflect them in the sitemap per the existing generator, dropping standalone `/integrations/:id` entries in favour of (canonical) pair URLs. _(Extended by §11.2: from AECI-340 the sitemap emits **both** orientations per real pair; §11.4 later adds scored "meaningful no" pairs.)_
+- **Sitemap.** Pair pages are the canonical integration surface; reflect them in the sitemap per the existing generator, dropping standalone `/integrations/:id` entries in favour of (canonical) pair URLs. _(Extended by §11.2: since AECI-340 the sitemap emits **both** orientations per real pair; §11.4 later adds scored "meaningful no" pairs.)_
 
 ---
 
@@ -648,6 +648,14 @@ Scope — must ship as one change:
 - **Sitemap:** both orientations per real pair (~90 pairs → ~180 URLs today — trivially within limits).
 - **Unchanged:** alphabetical default orientation everywhere per §11.1(3); empty-pair behaviour; orientation-independent cache tags (a `pair:{min}__{max}` purge already hits both cached URLs).
 - **Reversible:** rollback = restore the cross-canonicals + single sitemap entry.
+
+**Shipped by AECI-340 (2026-12-16).** As built:
+
+- **Wording (ruling by Chris, 2026-12-16, asked on AECI-340).** The `<title>` and the h1 read "{context} integrations with {other}" (`@@pair.meta.title.directional`, `@@pair.heading.directional`). This replaces "How {A} and {B} exchange data", which ruling 8 of the 2026-11 redesign had kept. The title's shorter rungs are "{context} + {other} integrations", then "{context} + {other}".
+- **Intro.** `apps/web/src/app/products/pair-intro.ts` builds it, and both the hero lede and the meta description use it. Sentences: "{context} connects to {other} through {n} integrations: {kinds}." Then what the context product sends, receives and syncs both ways, counted per distinct `data_object` with the `sync_headline` filter (no `removed`, no refuted claim). With no counted claim, one sentence from the integrations' `effective_direction`, framed from the context product ("{context} sends data to {other}."). The meta description keeps whole sentences while they fit 155 characters.
+- **Canonical.** The resolver builds both URLs before its fetch and picks the page's own orientation when `mechanisms.length > 0`. An empty pair, a 404 and a 301 keep the alphabetical one. JSON-LD takes the same canonical.
+- **Sitemap and console.** `listCatalogUrls` emits the A-to-Z orientation, then the reverse, with the same `lastmod`. The search console counts each orientation as its own URL (`ADMIN_PANEL_SPEC.md` §5.24.5).
+- **Re-crawl.** Promote, the vendor writes and the listing hide buffer both orientations for IndexNow and Google (`pairUrls`, `apps/api/src/lib/public-urls.ts`). Email links keep the default orientation (`pairUrl`).
 
 ### 11.3 Closest matches (AECI-341)
 
@@ -2706,7 +2714,9 @@ mapping when it deletes and re-creates one, and it pages deletions after every i
 AppXchange and Kroo Connector were blocked from 2026-09-15 by exactly that: the new row tripped the
 unique index on the stale one, a page earlier than its delete. Promote now replaces a same-catalogue
 mapping or surface on its natural key and reports it in `replaced[]`
-(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced.
+(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced. Since AECI-2440 (ruled
+2026-12-16) a reach claim is replaced the same way on `(pair, data object, direction)`, except
+when the stored claim is vendor-origin or has an open private thread.
 
 ### 13.11 What AECI-722 landed (2026-08-31)
 

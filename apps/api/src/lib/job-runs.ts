@@ -44,6 +44,7 @@ import type { FirstEffectiveMomentReport } from './legal-first-effective-notice'
 import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
+import type { SearchConsolePagesChunkResult, SearchConsoleRepull } from './search-console-pages';
 import type { GoogleSearchIngestResult } from './search-ingest';
 import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
@@ -103,9 +104,23 @@ export type JobRunSink = (event: {
   phase: 'start' | 'finish';
   job: JobRunJob;
   outcome: 'ok' | 'failed';
-  /** Present only on `outcome: 'failed'`. */
+  /** The write's failure. On `outcome: 'failed'` always; on an `ok` only when
+   *  `retried`, where it is the first attempt's failure. */
   reason?: string;
+  /** Finish only: present when the first write failed and the one retry ran
+   *  (AECI-2582). `reason` on an `ok` is the first attempt's failure. */
+  retried?: true;
 }) => void;
+
+/**
+ * How long {@link finishJobRun} waits before its one retry (AECI-2582). The finish
+ * write runs right after the job, so when the job died of `D1 DB is overloaded` the
+ * write lands in the same spent 10-second window. Half that window lets most of it
+ * pass. It is waited only after a failed write.
+ */
+export const JOB_RUN_FINISH_RETRY_BACKOFF_MS = 5_000;
+
+const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A run that really failed, as {@link withJobRun} hands it to `onFailure`. */
 export interface JobRunFailure {
@@ -279,6 +294,8 @@ export interface AnalyticsDigestSummary {
     googleCrawls: number | null;
     newSignUps: number | null;
     mailingListSignUps?: number | null;
+    freePlans?: number | null;
+    managedPlans?: number | null;
     vendorsEditing?: number | null;
   };
 }
@@ -500,6 +517,30 @@ export type JobRunDetail =
       google: GoogleSearchIngestResult;
       bing: BingSearchIngestResult;
     }
+  /** The AECI-936 per-page pull. One row per MESSAGE, all of a run sharing `runId`:
+   *  the weekly message, then each chained backfill message (`chunk` counts them).
+   *  `results` holds each chunk's own report, one per chunk this invocation ran:
+   *  one on a deployed tier, up to `SCP_INLINE_MAX_CHUNKS` inline on local dev. A
+   *  report gives days and windows asked, ledgered and failed, rows per table, and
+   *  the first failures. `next` is the cursor passed on, null when the chain ended
+   *  here. `chainEnqueueFailed` marks a chain the queue refused, `chainCapped` one
+   *  stopped at `SCP_MAX_CHAIN`. Since Chris's 2026-12-16 ruling any of those, or a
+   *  partial chunk, records `failed`, and `reason` names the days and windows not
+   *  written and the `ops:search-console-repull` command that pulls them again. */
+  | {
+      job: 'search-console-pages';
+      runId: string;
+      chunk: number;
+      /** `cron`, or `manual` for an operator re-pull or force-run. */
+      trigger?: string;
+      /** An operator re-pull's ranges (`ops:search-console-repull`). */
+      repull?: SearchConsoleRepull;
+      reason?: string;
+      results: SearchConsolePagesChunkResult[];
+      next: SearchConsolePagesChunkResult['next'];
+      chainEnqueueFailed?: boolean;
+      chainCapped?: boolean;
+    }
   | {
       job: 'claim-stale-check';
       checked: number;
@@ -521,6 +562,11 @@ export type JobRunDetail =
       email: EmailOutcome;
       recipients: number;
       metrics: AnalyticsDigestSummary;
+      /**
+       * The Monday weekly digest's send (AECI-2532). `not_due` on the other six days,
+       * `crashed` when its read or build threw. Absent on rows before it existed.
+       */
+      weekly?: EmailOutcome | 'not_due' | 'crashed';
     }
   | {
       job: 'd1-insights';
@@ -608,6 +654,9 @@ export type JobRunDetail =
       matched: number;
       written: number;
       failedChunks: number;
+      /** The first failed chunk's error, present only when `failedChunks > 0`.
+       *  The failure email reads it, so a partial run names its cause (AECI-2536). */
+      reason?: string;
     }
   /** The §7.4 refusal: a day inside the cut window had no `metrics_daily` row
    *  (rule 2), or had not been confirmed by the archive (rule 5, AECI-1228), so
@@ -856,6 +905,11 @@ export async function startJobRun(
 /**
  * Complete the row. No-ops on a `null` handle. Never throws.
  *
+ * A failed write is retried once after {@link JOB_RUN_FINISH_RETRY_BACKOFF_MS}
+ * (AECI-2582), as `enqueueOrRun` retries a refused `queue.send` (AECI-2457). The sink
+ * hears one event, the final one, marked `retried` when the retry ran. The update is
+ * idempotent, so a first write that landed but reported failure is harmless.
+ *
  * The caller AWAITS this — never `ctx.waitUntil`. On the queue path
  * `message.ack()` fires the instant the job returns and the isolate becomes
  * eligible for reclamation, so a deferred finish write races the ack and can be
@@ -866,11 +920,12 @@ export async function finishJobRun(
   handle: JobRunHandle,
   finish: { outcome: JobRunOutcome; detail?: JobRunDetail; finishedAt: Date },
   sink?: JobRunSink,
+  sleep: (ms: number) => Promise<void> = realSleep,
 ): Promise<void> {
   if (!handle) return;
   const { db, id, job } = handle;
-  try {
-    await db
+  const write = () =>
+    db
       .update(jobRuns)
       .set({
         finishedAt: finish.finishedAt.toISOString(),
@@ -878,9 +933,18 @@ export async function finishJobRun(
         detail: capDetail(finish.detail, job),
       })
       .where(eq(jobRuns.id, id));
+  try {
+    await write();
     sink?.({ phase: 'finish', job, outcome: 'ok' });
-  } catch (error) {
-    sink?.({ phase: 'finish', job, outcome: 'failed', reason: reasonOf(error) });
+    return;
+  } catch (firstError) {
+    try {
+      await sleep(JOB_RUN_FINISH_RETRY_BACKOFF_MS);
+      await write();
+      sink?.({ phase: 'finish', job, outcome: 'ok', reason: reasonOf(firstError), retried: true });
+    } catch (error) {
+      sink?.({ phase: 'finish', job, outcome: 'failed', reason: reasonOf(error), retried: true });
+    }
   }
 }
 
@@ -976,6 +1040,8 @@ export async function withJobRun(
     sink?: JobRunSink;
     willRetry?: boolean;
     onFailure?: (failure: JobRunFailure) => void;
+    /** The finish write's retry back-off, injected by specs. */
+    sleep?: (ms: number) => Promise<void>;
   },
   run: () => Promise<JobRunReport>,
 ): Promise<void> {
@@ -1001,6 +1067,7 @@ export async function withJobRun(
         finishedAt: clock(),
       },
       deps.sink,
+      deps.sleep,
     );
     if (!deps.willRetry) notifyFailure({ reason: reasonOf(error) });
     throw error;
@@ -1010,6 +1077,7 @@ export async function withJobRun(
     handle,
     { outcome: report.outcome, detail: report.detail, finishedAt: clock() },
     deps.sink,
+    deps.sleep,
   );
   if (report.outcome === 'failed') {
     notifyFailure({ reason: reportedReason(report.detail), detail: report.detail });

@@ -258,7 +258,7 @@ const URL_SYNC_DEBOUNCE_MS = 350;
                 [tabindex]="activeTab() === tab ? 0 : -1"
                 (click)="selectTab(tab)"
                 (keydown)="onTabKeydown($event)"
-                class="aec-nav-tab min-h-11 shrink-0 cursor-pointer border-b-2 px-4 py-2 text-t-14 whitespace-nowrap transition-colors hover:text-(--text-primary) focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--accent-primary)"
+                [class]="'aec-nav-tab min-h-11 shrink-0 cursor-pointer border-b-2 px-4 py-2 text-t-14 whitespace-nowrap transition-colors hover:text-(--text-primary) focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--accent-primary)'"
                 [class.text-(--text-secondary)]="activeTab() !== tab"
                 [class.text-(--text-primary)]="activeTab() === tab"
                 [class.font-semibold]="activeTab() === tab"
@@ -390,7 +390,7 @@ const URL_SYNC_DEBOUNCE_MS = 350;
                       @if (ctrl.products.hits(); as hits) {
                         @if (hits.length) {
                           <div
-                            class="transition-opacity duration-200"
+                            [class]="'transition-opacity duration-200'"
                             [class.opacity-60]="resetting()"
                             [class.pointer-events-none]="resetting()"
                             [attr.aria-busy]="resetting() ? 'true' : null"
@@ -429,7 +429,7 @@ const URL_SYNC_DEBOUNCE_MS = 350;
                       @if (ctrl.vendors.hits(); as hits) {
                         @if (hits.length) {
                           <div
-                            class="transition-opacity duration-200"
+                            [class]="'transition-opacity duration-200'"
                             [class.opacity-60]="resetting()"
                             [class.pointer-events-none]="resetting()"
                             [attr.aria-busy]="resetting() ? 'true' : null"
@@ -559,7 +559,7 @@ const URL_SYNC_DEBOUNCE_MS = 350;
         <ul class="aec-card-grid">
           @for (card of skeletonCards; track card) {
             <li>
-              <div aecCard class="flex min-h-32 flex-col gap-4 p-6">
+              <div aecCard [class]="'flex min-h-32 flex-col gap-4 p-6'">
                 <div class="flex items-start justify-between gap-3">
                   <div
                     class="h-9 w-9 shrink-0 animate-pulse rounded-mark bg-(--surface-sunken)"

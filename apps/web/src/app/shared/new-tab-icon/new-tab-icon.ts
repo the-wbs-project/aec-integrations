@@ -51,7 +51,9 @@ import { AecIcon } from '../icon/icon';
          away from the start of the line, which flips with direction. -->
     <aec-icon name="external" decorative [size]="3.5" [mirrorRtl]="true" />
     @if (announce()) {
-      <span class="sr-only" i18n="@@shared.newTabIcon.label">(opens in a new tab)</span>
+      <span class="sr-only" data-md-skip i18n="@@shared.newTabIcon.label"
+        >(opens in a new tab)</span
+      >
     }
   `,
   styles: `

@@ -97,7 +97,7 @@ import { AecIcon } from '../icon/icon';
               iconOnly
               brnDialogClose
               type="button"
-              class="-me-1 -mt-1"
+              [class]="'-me-1 -mt-1'"
               i18n-aria-label="@@claimDialog.close"
               aria-label="Close"
             >

@@ -18,7 +18,13 @@
 // Type-only, so it is erased before drizzle-kit's esbuild pass ever sees it and
 // cannot create a runtime cycle: `lib/job-runs.ts` imports the `jobRuns` table
 // value from here, never the reverse.
-import type { AdminCronJob } from '@aeci/shared';
+import type {
+  AdminCronJob,
+  OutboundClickOrigin,
+  OutboundClickPullSource,
+  OutboundClickPurpose,
+  OutboundClickSourceType,
+} from '@aeci/shared';
 import { relations, sql } from 'drizzle-orm';
 import {
   check,
@@ -155,7 +161,6 @@ export const vendors = sqliteTable(
     facebookUrl: text('facebook_url'),
     instagramUrl: text('instagram_url'),
     youtubeUrl: text('youtube_url'),
-    crunchbaseUrl: text('crunchbase_url'),
     wikiUrl: text('wiki_url'),
     githubOrg: text('github_org'),
     phoneNumber: text('phone_number'),
@@ -167,8 +172,8 @@ export const vendors = sqliteTable(
     verified: integer('verified', { mode: 'boolean' }).notNull().default(false),
     promotionStatus: text('promotion_status').notNull().default('pending'),
     // AECI-533 stopped declaring the review app's curation columns here: `source_url`,
-    // `admin_notes` and the five `vqs_*` scores. They still exist in D1 until AECI-1660
-    // drops them (`docs/migrations.md` §3.2). Nothing in the app read them.
+    // `admin_notes` and the five `vqs_*` scores (`0111`). AECI-1660 dropped them from D1
+    // (`0156`). Nothing in the app read them.
 
     lastReviewedAt: lastReviewedAt(),
     maintainedBy: maintainedBy(),
@@ -374,8 +379,8 @@ export const products = sqliteTable(
     // AECI-533 stopped declaring nine review-app curation columns on this table:
     // `tool_integration_check_notes`, `research_notes`, `priority_score`,
     // `score_computed_at`, `search_volume_monthly`, `search_checked_at`,
-    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes`. They still exist in
-    // D1 until AECI-1660 drops them (`docs/migrations.md` §3.2). The two below stay
+    // `reddit_mentions_24mo`, `reddit_checked_at` and `admin_notes` (`0111`). AECI-1660
+    // dropped them from D1 (`0156`). The two below stay
     // because each carries a CHECK (and `priority_tier` an index), so dropping either
     // forces a `products` recreate that cascades into its children (§3.3a).
     priorityTier: text('priority_tier'),
@@ -3084,8 +3089,9 @@ export const agreementAcceptances = sqliteTable(
  * (`legalEffectiveAtMs`). `summary_json` is a JSON array of 1 to 10 plain-text bullets,
  * each up to 300 characters (`LegalSummarySchema`). `material` and `requires_acceptance`
  * are the operator's two answers, 0/1, and `requires_acceptance` implies `material`.
- * `expedited_reason` is `law` | `error` on a Vendor Terms version published inside the
- * 30-day window, NULL otherwise. `pdf_key` names the CI-built copy in `UPLOADS`
+ * `expedited_reason` is `law` | `error` on a later Vendor Terms or policy version published
+ * inside the 30-day window, NULL otherwise. `short_window_reason` is `first_version` on a
+ * document's first version published inside it (AECI-2478), NULL otherwise. Never both. `pdf_key` names the CI-built copy in `UPLOADS`
  * (`legal/<slug>/v<version>.pdf`), and `pdf_sha256` / `pdf_bytes` describe the exact
  * bytes read at publish. `notice_enqueued_at` and `notice_vendor_count` are NULL until
  * AECI-1620 records its fan-out.
@@ -3116,6 +3122,10 @@ export const legalVersions = sqliteTable(
     requiresAcceptance: integer('requires_acceptance', { mode: 'boolean' }).notNull(),
     /** `LEGAL_EXPEDITED_REASONS`: `law` | `error`. Vendor Terms or (AECI-1969) a policy only. No CHECK. */
     expeditedReason: text('expedited_reason'),
+    /** `LEGAL_SHORT_WINDOW_REASONS`: `first_version` (AECI-2478). Set only when a document's
+     *  first version was published less than 30 days before its moment. Never set with
+     *  `expedited_reason`. NULL on every earlier row. No CHECK. */
+    shortWindowReason: text('short_window_reason'),
     pdfKey: text('pdf_key').notNull(),
     /** 64 lowercase hex characters. */
     pdfSha256: text('pdf_sha256').notNull(),
@@ -4301,6 +4311,10 @@ export const pageViews = sqliteTable(
     path: text('path').notNull(),
     concretePath: text('concrete_path'),
 
+    // The product or vendor the page is about. From an explicit `entity_type`, or by
+    // slug from the concrete path: an arrival's since AECI-1297, an in-app (SPA)
+    // view's since AECI-940 (2026-12-16). SPA rows before that hold NULL here, which
+    // `scripts/ops/2026-12-spa-entity-backfill/` can fill.
     productId: text('product_id').references(() => products.id),
     vendorId: text('vendor_id').references(() => vendors.id),
 
@@ -4397,6 +4411,14 @@ export const pageViews = sqliteTable(
     // ASN backfill (`scripts/ops/backfill-page-view-bots.sql`) classifies them.
     isBot: integer('is_bot', { mode: 'boolean' }),
     botName: text('bot_name'),
+    // AECI-762. What the crawler fetched the page for: `index`, `training`,
+    // `assistant_fetch`, `preview` or `other` (`BOT_PURPOSES` in
+    // `lib/bot-classification.ts`). Set at ingest from `bot_name` by `botPurposeOf`.
+    // NULL on a row that is not a bot, and on every row written before migration 0159
+    // that the one-time backfill could not reach (a label that mixed purposes, see
+    // `LEGACY_MERGED_LABELS`). Not a classifier input. No CHECK constraint and no index,
+    // for the reasons `client_verdict` records: a CHECK edit is a D1 table recreate.
+    botPurpose: text('bot_purpose'),
 
     // Traffic source (AECI-526 follow-up). Derived at ingest from the eyeball's
     // `Referer` (`lib/referrer-classification.ts`) so the digest can break arrivals
@@ -4435,8 +4457,8 @@ export const pageViews = sqliteTable(
     // session half comes from the same check as `is_operator` above
     // (`lib/operator-session.ts`); the ownership half is `lib/owner-visit.ts`: the
     // row's vendor, any `product_vendors` row for its product or for either pair
-    // endpoint, or, for an SPA hop that stores no entity id, the `/products/:slug` or
-    // `/vendors/:slug` in its path.
+    // endpoint, or, for a row that stores no entity id, the `/products/:slug` or
+    // `/vendors/:slug` in its path (every SPA hop before AECI-940, 2026-12-16).
     //
     // It is `is_operator`'s shape, not D7's `profile_role`: one boolean whose only
     // consumer is an exclusion predicate (`NOT_OWNER_VISIT`,
@@ -4759,6 +4781,42 @@ export const pageViewClassifications = sqliteTable(
 );
 
 /**
+ * The classification-day ledger (AECI-940, `DATABASE_SCHEMA.md` §9.7a). One row per
+ * `(view_day, classifier_version)` that has `page_view_classifications` rows, with the
+ * greatest `evaluated_at` among them. It is exactly what `latestVersionPerDay`
+ * (`lib/admin-classification.ts`) used to compute by grouping every classification
+ * row of a window, about 8M rows for a 400-day window and its previous period.
+ *
+ * Per version, not per day: the reader needs each version's last evaluation across
+ * the window to order versions for the D19(c) seam, and a day's non-latest version
+ * still counts there.
+ *
+ * Written only by `classifyDay` (`lib/traffic-classification-writer.ts`), in the same
+ * `db.batch` as each chunk of classification rows it describes, and re-derived from
+ * the stored rows, never from the run's clock, so a same-version re-run that inserts
+ * nothing changes nothing. The §7.4 prune deletes a row in the same batch as the last
+ * classification row of its `(day, version)`. A one-time backfill fills days written
+ * before the ledger existed (`scripts/ops/2026-12-classification-day-ledger-backfill/`).
+ * Until it runs, the reader falls back to the scan for a classified day the ledger
+ * does not hold.
+ *
+ * Derived and exempt from `audit_log` (ADR 0022, 2026-12-15 amendment). No FK: a
+ * composite parent key does not exist, and the prune keeps the two in step.
+ */
+export const pageViewClassificationDays = sqliteTable(
+  'page_view_classification_days',
+  {
+    /** `YYYY-MM-DD`, UTC. `page_view_classifications.view_day`. */
+    viewDay: text('view_day').notNull(),
+    /** `page_view_classifications.classifier_version`. Opaque to SQL. */
+    classifierVersion: text('classifier_version').notNull(),
+    /** The greatest `evaluated_at` among the day's rows at this version. */
+    lastEvaluatedAt: text('last_evaluated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viewDay, t.classifierVersion] })],
+);
+
+/**
  * The `page_views` archive ledger (AECI-1228, ADR 0050, `DATABASE_SCHEMA.md` §9.15).
  * One row per UTC day whose `page_views` and `page_view_classifications` rows the
  * 03:00 retention job copied to the `PAGE_VIEWS_ARCHIVE` R2 bucket, written only
@@ -4867,15 +4925,17 @@ export const outboundLinkChecks = sqliteTable(
   {
     /** The URL as stored on the catalog row, trimmed. */
     url: text('url').primaryKey(),
-    /** `ok`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK recreates. */
+    /** `ok`, `blocked`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK
+     *  recreates. */
     lastOutcome: text('last_outcome').notNull(),
     /** The final HTTP status, or NULL when the request threw. */
     lastStatus: integer('last_status'),
     /** The thrown error's message, or `timeout`. NULL when a response came back. */
     lastError: text('last_error'),
-    /** Consecutive weekly runs that found the link dead. Dead in the digest at 2. */
+    /** Consecutive weekly runs that found the link in the same bad state, `dead` or
+     *  `unverifiable` (AECI-2515; the name predates the second). In the digest at 2. */
     deadStreak: integer('dead_streak').notNull().default(0),
-    /** When the current dead streak began. NULL when the streak is 0. */
+    /** When the current bad streak began. NULL when the streak is 0. */
     firstDeadAt: text('first_dead_at'),
     lastCheckedAt: text('last_checked_at').notNull(),
     /** The run that wrote the row. A queue retry of the same run does not add a streak. */
@@ -4883,6 +4943,366 @@ export const outboundLinkChecks = sqliteTable(
   },
   (t) => [index('outbound_link_checks_outcome_idx').on(t.lastOutcome, t.deadStreak)],
 );
+
+// ===========================================================================
+// Search-console per-URL storage (AECI-936, VENDOR_PERFORMANCE_SPEC.md §3.6,
+// DATABASE_SCHEMA.md §9.20–§9.24)
+//
+// What Google Search Console and Bing Webmaster Tools report per URL. Five tables:
+// the daily figures, the latest index state, the top queries per window, the day
+// pull ledger, and the window pull ledger (migration 0162). Exempt from `audit_log` under ADR 0022 (2026-12-15 amendment, by the
+// 2026-11-24 route for operator-only readings of an external system): every row is
+// a copy of an engine's own aggregate, and the ledger is run bookkeeping. No
+// visitor data: a row names a URL, never a person, session or `page_views` row.
+//
+// ENTITY COLUMNS. `product_id`, `vendor_id`, `pair_product_a_id` and
+// `pair_product_b_id` are resolved from the URL at write time by
+// `lib/search-console-url-entity.ts`, which follows `slug_redirects`. A product page
+// sets `product_id`, a vendor page `vendor_id`, a pair page the two pair columns in
+// `canonicalPairIds` order with `product_id` NULL (the `page_views` rule, §13 D25).
+// Any other URL keeps all four NULL. The row and its URL stay either way.
+//
+// ON DELETE SET NULL, all four. A retraction detaches the entity and keeps the row:
+// these tables are the only copy of the data, and the engines do not give history
+// back. The retraction lanes leave it to the FK action (`fk-action` in
+// `PRODUCT_FK_HANDLING` / `VENDOR_FK_HANDLING`). A `products` or `vendors` table
+// recreate fires the same SET NULL (`docs/migrations.md` §0), so plan a re-resolve
+// of the entity columns with any recreate of either parent.
+//
+// NO CHECK constraints: SQLite cannot ALTER one, and adding a value later would
+// force a table recreate. The TypeScript unions are the guard.
+//
+// The Google pull (`lib/search-console-pages.ts`, AECI-936) writes the daily, window
+// and ledger tables. The Bing lane (AECI-938) and URL Inspection (AECI-937) are the
+// planned writers of the rest. Retained indefinitely (§3.7): no prune.
+// ===========================================================================
+
+/** `google` or `bing`. Never blended: every figure is labelled with its engine. */
+export type SearchConsoleEngine = 'google' | 'bing';
+
+/** Who wrote a `search_console_pulls` or `search_console_window_pulls` row: the weekly
+ *  run, the history backfill, or an operator re-pull (`ops:search-console-repull`,
+ *  AECI-936). No CHECK, so a new value needs no migration. */
+export type SearchConsolePullSource = 'weekly' | 'backfill' | 'repull';
+
+/** One entry of `search_console_query_windows.top_queries`. */
+export interface SearchConsoleTopQuery {
+  query: string;
+  clicks: number;
+  impressions: number;
+  position: number | null;
+}
+
+/**
+ * Per-URL search figures, one row per day, engine, host and URL.
+ *
+ * `day` is the engine's reporting day, `YYYY-MM-DD`. Google's Search Analytics day is
+ * Pacific time. Bing's per-page shape is NOT verified yet (AECI-938): its page stats
+ * may cover a week rather than a day. `period_days` states the span a row covers
+ * from `day` forward. NULL means one day, which is what every Google row is.
+ */
+export const searchConsoleDaily = sqliteTable(
+  'search_console_daily',
+  {
+    day: text('day').notNull(),
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    /** The host filter the row was pulled under, e.g. `www.aecintegrations.com`. */
+    host: text('host').notNull(),
+    /** The absolute URL as the engine reported it. */
+    url: text('url').notNull(),
+    /** Days the row covers, from `day`. NULL = one day. For a Bing weekly figure. */
+    periodDays: integer('period_days'),
+    productId: text('product_id').references(() => products.id, { onDelete: 'set null' }),
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    pairProductAId: text('pair_product_a_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    pairProductBId: text('pair_product_b_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    impressions: integer('impressions').notNull(),
+    clicks: integer('clicks').notNull(),
+    /** Clicks over impressions, as the engine reported it. NULL when it did not. */
+    ctr: real('ctr'),
+    /** Average position, as the engine reported it. NULL when it did not. */
+    position: real('position'),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.engine, t.host, t.url] }),
+    // The per-vendor read: one product's, one vendor's, or one pair side's days.
+    // PARTIAL like `page_views_product_idx`: only rows that name the entity pay.
+    index('search_console_daily_product_idx')
+      .on(t.productId, t.day)
+      .where(sql`"product_id" IS NOT NULL`),
+    index('search_console_daily_vendor_idx')
+      .on(t.vendorId, t.day)
+      .where(sql`"vendor_id" IS NOT NULL`),
+    index('search_console_daily_pair_a_idx')
+      .on(t.pairProductAId, t.day)
+      .where(sql`"pair_product_a_id" IS NOT NULL`),
+    index('search_console_daily_pair_b_idx')
+      .on(t.pairProductBId, t.day)
+      .where(sql`"pair_product_b_id" IS NOT NULL`),
+  ],
+);
+
+/**
+ * The latest index state of one URL in one engine. One row per `(engine, url)`,
+ * overwritten by each check: no history is kept (an unruled default, AECI-936).
+ * Google's fields come from URL Inspection (AECI-937), Bing's from its URL info
+ * call (AECI-938). A field an engine does not report stays NULL.
+ */
+export const searchConsoleUrlStatus = sqliteTable(
+  'search_console_url_status',
+  {
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    url: text('url').notNull(),
+    host: text('host').notNull(),
+    /** The engine's verdict, as it words it (e.g. Google's `PASS`, `NEUTRAL`, `FAIL`). */
+    verdict: text('verdict'),
+    /** Google's `coverageState` text, e.g. "Submitted and indexed". */
+    coverageState: text('coverage_state'),
+    lastCrawledAt: text('last_crawled_at'),
+    discoveredAt: text('discovered_at'),
+    /** The canonical the engine chose. */
+    canonicalUrl: text('canonical_url'),
+    /** The HTTP status the engine last saw. */
+    httpStatus: integer('http_status'),
+    productId: text('product_id').references(() => products.id, { onDelete: 'set null' }),
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    pairProductAId: text('pair_product_a_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    pairProductBId: text('pair_product_b_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    checkedAt: text('checked_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.engine, t.url] }),
+    index('search_console_url_status_product_idx')
+      .on(t.productId)
+      .where(sql`"product_id" IS NOT NULL`),
+    index('search_console_url_status_vendor_idx')
+      .on(t.vendorId)
+      .where(sql`"vendor_id" IS NOT NULL`),
+    index('search_console_url_status_pair_a_idx')
+      .on(t.pairProductAId)
+      .where(sql`"pair_product_a_id" IS NOT NULL`),
+    index('search_console_url_status_pair_b_idx')
+      .on(t.pairProductBId)
+      .where(sql`"pair_product_b_id" IS NOT NULL`),
+  ],
+);
+
+/**
+ * The query aggregate of one URL over one window (`VENDOR_PERFORMANCE_SPEC.md` §6.1,
+ * §2.4): how many distinct queries it showed for, and the engine's own top ten.
+ * Never joined to a visitor, a session or a `page_views` row. Operator-only until
+ * Chris rules otherwise (an unruled default, AECI-936).
+ *
+ * `named_clicks` and `named_impressions` sum the query rows the engine returned.
+ * Google leaves anonymized queries out of query rows, so these can be lower than the
+ * page's own totals in {@link searchConsoleDaily}. `truncated` is 1 when the pull hit
+ * the engine's row limit, so `distinct_queries` is a lower bound.
+ */
+export const searchConsoleQueryWindows = sqliteTable(
+  'search_console_query_windows',
+  {
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    host: text('host').notNull(),
+    url: text('url').notNull(),
+    /** Last day of the window, `YYYY-MM-DD`, inclusive. */
+    windowEnd: text('window_end').notNull(),
+    /** First day of the window, `YYYY-MM-DD`, inclusive. */
+    windowStart: text('window_start').notNull(),
+    distinctQueries: integer('distinct_queries').notNull(),
+    namedClicks: integer('named_clicks').notNull(),
+    namedImpressions: integer('named_impressions').notNull(),
+    /** JSON array of at most 10 {@link SearchConsoleTopQuery}, highest clicks first. */
+    topQueries: text('top_queries', { mode: 'json' }).$type<SearchConsoleTopQuery[]>().notNull(),
+    truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
+    productId: text('product_id').references(() => products.id, { onDelete: 'set null' }),
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    pairProductAId: text('pair_product_a_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    pairProductBId: text('pair_product_b_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.engine, t.host, t.url, t.windowEnd] }),
+    index('search_console_query_windows_product_idx')
+      .on(t.productId, t.windowEnd)
+      .where(sql`"product_id" IS NOT NULL`),
+    index('search_console_query_windows_vendor_idx')
+      .on(t.vendorId, t.windowEnd)
+      .where(sql`"vendor_id" IS NOT NULL`),
+    index('search_console_query_windows_pair_a_idx')
+      .on(t.pairProductAId, t.windowEnd)
+      .where(sql`"pair_product_a_id" IS NOT NULL`),
+    index('search_console_query_windows_pair_b_idx')
+      .on(t.pairProductBId, t.windowEnd)
+      .where(sql`"pair_product_b_id" IS NOT NULL`),
+  ],
+);
+
+/**
+ * The pull ledger: one row per engine, host and day that a pull completed. It is how
+ * a reader tells "zero impressions" (a ledger row, no daily rows) from "never pulled"
+ * (no ledger row), as `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. The backfill
+ * pulls every day since launch that has no row. Written after the day's
+ * {@link searchConsoleDaily} rows, as the last statement of the day's last batch
+ * (`lib/search-console-pages.ts`).
+ */
+export const searchConsolePulls = sqliteTable(
+  'search_console_pulls',
+  {
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    host: text('host').notNull(),
+    day: text('day').notNull(),
+    /** Daily rows the pull returned for the day. 0 is a real answer. */
+    rows: integer('rows').notNull(),
+    /** 1 when the engine's row limit cut the answer short. */
+    truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
+    fetchedAt: text('fetched_at').notNull(),
+    source: text('source').notNull().$type<SearchConsolePullSource>(),
+  },
+  (t) => [primaryKey({ columns: [t.engine, t.host, t.day] })],
+);
+
+/**
+ * The query-window ledger (AECI-936): one row per engine, host and 28-day window whose
+ * pull completed. The window twin of {@link searchConsolePulls}. A window with no row
+ * was never pulled, or its pull did not finish; the backfill pulls it again. A row with
+ * `rows = 0` is a real answer: Google named no query for any `www.` URL in the window.
+ * Written after the window's {@link searchConsoleQueryWindows} rows, as the last
+ * statement of the window's last batch (`lib/search-console-pages.ts`).
+ */
+export const searchConsoleWindowPulls = sqliteTable(
+  'search_console_window_pulls',
+  {
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    host: text('host').notNull(),
+    /** Last day of the window, `YYYY-MM-DD`, inclusive. */
+    windowEnd: text('window_end').notNull(),
+    /** First day of the window, `YYYY-MM-DD`, inclusive. */
+    windowStart: text('window_start').notNull(),
+    /** URL rows the pull wrote for the window. 0 is a real answer. */
+    rows: integer('rows').notNull(),
+    /** 1 when the engine's row limit cut the answer short. */
+    truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
+    fetchedAt: text('fetched_at').notNull(),
+    source: text('source').notNull().$type<SearchConsolePullSource>(),
+  },
+  (t) => [primaryKey({ columns: [t.engine, t.host, t.windowEnd] })],
+);
+
+// ===========================================================================
+// Outbound clicks, daily totals from PostHog (AECI-940, DATABASE_SCHEMA.md §9.25,
+// VENDOR_PERFORMANCE_SPEC.md §3.8)
+//
+// Outbound clicks exist only as the consented PostHog event `external_link_clicked`.
+// ADR 0024 keeps every PostHog key out of the Workers, so a GitHub Actions job asks
+// PostHog for daily totals and posts them to `POST /api/internal/outbound-clicks/day`
+// (`lib/outbound-clicks.ts`). Only totals arrive: no person, session, IP or event row.
+//
+// Exempt from the §26.1 audit invariant under ADR 0022's 2026-12-16 amendment, on the
+// 2026-11-24 operator-only route: a reading of an external system, shown only on the
+// admin Insights tab until the vendor handoff (AECI-2499) re-runs the test.
+//
+// The raw event keys (`source_key`, `owner_key`) are the primary key, so a day replaces
+// whole and a retraction never collides two rows. The entity columns beside them are
+// resolved at write time, existence-checked, and `ON DELETE SET NULL`: a retraction
+// detaches the entity and keeps the row, exactly as `search_console_daily` does. A
+// reader credits only through the entity columns.
+//
+// Pruned at 730 days (`OUTBOUND_CLICKS_RETENTION_DAYS`), the privacy policy's two years
+// for product analytics events, by every ingest write (`writeOutboundClickDay` in
+// `lib/outbound-clicks.ts`). The ledger row goes first, so a half-pruned day reads as a gap.
+// ===========================================================================
+
+/**
+ * One day's clicks for one source page, link owner, link origin and link purpose.
+ * `day` is the UTC day of the click. A row always counts at least one click.
+ */
+export const outboundClickDaily = sqliteTable(
+  'outbound_click_daily',
+  {
+    day: text('day').notNull(),
+    /** `product`, `vendor` or `pair`: the kind of page the click came from. */
+    sourceEntityType: text('source_entity_type').notNull().$type<OutboundClickSourceType>(),
+    /** The event's `source_entity_id`, lowercased: a uuid, or a canonical pair key `a:b`. */
+    sourceKey: text('source_key').notNull(),
+    /** The event's `owner_vendor_id`, lowercased, or '' when the owner was unknown. */
+    ownerKey: text('owner_key').notNull(),
+    linkOrigin: text('link_origin').notNull().$type<OutboundClickOrigin>(),
+    linkPurpose: text('link_purpose').notNull().$type<OutboundClickPurpose>(),
+    /** The source product page, when it still exists. */
+    productId: text('product_id').references(() => products.id, { onDelete: 'set null' }),
+    /** The source vendor profile page, when it still exists. */
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    /** The source pair page's endpoints, canonical order, each when it still exists. */
+    pairProductAId: text('pair_product_a_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    pairProductBId: text('pair_product_b_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    /** The vendor whose site the link leads to, when known and it still exists. */
+    ownerVendorId: text('owner_vendor_id').references(() => vendors.id, {
+      onDelete: 'set null',
+    }),
+    clicks: integer('clicks').notNull(),
+    pulledAt: text('pulled_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.day, t.sourceEntityType, t.sourceKey, t.ownerKey, t.linkOrigin, t.linkPurpose],
+    }),
+    // The per-vendor read, one seek per entity, like `search_console_daily`'s indexes.
+    index('outbound_click_daily_product_idx')
+      .on(t.productId, t.day)
+      .where(sql`"product_id" IS NOT NULL`),
+    index('outbound_click_daily_vendor_idx')
+      .on(t.vendorId, t.day)
+      .where(sql`"vendor_id" IS NOT NULL`),
+    index('outbound_click_daily_pair_a_idx')
+      .on(t.pairProductAId, t.day)
+      .where(sql`"pair_product_a_id" IS NOT NULL`),
+    index('outbound_click_daily_pair_b_idx')
+      .on(t.pairProductBId, t.day)
+      .where(sql`"pair_product_b_id" IS NOT NULL`),
+  ],
+);
+
+/**
+ * The day ledger: one row per UTC day whose totals are stored. A day with no row is
+ * unavailable, never zero (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7). A row with
+ * `rows = 0` is a real zero. Written as the last statement of the day's last batch,
+ * after the first batch deleted the day's old rows and old ledger row
+ * (`lib/outbound-clicks.ts`), so a write that stopped part-way reads as a gap.
+ */
+export const outboundClickPulls = sqliteTable('outbound_click_pulls', {
+  day: text('day').primaryKey(),
+  /** `outbound_click_daily` rows stored for the day. 0 is a real answer. */
+  rows: integer('rows').notNull(),
+  /** Sum of the day's `clicks`. */
+  clicks: integer('clicks').notNull(),
+  /** The day's events with no usable ownership properties: counted, never attributed. */
+  unattributed: integer('unattributed').notNull(),
+  /** Clicks in rows dropped at write time: a source page or owner id the catalog does
+   *  not hold (a forged or stale id). Never stored as rows. */
+  unresolved: integer('unresolved').notNull().default(0),
+  /** True when the runner cut the day at the row cap or PostHog's row limit, folding the
+   *  rest into `unattributed` (a flood of forged ids, most likely). */
+  truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
+  pulledAt: text('pulled_at').notNull(),
+  source: text('source').notNull().$type<OutboundClickPullSource>(),
+});
 
 // ===========================================================================
 // Plan-change ranking evidence (AECI-1621, ADR 0056, DATABASE_SCHEMA.md §9.16)

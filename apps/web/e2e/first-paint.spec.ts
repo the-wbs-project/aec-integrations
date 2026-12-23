@@ -16,13 +16,15 @@
  * spec guards both. The first test parses the inlined CSS the way the browser
  * does. The next renders the server HTML with scripts off, once with the full
  * stylesheet blocked and once with it loaded. Every element must paint the same
- * in both. Content that only appears after hydration is out of scope here: its
- * rules are never in the critical CSS. Rule for authors: `ANGULAR_STYLE_GUIDE.md`
- * "First paint and critical CSS".
+ * in both. Content that only appears after hydration is out of scope there: its
+ * rules reach the critical CSS only through a hidden server-rendered placeholder.
+ * The consent banner has one (AECI-2005), and its own test below checks it with
+ * scripts on. Rule for authors: `ANGULAR_STYLE_GUIDE.md` "First paint and critical CSS".
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
 import { type Browser, type Page } from '@playwright/test';
+import { waitForHydrationSettle } from './console-capture';
 import { expect, test } from './fixtures';
 
 const STYLESHEET = /\/styles-[^/]+\.css(?:\?|$)/;
@@ -109,7 +111,7 @@ test.describe('the inlined critical CSS (AECI-1854)', () => {
  * transform, background, colour and corner radius, and a screenshot of the first
  * screen must match, up to raster noise (see RASTER_NOISE_PIXELS), whether or not
  * the full stylesheet has loaded. Content that renders only after hydration (the
- * consent banner) is not in this DOM: its rules come from the full stylesheet alone.
+ * consent banner) is not in this DOM. The banner's own test follows this one.
  *
  * Each run first proves its stylesheet state. Without that check a renamed
  * stylesheet would slip past the block, and the test would compare a loaded page
@@ -346,6 +348,114 @@ test.describe('the whole server-rendered page paints the same before the stylesh
 });
 
 /**
+ * AECI-2005. The consent banner renders only after hydration, so the critical CSS keeps
+ * its rules only because a hidden placeholder with the same classes is in the server
+ * HTML. Scripts on, no consent decision, once with `styles-*.css` blocked and once
+ * loaded: the banner must paint the same. Without the placeholder the blocked run draws
+ * it as plain text in the page flow, not as a card fixed to the bottom.
+ */
+async function bannerPaint(
+  browser: Browser,
+  width: number,
+  stylesheet: 'blocked' | 'loaded',
+): Promise<string[]> {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const page = await context.newPage();
+  if (stylesheet === 'blocked') await page.route(STYLESHEET, (route) => route.abort());
+  await page.goto('/', { waitUntil: 'load' });
+  const region = page.getByRole('region', { name: 'Analytics consent' });
+  await expect(region).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const paint = await region.evaluate((root) =>
+    [root, ...Array.from(root.querySelectorAll('*'))].map((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return [
+        el.tagName.toLowerCase(),
+        [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join(','),
+        s.position,
+        s.display,
+        s.backgroundColor,
+        s.color,
+        s.borderTopLeftRadius,
+        s.borderTopColor,
+        s.boxShadow,
+      ].join(' | ');
+    }),
+  );
+  await context.close();
+  return paint;
+}
+
+test.describe('the consent banner paints the same before the stylesheet (AECI-2005)', () => {
+  for (const width of [1440, 390]) {
+    test(`at ${width}px`, async ({ browser }) => {
+      const blocked = await bannerPaint(browser, width, 'blocked');
+      const loaded = await bannerPaint(browser, width, 'loaded');
+      expect(blocked[0], 'the banner region is fixed to the viewport').toContain('| fixed |');
+      expect(blocked).toEqual(loaded);
+    });
+  }
+});
+
+/**
+ * AECI-2005 review. While the banner shows it sets `data-consent-reserve` on `<html>`,
+ * and two unlayered rules keyed on it keep a focused control clear of the banner
+ * (AECI-1818, WCAG 2.4.11). No server HTML carries that attribute, so the critical-CSS
+ * inliner would drop them: they live in a `<style>` at the end of `src/index.html`'s body.
+ * This repeats the 320px Tab walk from `accessibility.spec.ts` with `styles-*.css` blocked.
+ */
+test.describe('the consent banner never hides focus before the stylesheet (AECI-2005)', () => {
+  test('the server HTML carries the focus-spacing rules', async ({ request }) => {
+    const html = await (await request.get('/')).text();
+    const body = html.slice(html.indexOf('<body'));
+    expect(body, 'the scroll-margin reserve rule').toMatch(
+      /html\[data-consent-reserve\]\s*:is\([^{]*\{[^}]*scroll-margin-bottom/,
+    );
+    expect(body, 'the page-toc release rule').toMatch(
+      /html\[data-consent-reserve\]\s+aec-page-toc\s*\{[^}]*position:\s*static/,
+    );
+  });
+
+  test('a Tab never leaves the focused control under the banner at 320px', async ({ page }) => {
+    await page.route(STYLESHEET, (route) => route.abort());
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/products/fixture-procore');
+    const banner = page.getByRole('region', { name: 'Analytics consent' });
+    await expect(banner).toBeVisible();
+    await waitForHydrationSettle(page);
+    // An aborted sheet stays in `document.styleSheets`, but its rules throw.
+    const applied = await page.evaluate(() =>
+      Array.from(document.styleSheets).some((s) => {
+        if (!/styles-[^/]+\.css/.test(s.href ?? '') || s.media.mediaText === 'print') return false;
+        try {
+          return s.cssRules.length > 0;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    expect(applied, 'the full stylesheet never applied').toBe(false);
+
+    const hidden: string[] = [];
+    for (let i = 0; i < 45; i++) {
+      await page.keyboard.press('Tab');
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const card = document.querySelector('[aria-label="Analytics consent"] .aec-popover');
+        if (!el || !card || card.contains(el) || el === document.body) return null;
+        const r = el.getBoundingClientRect();
+        const b = card.getBoundingClientRect();
+        const under = r.top >= b.top && r.bottom <= b.bottom + 1;
+        return under ? (el.innerText || el.getAttribute('aria-label') || el.tagName).trim() : null;
+      });
+      if (covered) hidden.push(covered);
+    }
+    expect(hidden, 'focused controls fully hidden under the consent banner').toEqual([]);
+  });
+});
+
+/**
  * The two shifts PR #1328 left open, with scripts on and the full stylesheet held
  * back 1.5s, cold, so hydration and the data run while the page has only the
  * inlined CSS. The home "Most viewed" row was a data shift: it filled in after
@@ -460,6 +570,168 @@ test.describe('the header does not move while the page streams in (AECI-2006)', 
       );
       expect(shifts, 'layout shifts that moved a header node').toEqual([]);
       await context.close();
+    });
+  }
+});
+
+/**
+ * AECI-2511. A slow connection paints the server HTML in parts. Where the stream
+ * breaks depends on how the gzip stream splits, so the AECI-2006 test above only
+ * catches a break between the nav and the account block when the byte counts
+ * line up. This test makes the break itself: it serves `/` cut off just after
+ * the inline nav, and again just inside the account block, and the row must lay
+ * out as it does with the whole page. Scripts are off and the full stylesheet is
+ * blocked in every run, so only the cut differs: the critical CSS is what a slow
+ * visitor paints with.
+ */
+const HEADER_ROW_PARTS = {
+  wordmark: 'aec-site-header aec-brand-logo',
+  search: 'aec-site-header aec-search-autocomplete',
+  nav: 'aec-site-header nav[aria-label="Primary"]',
+} as const;
+
+async function headerRow(
+  browser: Browser,
+  baseURL: string,
+  width: number,
+  body: string,
+): Promise<Record<string, string>> {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    javaScriptEnabled: false,
+  });
+  const page = await context.newPage();
+  await page.route(STYLESHEET, (route) => route.abort());
+  // A cut page is too short to scroll, and a classic scrollbar narrows the row by
+  // 15px. Every run is served the same way and keeps a scrollbar, so only the cut
+  // differs. The style goes into the HTML because scripts are off.
+  const served = body.replace('<head>', '<head><style>html { overflow-y: scroll; }</style>');
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: served }),
+  );
+  await page.goto(`${baseURL}/`, { waitUntil: 'load' });
+  await page.evaluate(() => document.fonts.ready);
+  const boxes: Record<string, string> = {};
+  for (const [name, selector] of Object.entries(HEADER_ROW_PARTS)) {
+    const box = await page.locator(selector).first().boundingBox();
+    boxes[name] = box
+      ? [box.x, box.y, box.width, box.height].map((n) => Math.round(n)).join(',')
+      : 'missing';
+  }
+  await context.close();
+  return boxes;
+}
+
+test.describe('the header row lays out the same before the account block arrives (AECI-2511)', () => {
+  for (const width of [1440, 1280, 1024]) {
+    test(`/ at ${width}px`, async ({ browser, baseURL, request }) => {
+      const html = await (await request.get('/')).text();
+      expect(html, 'the server HTML has a bare head tag').toContain('<head>');
+      const navAt = html.indexOf('aria-label="Primary"');
+      expect(navAt, 'the server HTML has the inline nav').toBeGreaterThan(0);
+      const afterNav = html.indexOf('</nav>', navAt) + '</nav>'.length;
+      const accountOpen = html.indexOf('<div', afterNav);
+      const accountTag = html.slice(accountOpen, html.indexOf('>', accountOpen) + 1);
+      expect(accountTag, 'the account block follows the nav').toContain('md:flex');
+      const insideAccount = accountOpen + accountTag.length;
+
+      const whole = await headerRow(browser, baseURL!, width, html);
+      expect(whole['nav'], 'the inline nav renders').not.toBe('missing');
+      const cutAfterNav = await headerRow(browser, baseURL!, width, html.slice(0, afterNav));
+      const cutInsideAccount = await headerRow(
+        browser,
+        baseURL!,
+        width,
+        html.slice(0, insideAccount),
+      );
+      expect(cutAfterNav, 'the row, cut after the nav').toEqual(whole);
+      expect(cutInsideAccount, 'the row, cut inside the account block').toEqual(whole);
+    });
+  }
+});
+
+/**
+ * AECI-2442. At `lg` the home pair finder card is centred against the left column.
+ * On a slow connection the browser painted it from part of its HTML, 242px tall,
+ * and it then grew and re-centred 113px upward (0.0175 at 1280px). Its height now
+ * has a floor equal to its final height. This test serves `/` cut off just after
+ * the card's title and again just after its first field, and the card must sit
+ * where it does with the whole page. Scripts are off and the full stylesheet is
+ * blocked, as in the AECI-2511 test above. The column is a fixed 416px at every
+ * `lg` width, so the floor holds at each width here. The test also checks that the
+ * floor adds no empty space under the button, so it is not a visible change.
+ */
+async function heroCard(
+  browser: Browser,
+  baseURL: string,
+  width: number,
+  body: string,
+): Promise<{ card: string; spaceUnderButton: number | null }> {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    javaScriptEnabled: false,
+  });
+  const page = await context.newPage();
+  await page.route(STYLESHEET, (route) => route.abort());
+  const served = body.replace('<head>', '<head><style>html { overflow-y: scroll; }</style>');
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: served }),
+  );
+  await page.goto(`${baseURL}/`, { waitUntil: 'load' });
+  await page.evaluate(() => document.fonts.ready);
+  const measured = await page.evaluate(() => {
+    const title = document.getElementById('hero-pair-title');
+    const card = title?.parentElement;
+    if (!card) return null;
+    const box = card.getBoundingClientRect();
+    const button = card.querySelector('button[type="submit"]');
+    let spaceUnderButton: number | null = null;
+    if (button) {
+      const style = getComputedStyle(card);
+      const inner =
+        box.bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth);
+      spaceUnderButton = Math.round((inner - button.getBoundingClientRect().bottom) * 10) / 10;
+    }
+    return {
+      card: [box.x, box.y, box.width, box.height].map((n) => Math.round(n)).join(','),
+      spaceUnderButton,
+    };
+  });
+  await context.close();
+  return measured ?? { card: 'missing', spaceUnderButton: null };
+}
+
+test.describe('the home pair finder card holds its place while its HTML streams (AECI-2442)', () => {
+  for (const width of [1440, 1280, 1024]) {
+    test(`/ at ${width}px`, async ({ browser, baseURL, request }) => {
+      const html = await (await request.get('/')).text();
+      expect(html, 'the server HTML has a bare head tag').toContain('<head>');
+      const titleAt = html.indexOf('id="hero-pair-title"');
+      expect(titleAt, 'the server HTML has the pair finder title').toBeGreaterThan(0);
+      const afterTitle = html.indexOf('</h2>', titleAt) + '</h2>'.length;
+      const firstFieldAt = html.indexOf('<aec-search-autocomplete', afterTitle);
+      const afterFirstField =
+        html.indexOf('</aec-search-autocomplete>', firstFieldAt) +
+        '</aec-search-autocomplete>'.length;
+      expect(firstFieldAt, 'the pair finder has its first field').toBeGreaterThan(afterTitle);
+
+      const whole = await heroCard(browser, baseURL!, width, html);
+      expect(whole.card, 'the pair finder card renders').not.toBe('missing');
+      expect(whole.spaceUnderButton, 'the floor adds no space under the button').not.toBeNull();
+      expect(Math.abs(whole.spaceUnderButton!), 'space under the button, px').toBeLessThan(1);
+      const cutAfterTitle = await heroCard(browser, baseURL!, width, html.slice(0, afterTitle));
+      const cutAfterField = await heroCard(
+        browser,
+        baseURL!,
+        width,
+        html.slice(0, afterFirstField),
+      );
+      expect(cutAfterTitle.card, 'the card, cut after its title').toBe(whole.card);
+      expect(cutAfterField.card, 'the card, cut after its first field').toBe(whole.card);
     });
   }
 });

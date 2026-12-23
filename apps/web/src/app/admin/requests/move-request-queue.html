@@ -27,13 +27,20 @@
     Loading move requests…
   </p>
   } @else if (loadFailed()) {
-  <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
-    <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
-    {{ ' ' }}
-    <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)">
+      <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="load()"
+      i18n="@@admin.requests.retry"
+    >
       Try again
     </button>
-  </p>
+  </div>
   } @else if (rows().length === 0) {
   <p [class]="t.empty" class="mt-6" i18n="@@admin.moveRequests.empty">
     No move requests match this filter.
@@ -190,47 +197,13 @@
                     {{ outcomeLine(r) }}
                   </p>
                   } @else {
+                  <!-- AECI-2483: each opener opens the section's dialog below. -->
                   <aec-request-decision
                     [idBase]="'move-request-' + r.id"
                     [describedBy]="'move-request-' + r.id"
                     [options]="decisionOptions().get(r.id) ?? []"
-                    [reasonHint]="reasonHint"
-                    [reasonMaxLength]="reasonMaxLength"
-                    [busy]="pendingId() === r.id"
-                    [error]="errorFor(r.id)"
-                    [held]="openId() === null || openId() === r.id"
-                    (opened)="onOpened(r.id)"
-                    (cancelled)="onClosed()"
-                    (confirmed)="decide(r, $event)"
-                  >
-                    <!-- The internal note, projected into both panels. No vendor sees it. -->
-                    @if (openId() === r.id) {
-                    <label
-                      [for]="'move-request-' + r.id + '-internal-note'"
-                      [class]="labelClass"
-                      i18n="@@admin.moveRequests.internalNote.label"
-                      >Internal note (optional)</label
-                    >
-                    <textarea
-                      [id]="'move-request-' + r.id + '-internal-note'"
-                      rows="2"
-                      [attr.maxlength]="reasonMaxLength"
-                      [value]="internalNote()"
-                      (input)="onNote($event)"
-                      [attr.aria-describedby]="'move-request-' + r.id + '-internal-note-hint'"
-                      [class]="inputClass"
-                      class="min-h-16 resize-y py-3"
-                      data-testid="move-request-internal-note"
-                    ></textarea>
-                    <p
-                      [id]="'move-request-' + r.id + '-internal-note-hint'"
-                      [class]="hintClass"
-                      i18n="@@admin.moveRequests.internalNote.hint"
-                    >
-                      Only AECi sees this. It is kept in the audit log.
-                    </p>
-                    }
-                  </aec-request-decision>
+                    (opened)="openDecision(r.id, $event)"
+                  />
                   }
                 </div>
               </div>
@@ -242,4 +215,97 @@
     </table>
   </div>
   }
+
+  <!-- AECI-2483: the section's one decision dialog, outside the rows, so the decided
+       row's re-render or a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogOption()?.formLabel ?? ''"
+    [description]="dialogOption()?.summary ?? null"
+    [busy]="pendingId() !== null"
+    [wide]="true"
+    testId="request-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogRow(); as r) { @if (dialogOption(); as option) {
+      <aec-request-decision-panel
+        [idBase]="'move-request-' + r.id"
+        [option]="option"
+        [reasonHint]="reasonHint"
+        [reasonMaxLength]="reasonMaxLength"
+        [busy]="pendingId() === r.id"
+        [error]="formError()"
+        (cancelled)="dlg.close()"
+        (confirmed)="decide(r, $event)"
+      >
+        <!-- AECI-2481: the name, on "Move it" only. A locked name is read-only. -->
+        @if (option.key === 'move') { @if (r.name_locked) {
+        <div data-testid="move-request-name-locked">
+          <p [class]="labelClass" i18n="@@admin.moveRequests.name.label">Integration name</p>
+          <p class="mt-1 text-t-14 font-semibold text-(--text-primary)">{{ r.integration_name }}</p>
+          <p [class]="hintClass" class="mt-1" i18n="@@admin.moveRequests.name.locked">
+            AEC Integrations locked this name with a field correction, so the move keeps it. Lift
+            the lock on the integration to rename it.
+          </p>
+        </div>
+        } @else {
+        <div class="grid gap-2">
+          <label
+            [for]="'move-request-' + r.id + '-name'"
+            [class]="labelClass"
+            i18n="@@admin.moveRequests.name.label"
+            >Integration name</label
+          >
+          <input
+            [id]="'move-request-' + r.id + '-name'"
+            type="text"
+            autocomplete="off"
+            [attr.maxlength]="nameMax"
+            [value]="nameDraft()"
+            (input)="onName($event)"
+            [attr.aria-describedby]="'move-request-' + r.id + '-name-hint'"
+            [class]="inputClass"
+            data-testid="move-request-name"
+          />
+          <p
+            [id]="'move-request-' + r.id + '-name-hint'"
+            [class]="hintClass"
+            data-testid="move-request-name-hint"
+          >
+            {{ nameHint(r) }}
+          </p>
+        </div>
+        } }
+        <!-- The internal note, in both decisions. No vendor sees it. -->
+        <div class="grid gap-2">
+          <label
+            [for]="'move-request-' + r.id + '-internal-note'"
+            [class]="labelClass"
+            i18n="@@admin.moveRequests.internalNote.label"
+            >Internal note (optional)</label
+          >
+          <textarea
+            [id]="'move-request-' + r.id + '-internal-note'"
+            rows="2"
+            [attr.maxlength]="reasonMaxLength"
+            [value]="internalNote()"
+            (input)="onNote($event)"
+            [attr.aria-describedby]="'move-request-' + r.id + '-internal-note-hint'"
+            [class]="inputClass"
+            class="min-h-16 resize-y py-3"
+            data-testid="move-request-internal-note"
+          ></textarea>
+          <p
+            [id]="'move-request-' + r.id + '-internal-note-hint'"
+            [class]="hintClass"
+            i18n="@@admin.moveRequests.internalNote.hint"
+          >
+            Only AECi sees this. It is kept in the audit log.
+          </p>
+        </div>
+      </aec-request-decision-panel>
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

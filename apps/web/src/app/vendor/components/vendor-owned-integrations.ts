@@ -17,6 +17,7 @@ import { isSyncService, type OwnedIntegration } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
 import { AecCard } from '../../shared/card/card';
+import { AecIcon } from '../../shared/icon/icon';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
@@ -26,7 +27,7 @@ import { VENDOR_EDIT_FORM_START_OPEN } from './vendor-integration-edit-form';
 import { VendorDocsLink } from './vendor-docs-link';
 import { claimErrorMessage } from './vendor-integration-ownership-labels';
 import { VendorNotOurs, selfDisclaimOn, selfDisclaimStands } from './vendor-not-ours';
-import { VendorOwnedRetire } from './vendor-owned-retire';
+import { VENDOR_RETIRE_CONFIRM_START_OPEN, VendorOwnedRetire } from './vendor-owned-retire';
 import { VendorOwnedFlows } from './vendor-owned-flows';
 import {
   ownedRowClaimedAnnouncement,
@@ -112,6 +113,7 @@ export function ownedRowsInScope(
   imports: [
     AecButton,
     AecCard,
+    AecIcon,
     RouterLink,
     VendorDocsLink,
     VendorIntegrationEditForm,
@@ -162,14 +164,62 @@ export function ownedRowsInScope(
         <!-- AECI-1811: one card, the rows divided by hairlines. -->
         <ul aecCard class="m-0 list-none divide-y divide-(--border-default) p-0">
           @for (row of rows(); track row.id) {
-            <li class="p-6" [attr.data-owned-row]="row.id">
-              <div>
-                <h3 class="m-0">{{ title(row) }}</h3>
-                <p class="mt-1 text-sm text-(--text-secondary)" data-testid="owned-route">
-                  {{ route(row) }}
-                </p>
+            <li [attr.data-owned-row]="row.id">
+              <!-- Collapsed by default: the header names the row and says its state; the
+                   actions, flows and retire open under it. The panel stays in the DOM. The
+                   chevron is the disclosure button; its after: overlay stretches the click
+                   target over the whole header, status line included. The header shades on
+                   hover so the row reads as clickable, and stays shaded with a hairline
+                   under it while open so it reads as the header of the panel below. -->
+              <div [class]="headerClass(row)" data-testid="owned-row-header">
+                <div class="min-w-0 flex-1">
+                  <h3 class="m-0" [id]="formPrefix(row) + '-title'">
+                    <span class="block text-t-20 leading-tight break-words">{{ title(row) }}</span>
+                  </h3>
+                  <p class="mt-1 text-sm text-(--text-secondary)" data-testid="owned-route">
+                    {{ route(row) }}
+                  </p>
+                  <p
+                    #status
+                    tabindex="-1"
+                    [attr.data-status-for]="row.id"
+                    class="mt-2 mb-0 max-w-prose text-sm text-(--text-primary) focus:outline-none"
+                    data-testid="owned-status"
+                  >
+                    {{ statusLine(row) }}
+                  </p>
+                </div>
+                <button
+                  aecButton
+                  variant="ghost"
+                  iconOnly
+                  stretched
+                  type="button"
+                  [attr.aria-expanded]="isOpen(row)"
+                  [attr.aria-controls]="formPrefix(row) + '-panel'"
+                  [attr.aria-labelledby]="formPrefix(row) + '-title'"
+                  (click)="toggleRow(row)"
+                  [attr.data-toggle-for]="row.id"
+                  data-testid="owned-row-toggle"
+                  class="text-(--text-secondary)"
+                >
+                  <!-- aec-icon's host is display: contents, so the turn goes on a wrapper. -->
+                  <span
+                    [class]="'inline-flex transition-transform duration-base ease-standard motion-reduce:transition-none'"
+                    [class.rotate-180]="isOpen(row)"
+                    ><aec-icon name="chevron-down" decorative
+                  /></span>
+                </button>
+              </div>
+              <div
+                [id]="formPrefix(row) + '-panel'"
+                role="region"
+                [attr.aria-label]="title(row)"
+                [hidden]="!isOpen(row)"
+                class="px-6 pt-4 pb-6"
+              >
                 <!-- AECI-2045: each owned row has its own page. -->
-                <p class="mt-2">
+                <p class="m-0">
                   <a
                     [routerLink]="detailLink(row)"
                     [attr.aria-label]="detailAria(row)"
@@ -178,17 +228,6 @@ export function ownedRowsInScope(
                     i18n="@@vendor.ownedIntegrations.openDetails"
                     >Open details</a
                   >
-                </p>
-              </div>
-              <div class="mt-4">
-                <p
-                  #status
-                  tabindex="-1"
-                  [attr.data-status-for]="row.id"
-                  class="max-w-prose text-sm text-(--text-primary) focus:outline-none"
-                  data-testid="owned-status"
-                >
-                  {{ statusLine(row) }}
                 </p>
                 @switch (stateOf(row)) {
                   @case ('claimed') {
@@ -329,6 +368,40 @@ export class VendorOwnedIntegrations {
   protected readonly editingId = signal<string | null>(
     inject(VENDOR_EDIT_FORM_START_OPEN, { optional: true }) ?? null,
   );
+
+  /** The rows the vendor has opened. Every row starts collapsed, except one the
+   *  preview's `?edit=` or `?retire=` opens, so the detector can read the form or the
+   *  confirmation inside it. The list otherwise reads as a list of names first. */
+  private readonly openIds = signal<ReadonlySet<string>>(
+    new Set(
+      [this.editingId(), inject(VENDOR_RETIRE_CONFIRM_START_OPEN, { optional: true })].filter(
+        (id): id is string => typeof id === 'string' && id !== '',
+      ),
+    ),
+  );
+
+  protected isOpen(row: OwnedIntegration): boolean {
+    return this.openIds().has(row.id);
+  }
+
+  /** The row header: a hover fill on every row, so the whole header reads as the
+   *  click target; while open, a held fill and a hairline, so it reads as the header
+   *  of the panel under it. The first row rounds its top to the card's corner. */
+  protected headerClass(row: OwnedIntegration): string {
+    const base =
+      'relative flex cursor-pointer items-start gap-4 px-6 py-4 transition-colors [li:first-child>&]:rounded-t-card';
+    return this.isOpen(row)
+      ? `${base} border-b border-(--border-default) bg-(--surface-sunken-hover)`
+      : `${base} hover:bg-(--surface-sunken) [li:last-child>&]:rounded-b-card`;
+  }
+
+  protected toggleRow(row: OwnedIntegration): void {
+    this.openIds.update((open) => {
+      const next = new Set(open);
+      if (!next.delete(row.id)) next.add(row.id);
+      return next;
+    });
+  }
 
   protected readonly claimingId = signal<string | null>(null);
   protected readonly notice = signal<{ id: string; message: string } | null>(null);

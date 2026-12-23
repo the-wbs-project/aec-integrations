@@ -1279,6 +1279,14 @@ button.aec-chip:focus-visible {
   border-color: transparent;
 }
 
+/* An interactive card draws its ring for its stretched title link (`has-focus-visible`).
+   The My stack match list inside a browse card is a control of its own: its "Details"
+   button and its expanded list each draw their own ring. While focus is in there the
+   card draws none, so the reader sees one ring, not two (AECI-2476). */
+.aec-card:has(aec-stack-match-list :focus-visible) {
+  outline-style: none;
+}
+
 .aec-card-stripe {
   position: relative;
   overflow: hidden;
@@ -1571,7 +1579,7 @@ textarea:-webkit-autofill:focus {
    so a caller's utility (`max-sm:rounded-none`, `p-6`) overrides them.
    `.aec-dialog` is a modal panel and `.aec-drawer` a drawer: 24px radius, white
    fill, `--shadow-modal`. `.aec-popover` is a menu pane, listbox, autocomplete
-   panel, info hint or tooltip body: 12px radius, white fill, `--shadow-menu`.
+   panel, info pop-out or tooltip body: 12px radius, white fill, `--shadow-menu`.
    Layout (width, padding, height, position) stays with the caller. Z-index stays
    with the CDK overlay container.
    EDGE: a real 1px hairline. The colour is the `@layer base` border default
@@ -2534,14 +2542,11 @@ aec-section-nav
    the banner cannot hide their focus. There the margin only hurt: the menu's last control
    asked for more scroll than its panel had, and the browser took the rest from the page the
    menu had locked (`overflow: hidden` still scrolls by script), moving it by about 120px at
-   844 by 390. `e2e/nav-menu.spec.ts` "landscape phone" guards that. */
-html[data-consent-reserve]
-  :is(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]):not(
-    [aria-modal='true'] *,
-    .cdk-overlay-container *
-  ) {
-  scroll-margin-bottom: calc(var(--aec-consent-reserve) + 0.5rem);
-}
+   844 by 390. `e2e/nav-menu.spec.ts` "landscape phone" guards that.
+   The rule itself is in `src/index.html`, not here (AECI-2005). The banner can show before
+   this stylesheet loads, and the critical-CSS inliner keeps only rules that match the
+   server HTML, which never carries `data-consent-reserve`. A `<style>` in the page's own
+   HTML applies on every page from the first paint. */
 
 /* The product page's metadata aside (`DetailLayout`, `.aec-detail-aside`) sticks 2rem under
    the bar from `lg`. A sticky box taller than the space below the bar has its foot cut off
@@ -2567,15 +2572,10 @@ html[data-consent-reserve]
    window, so then the list sticks only from 54rem (864px). Below that it scrolls with the
    page. `e2e/legal.spec.ts` tabs to the last link at 1024 by 600 and by 768 with the
    banner, and checks the threshold still holds for the tallest list. Unlayered, so it
-   beats the `lg:sticky` utility. */
+   beats the `lg:sticky` utility. The 54rem rule, keyed on `data-consent-reserve`, is in
+   `src/index.html` with the banner's scroll-margin rule, for the same reason. */
 @media (min-width: 64rem) and (max-height: 45.99rem) {
   aec-page-toc {
-    position: static;
-  }
-}
-
-@media (min-width: 64rem) and (max-height: 53.99rem) {
-  html[data-consent-reserve] aec-page-toc {
     position: static;
   }
 }
@@ -2702,10 +2702,15 @@ html[data-consent-reserve]
 }
 
 /* The in-text link recipe (DESIGN.md "The Link Treatment Rule"): the base
-   layer's Forest and hover colours, a permanent underline at a 2px offset. */
+   layer's Forest and hover colours, a permanent underline at a 2px offset.
+   A link whose text is an address has no space to wrap at, so it may break
+   anywhere rather than push the page sideways at 320px with text spacing on
+   (AECI-1819, WCAG 1.4.10 and 1.4.12; `/legal/privacy` had a 22px overflow). It
+   only breaks when the line would otherwise overflow. */
 .aec-prose a {
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .aec-prose strong {

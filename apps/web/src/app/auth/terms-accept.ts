@@ -95,7 +95,7 @@ const LINK_CLASS =
       class="mx-auto w-full max-w-md px-6 py-16 text-(--text-primary) md:py-24"
       aria-labelledby="terms-accept-title"
     >
-      <div aecCard phoneFlush class="p-6 sm:p-8">
+      <div aecCard phoneFlush [class]="'p-6 sm:p-8'">
         <!-- The login page's centred header, so the two screens of one flow match. The mark
            is decorative: the heading names the page. -->
         <div class="text-center">
@@ -220,7 +220,7 @@ const LINK_CLASS =
               type="submit"
               [disabled]="!hydrated() || saving()"
               data-testid="terms-accept-continue"
-              class="w-full"
+              [class]="'w-full'"
             >
               @if (saving()) {
                 <span i18n="@@auth.terms.saving">Saving…</span>

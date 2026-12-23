@@ -107,7 +107,7 @@ import { ProductIntegrationCard } from './product-integration-card';
           aecButton
           variant="secondary"
           type="button"
-          class="max-sm:w-full"
+          [class]="'max-sm:w-full'"
           [attr.aria-expanded]="open()"
           [attr.aria-controls]="listId()"
           (click)="toggle(toggleButton)"

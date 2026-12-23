@@ -21,6 +21,8 @@ import {
   claimOwnerAnswers,
   claims,
   connectorEvidencedPairs,
+  fieldHides,
+  fieldOverrides,
   integrationEndpointMoves,
   integrationFieldChallenges,
   integrations,
@@ -784,6 +786,143 @@ describe('claim and move', () => {
       .from(auditLog)
       .where(eq(auditLog.action, 'integration.claimed'));
     expect(claimed).toHaveLength(1);
+  });
+});
+
+describe('rename in the move (AECI-2481)', () => {
+  const pairRow = async () =>
+    (await t.db.query.connectorEvidencedPairs.findFirst({
+      where: eq(connectorEvidencedPairs.id, E_RIVETS),
+    }))!;
+  const movedRows = () =>
+    t.db.select().from(auditLog).where(eq(auditLog.action, 'integration.endpoint_moved'));
+  const lockName = (entityType: string, entityId: string) =>
+    t.db.insert(fieldOverrides).values({
+      entityType,
+      entityId,
+      field: 'name',
+      value: 'Locked name',
+      reason: 'Corrected from the vendor page',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+
+  it('writes the new name on a pair in the move batch and records it on the audit row', async () => {
+    const res = await move(E_RIVETS, {
+      ...body(P_PPF, P_PROCORE),
+      name: '  Rivets Sync for Procore ',
+    });
+    expect(res.status).toBe(200);
+    const row = await pairRow();
+    expect(row).toMatchObject({ productAId: P_PROCORE, name: 'Rivets Sync for Procore' });
+    const moved = await movedRows();
+    expect(moved).toHaveLength(1);
+    expect(moved[0]!.metadata).toMatchObject({
+      name: { from: 'Rivets Sync for Sage', to: 'Rivets Sync for Procore' },
+    });
+    // The notices quote the new name.
+    const notices = (
+      await t.db.select().from(auditLog).where(eq(auditLog.action, NOTIFICATION_SENT_ACTION))
+    ).filter((n) => (n.metadata as { kind?: string }).kind === 'integration_move');
+    expect(notices.length).toBeGreaterThan(0);
+    for (const n of notices) {
+      expect((n.metadata as { integrationName?: string }).integrationName).toBe(
+        'Rivets Sync for Procore',
+      );
+    }
+    // The post-commit purge already covers the renamed row's pages.
+    expect(res.tags).toEqual(
+      expect.arrayContaining([
+        'pair:procore-pf__sage-300',
+        'pair:procore__sage-300',
+        'product:procore',
+        'product:sage-300',
+        'vendor:rivets',
+      ]),
+    );
+    // No field lock on a rename.
+    expect(await t.db.select().from(fieldOverrides)).toEqual([]);
+  });
+
+  it('writes the new name on a direct row', async () => {
+    await t.db
+      .update(integrations)
+      .set({ name: 'Procore Project Financials and Sage 300' })
+      .where(eq(integrations.id, I_DIRECT));
+    const res = await move(
+      I_DIRECT,
+      { ...body(P_PPF, P_PROCORE), name: 'Procore and Sage 300' },
+      as(V_PROCORE),
+    );
+    expect(res.status).toBe(200);
+    const row = await t.db.query.integrations.findFirst({ where: eq(integrations.id, I_DIRECT) });
+    expect(row).toMatchObject({ sourceProductId: P_PROCORE, name: 'Procore and Sage 300' });
+    expect((await movedRows())[0]!.metadata).toMatchObject({
+      name: { from: 'Procore Project Financials and Sage 300', to: 'Procore and Sage 300' },
+    });
+    expect(res.tags).toEqual(expect.arrayContaining(['pair:procore__sage-300']));
+  });
+
+  it('treats the current name as a no-op: the move runs and records no name', async () => {
+    const res = await move(E_RIVETS, { ...body(P_PPF, P_PROCORE), name: 'Rivets Sync for Sage' });
+    expect(res.status).toBe(200);
+    expect((await movedRows())[0]!.metadata).not.toHaveProperty('name');
+  });
+
+  it('refuses an empty name with 422 INTEGRATION_INVALID_VALUE, and moves nothing', async () => {
+    const res = await move(E_RIVETS, { ...body(P_PPF, P_PROCORE), name: '   ' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('INTEGRATION_INVALID_VALUE');
+    expect((await pairRow()).productAId).toBe(P_PPF);
+    expect(await movedRows()).toEqual([]);
+  });
+
+  it('refuses a change to a name AECi locked with 409 FIELD_LOCKED_BY_AECI', async () => {
+    await lockName('connector_evidenced_pair', E_RIVETS);
+    const res = await move(E_RIVETS, { ...body(P_PPF, P_PROCORE), name: 'Something else' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('FIELD_LOCKED_BY_AECI');
+    expect(await pairRow()).toMatchObject({ productAId: P_PPF, name: 'Rivets Sync for Sage' });
+    // The locked name resent unchanged is a no-op, so the move itself goes through.
+    const ok = await move(E_RIVETS, { ...body(P_PPF, P_PROCORE), name: 'Rivets Sync for Sage' });
+    expect(ok.status).toBe(200);
+  });
+
+  it('refuses a lock set between the read and the batch with the same 409', async () => {
+    const racing = racingFactory(t.factory, async (attempt) => {
+      if (attempt !== 1) return;
+      await lockName('connector_evidenced_pair', E_RIVETS);
+    });
+    const res = await move(
+      E_RIVETS,
+      { ...body(P_PPF, P_PROCORE), name: 'Something else' },
+      AUTH,
+      racing,
+    );
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('FIELD_LOCKED_BY_AECI');
+    expect((await pairRow()).productAId).toBe(P_PPF);
+    expect(await t.db.select().from(integrationEndpointMoves)).toEqual([]);
+  });
+
+  it('ends an AECi hide on the name, as the owner edit does', async () => {
+    await t.db.insert(fieldHides).values({
+      id: uuid(700),
+      entityType: 'connector_evidenced_pair',
+      entityId: E_RIVETS,
+      field: 'name',
+      reason: 'Trademark',
+      sourceUrl: 'https://example.test/notice',
+      receivedAt: '2026-12-01',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+    const res = await move(E_RIVETS, {
+      ...body(P_PPF, P_PROCORE),
+      name: 'Rivets Sync for Procore',
+    });
+    expect(res.status).toBe(200);
+    const hide = await t.db.query.fieldHides.findFirst({ where: eq(fieldHides.id, uuid(700)) });
+    expect(hide).toMatchObject({ clearKind: 'vendor_edit' });
+    expect(hide!.clearedAt).not.toBeNull();
   });
 });
 

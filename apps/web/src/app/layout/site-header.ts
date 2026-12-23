@@ -55,7 +55,8 @@ import { Component, computed, inject, viewChild } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 
 import { SessionStatus } from '../auth/session-status';
-import { injectSignInQueryParams } from '../auth/sign-in-link';
+import { SignInDialogTrigger } from '../auth/sign-in-dialog/sign-in-dialog-trigger';
+import { injectSignInHref } from '../auth/sign-in-link';
 import { SearchAutocomplete } from '../search/search-autocomplete';
 import type { AutocompleteSuggestion } from '../search/autocomplete-mapping';
 import { navigateToSearchQuery, navigateToSuggestion } from './search-submit';
@@ -67,6 +68,7 @@ import {
   HEADER_ITEM_WIDTH,
   HEADER_LINK,
   HEADER_LINK_ACTIVE,
+  HEADER_NAV_MIN_WIDTH,
   ON_FOREST_FOCUS_RING,
 } from './header-link-classes';
 import { NavMenu } from './nav-menu';
@@ -83,6 +85,7 @@ import { UserMenu } from './user-menu';
     BrowseMenu,
     SearchAutocomplete,
     UserMenu,
+    SignInDialogTrigger,
   ],
   // A global listener, not a field's: the shortcut works from anywhere. Document
   // listeners are never replayed, so it needs no replay guard.
@@ -94,7 +97,7 @@ import { UserMenu } from './user-menu';
          dimmer, above every fixed layer (the consent banner is z-50, the update
          banner z-60). -->
     <header
-      class="relative bg-(--accent-primary) text-(--text-on-brand)"
+      [class]="'relative bg-(--accent-primary) text-(--text-on-brand)'"
       [class.z-40]="!navMenuOpen()"
       [class.z-70]="navMenuOpen()"
     >
@@ -141,12 +144,20 @@ import { UserMenu } from './user-menu';
           aec-nav-menu's lg:hidden and the search pill's lg:block. A mismatch
           renders two Primary nav landmarks (or none), or leaves a band with no
           search.
+
+          AECI-2511: the nav keeps the account block's place at its end edge
+          (lg:me-24 xl:me-28), and the account block pulls back over it by the
+          same amount. On a slow connection the browser paints the row before
+          the account block has arrived. Without the reserve the nav painted at
+          the row's end, then moved left when the block landed: 112px at xl.
+          The reserve is the block's 80px plus the row's gap (16px at lg, 32px
+          at xl). It moves with HEADER_ITEM_WIDTH.signIn and the row's gaps.
+
+          AECI-2571: the nav also holds its own full width (HEADER_NAV_MIN_WIDTH).
+          It is end-aligned, so before this it painted with "Browse" alone and
+          grew left when the other links arrived.
         -->
-        <nav
-          class="hidden items-center gap-1 lg:ms-auto lg:flex"
-          i18n-aria-label="@@app.nav.primary.aria"
-          aria-label="Primary"
-        >
+        <nav [class]="navClass" i18n-aria-label="@@app.nav.primary.aria" aria-label="Primary">
           <aec-browse-menu />
           <a
             routerLink="/docs/trust/how-ranking-works"
@@ -167,9 +178,13 @@ import { UserMenu } from './user-menu';
         </nav>
         <!-- While the mobile menu is open this group is inert behind it. It is
              hidden with "invisible" so its space is kept and nothing shifts
-             (AECI-1775, decision C); it returns on close. -->
+             (AECI-1775, decision C); it returns on close.
+             From lg it is always Sign in's 80px, end-aligned, and its negative
+             start margin takes back the nav's reserve (AECI-2511). So the nav
+             sits in the same place before the group arrives, while it is still
+             empty, and after the account menu replaces Sign in. -->
         <div
-          class="ms-auto hidden items-center gap-3 md:flex lg:ms-0"
+          [class]="'ms-auto hidden items-center gap-3 md:flex lg:-ms-24 lg:w-[5rem] lg:shrink-0 lg:justify-end xl:-ms-28'"
           [class.invisible]="navMenuOpen()"
         >
           <!-- Auth affordance. Neutral "Sign in" is the SSR/pre-hydration
@@ -188,9 +203,10 @@ import { UserMenu } from './user-menu';
               <span aria-hidden="true" class="block h-11 w-11 shrink-0"></span>
             }
           } @else {
+            <!-- AECI-2477: opens the sign-in dialog; the href is the no-JS fallback. -->
             <a
-              routerLink="/auth/login"
-              [queryParams]="signInParams()"
+              [attr.href]="signInHref()"
+              aecSignInDialogTrigger="header"
               [class]="signInClass"
               i18n="@@app.header.signIn"
             >
@@ -207,7 +223,7 @@ import { UserMenu } from './user-menu';
         aria-hidden="true"
         data-browse-dimmer
         data-nav-scrim
-        class="fixed inset-0 bg-(--scrim)"
+        [class]="'fixed inset-0 bg-(--scrim)'"
         [class.z-30]="!navMenuOpen()"
         [class.z-65]="navMenuOpen()"
         (click)="dismissMenus()"
@@ -222,8 +238,8 @@ export class SiteHeader {
   protected readonly navMenu = viewChild(NavMenu);
   protected readonly navMenuOpen = computed(() => this.navMenu()?.expanded() ?? false);
   protected readonly session = inject(SessionStatus);
-  /** `?return=<this page>` so signing in lands back here, not on `/`. */
-  protected readonly signInParams = injectSignInQueryParams();
+  /** `/auth/login?return=<this page>` so signing in lands back here, not on `/`. */
+  protected readonly signInHref = injectSignInHref();
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
 
@@ -231,6 +247,7 @@ export class SiteHeader {
   protected readonly rowClass = `${BAND_WRAP_CLASS} flex items-center gap-3 py-2.5 md:gap-8 md:py-4 lg:gap-4 xl:gap-8`;
   /** The pill's input id, and its label's `for`. Only the input carries it. */
   protected readonly searchInputId = 'header-search';
+  protected readonly navClass = `hidden items-center gap-1 lg:ms-auto lg:me-24 lg:flex xl:me-28 ${HEADER_NAV_MIN_WIDTH}`;
   protected readonly howWeRankClass = `${HEADER_ITEM_WIDTH.howWeRank} ${HEADER_LINK}`;
   protected readonly forVendorsClass = `${HEADER_ITEM_WIDTH.forVendors} ${HEADER_LINK}`;
   protected readonly activeClass = HEADER_LINK_ACTIVE;

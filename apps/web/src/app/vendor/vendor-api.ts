@@ -92,6 +92,7 @@ import type {
   VendorProductConnectorsResponse,
   ListVendorDeliveredPairsResponse,
   VendorUpdatesResponse,
+  VendorNeedsResponse,
   VendorConnectorStubMappingEditResponse,
   UpdateConnectorStubMappingInput,
   VendorConnectorCatalogResponse,
@@ -222,6 +223,13 @@ export class VendorApi {
    *  string or `null` ("no rows of that kind"), compared as a string. */
   getUpdates(): Promise<VendorUpdatesResponse> {
     return firstValueFrom(this.http.get<VendorUpdatesResponse>('/api/vendor/updates'));
+  }
+
+  /** `GET /api/vendor/needs` (AECI-1952): one count per kind of pending work no other
+   *  portal read carries, for this seat. The Overview's list and the tab counts read it.
+   *  Owner-only kinds are `0` on a member seat. */
+  getNeeds(): Promise<VendorNeedsResponse> {
+    return firstValueFrom(this.http.get<VendorNeedsResponse>('/api/vendor/needs'));
   }
 
   /** `GET /api/vendor/seats` — the read-only seat roster. Loaded lazily after
@@ -1284,6 +1292,19 @@ export class VendorApi {
     return firstValueFrom(
       this.http.get<ProductListItem>(`/api/products/${encodeURIComponent(slug)}`),
     );
+  }
+
+  /** The platform a product is a module of, from the public `GET /api/products/:slug`
+   *  (`STAGE_1_5_SPEC.md` §14.9), or `null`. The create form's module prompt reads it
+   *  when the vendor picks the other product (AECI-2454, §4.7.5). The public read
+   *  leaves out a platform AECi hid. */
+  async getProductPlatform(slug: string): Promise<ProductListItem | null> {
+    const detail = await firstValueFrom(
+      this.http.get<{ module_of?: ProductListItem | null }>(
+        `/api/products/${encodeURIComponent(slug)}`,
+      ),
+    );
+    return detail?.module_of ?? null;
   }
 
   // ─── Product requests (AECI-1377, §4.7.6) ──────────────────────────────────

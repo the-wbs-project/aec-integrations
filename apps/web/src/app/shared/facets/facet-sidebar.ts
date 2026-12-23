@@ -11,7 +11,7 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
+import { ActivatedRoute, NavigationStart, type ParamMap, Router } from '@angular/router';
 import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
@@ -48,8 +48,9 @@ import type { RefinementItem } from './refinement-item';
  *
  * Interaction (facets in the URL, not Algolia history): **multi-select** per
  * dimension (AECI-223) — clicking a term toggles it in/out of that dimension's
- * set. The set is encoded as a **sorted** comma-separated `{kind}_id` param
- * (e.g. `category_id=a,b`): the API reads it as an `in (...)` clause (OR within
+ * set. The set is encoded as a **sorted** comma-separated list of term slugs
+ * in a `{kind}` param (e.g. `category=bim,mep`, AECI-2572: slugs, not UUIDs, so a
+ * shared link says what it filters by). The API reads it as an `in (...)` clause (OR within
  * the dimension; AND across dimensions), and the *sorted* order keeps the edge
  * cache key + SSR transfer-cache key stable regardless of click order. `page`
  * resets to 1; emptying the set drops the param.
@@ -175,10 +176,20 @@ export class FacetSidebar {
     () => this.stackFilter.request()?.facetsPath ?? PUBLIC_FACETS_PATH,
   );
 
+  /**
+   * The stack filter's revision while it is on (AECI-2476): a change of the reader's
+   * stack changes the counts with the same params. Never sent. It makes the counts read
+   * again and keys the Back restore, so counts read for an older stack never show.
+   */
+  private readonly stackRevision = computed(() => this.stackFilter.request()?.revision ?? null);
+
   /** The counts request line, `null` while there is no request. Part of the store key. */
   private readonly facetLine = computed<string | null>(() => {
     const params = this.facetParams();
-    return params === null ? null : facetRequestLine(this.facetsPath(), params);
+    if (params === null) return null;
+    const line = facetRequestLine(this.facetsPath(), params);
+    const revision = this.stackRevision();
+    return revision === null ? line : `${line}#r${revision}`;
   });
 
   // AECI-1900: on Back or Forward, the counts this panel showed when the reader
@@ -218,11 +229,14 @@ export class FacetSidebar {
 
   /**
    * Scoped facet counts from `GET /api/products/facets`. Runs during SSR
-   * (transfer-cache captured) and re-fetches only when `facetParams` changes.
+   * (transfer-cache captured) and re-fetches only when `facetParams` changes, or the
+   * stack changes while "Works with my stack" is on (`stackRevision`).
    * Asks for nothing while restored counts stand in for the request.
    */
   private readonly facets = httpResource<ProductFacetsResponse>(() => {
     const params = this.facetParams();
+    // Read so a new stack revision builds a new request, which the resource fetches.
+    this.stackRevision();
     if (params === null || this.restored() !== null) return undefined;
     return { url: this.facetsPath(), params };
   });
@@ -290,13 +304,13 @@ export class FacetSidebar {
     const qp = this.queryParamMap();
 
     const taxonomy = DIMENSIONS.filter((d) => d.kind !== locked).map((d): FacetGroup => {
-      const activeIds = parseIds(qp.get(d.param));
+      const activeSlugs = parseIds(qp.get(d.param));
       const items: RefinementItem[] = facets[d.responseKey]
         .map((term) => ({
-          value: term.id,
+          value: term.slug,
           label: term.name,
           count: term.product_count,
-          isRefined: activeIds.has(term.id),
+          isRefined: activeSlugs.has(term.slug),
         }))
         // Hide terms with no matches under the current filters (mirrors
         // Algolia's count>0 default on `/search`), but always keep the active
@@ -369,15 +383,9 @@ export class FacetSidebar {
    * True when any non-locked dimension filter, or the kind filter, is active in the
    * URL, or "Works with my stack" is on (AECI-2219).
    */
-  protected readonly hasActiveFilters = computed(() => {
-    const locked = this.lockedKind();
-    const qp = this.queryParamMap();
-    return (
-      DIMENSIONS.some((d) => d.kind !== locked && !!qp.get(d.param)) ||
-      !!qp.get(CONNECTOR_KIND_PARAM) ||
-      this.stackFilter.active()
-    );
-  });
+  protected readonly hasActiveFilters = computed(
+    () => hasListingFilters(this.queryParamMap(), this.lockedKind()) || this.stackFilter.active(),
+  );
 
   /**
    * Count of selected terms across the non-locked dimensions — shown as a badge
@@ -423,14 +431,7 @@ export class FacetSidebar {
    */
   protected clearFilters(): void {
     this.stackFilter.setEnabled(false);
-    const locked = this.lockedKind();
-    const queryParams: Record<string, string | number | null> = {
-      page: this.resetsPage() ? 1 : null,
-    };
-    for (const d of DIMENSIONS) {
-      if (d.kind !== locked) queryParams[d.param] = null;
-    }
-    queryParams[CONNECTOR_KIND_PARAM] = null;
+    const queryParams = clearedListingFilters(this.lockedKind(), this.resetsPage());
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
@@ -455,11 +456,40 @@ export class FacetSidebar {
 
 /**
  * AECI-1662 — the "Connector type" filter's URL and API param: a sorted CSV of
- * stored kinds (`integration_platform`, `sync_service`), like a `{kind}_id` list.
+ * stored kinds (`integration_platform`, `sync_service`), like a `{kind}` slug list.
  * In `LISTING_CACHE_KEY_PARAMS`, `MULTI_VALUE_CACHE_KEY_PARAMS` and both listing
  * configs' `passthroughParams`.
  */
 export const CONNECTOR_KIND_PARAM = 'connector_kind';
+
+/**
+ * True when the URL holds a filter the panel can clear: a term of a dimension the page
+ * does not lock, or a connector kind. The page's own locked term is not one. Shared
+ * with the My stack zero-results message, which tells "only the stack filter" from
+ * "other filters too" (AECI-2509, `MY_STACK_SPEC.md` §13).
+ */
+export function hasListingFilters(qp: ParamMap, lockedKind: TaxonomyKind | undefined): boolean {
+  return (
+    DIMENSIONS.some((d) => d.kind !== lockedKind && !!qp.get(d.param)) ||
+    !!qp.get(CONNECTOR_KIND_PARAM)
+  );
+}
+
+/**
+ * The query params that clear every filter in the URL but the page's locked term,
+ * for a merging navigation. Sort and view are kept. `resetsPage` as on the panel.
+ */
+export function clearedListingFilters(
+  lockedKind: TaxonomyKind | undefined,
+  resetsPage: boolean,
+): Record<string, string | number | null> {
+  const queryParams: Record<string, string | number | null> = { page: resetsPage ? 1 : null };
+  for (const d of DIMENSIONS) {
+    if (d.kind !== lockedKind) queryParams[d.param] = null;
+  }
+  queryParams[CONNECTOR_KIND_PARAM] = null;
+  return queryParams;
+}
 
 /** One checkbox group: a taxonomy dimension (`kind`) or the kind filter (`kind: null`). */
 interface FacetGroup {
@@ -469,7 +499,7 @@ interface FacetGroup {
   readonly items: RefinementItem[];
 }
 
-/** Decode a (possibly null) `{kind}_id` CSV param into its set of selected ids. */
+/** Decode a (possibly null) CSV filter param into its set of selected values. */
 function parseIds(raw: string | null): Set<string> {
   return new Set((raw ?? '').split(',').filter((id) => id.length > 0));
 }
@@ -500,6 +530,8 @@ function shallowEqualParams(
 
 /**
  * The four taxonomy dimensions, mapping kind → response key → URL/API param.
+ * The param holds term slugs (AECI-2572). An old `{kind}_id` link is answered
+ * with a 301 to this form by the SSR Worker (`legacy-filter-redirect.ts`).
  * Array order is render order: Categories → Audiences → Trades → Phases, which
  * runs widest-to-narrowest on *what the tool is* before ending on *when it is
  * used*. Trades (AECI-544) sit next to Audiences because both answer "who is
@@ -510,8 +542,8 @@ const DIMENSIONS: readonly {
   responseKey: Exclude<keyof ProductFacetsResponse, 'connector_kinds'>;
   param: string;
 }[] = [
-  { kind: 'category', responseKey: 'categories', param: 'category_id' },
-  { kind: 'audience', responseKey: 'audiences', param: 'audience_id' },
-  { kind: 'trade', responseKey: 'trades', param: 'trade_id' },
-  { kind: 'phase', responseKey: 'phases', param: 'phase_id' },
+  { kind: 'category', responseKey: 'categories', param: 'category' },
+  { kind: 'audience', responseKey: 'audiences', param: 'audience' },
+  { kind: 'trade', responseKey: 'trades', param: 'trade' },
+  { kind: 'phase', responseKey: 'phases', param: 'phase' },
 ];

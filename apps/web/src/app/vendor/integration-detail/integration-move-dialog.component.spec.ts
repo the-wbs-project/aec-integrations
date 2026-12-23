@@ -75,6 +75,8 @@ function read(
       destination_vetoed: lane === null ? null : false,
       frame_reversed: lane === null ? null : false,
       module_through: null,
+      name: null,
+      name_locked: false,
       ...status,
     },
   };
@@ -181,6 +183,133 @@ async function next(fixture: ComponentFixture<unknown>, id = 'move-continue'): P
   byTestId(id)!.click();
   await settle(fixture);
 }
+
+/** Walk a proposal to step 4, the confirm. */
+async function toConfirm(proposal: IntegrationMoveCheckResponse) {
+  const fixture = await openPrefilled(proposal);
+  api.moveIntegration.mockResolvedValue({
+    integration: {
+      id: ROW,
+      anchor: 'integration',
+      lane: 1,
+      from_product_id: B.id,
+      to_product_id: TO.id,
+      products: { a: A, b: TO },
+      frame_reversed: false,
+      claimed_now: false,
+      claimed_at: '2026-12-08T12:00:00.000Z',
+      maintained_by: 'vendor',
+      last_reviewed_at: '2026-12-08T12:00:00.000Z',
+      updated_at: '2026-12-08T12:00:00.000Z',
+      pair_path: '/products/procore/integrations/sage-intacct',
+      previous_pair_path: '/products/procore/integrations/acumatica',
+    },
+    outcome: proposal.outcome,
+  });
+  await next(fixture);
+  await next(fixture);
+  await next(fixture);
+  return fixture;
+}
+
+const nameInput = () => byTestId('move-name') as HTMLInputElement | null;
+
+async function typeName(fixture: ComponentFixture<unknown>, value: string): Promise<void> {
+  const input = nameInput()!;
+  input.value = value;
+  input.dispatchEvent(new Event('input'));
+  await settle(fixture);
+}
+
+describe('IntegrationMoveDialog: the name in the move (AECI-2481)', () => {
+  it('starts with the old product renamed to the new one, says so, and sends it', async () => {
+    const fixture = await toConfirm(read(1, null, { name: 'Procore and Acumatica sync' }));
+    expect(nameInput()?.value).toBe('Procore and Sage Intacct sync');
+    const label = dialog().querySelector(`label[for="${nameInput()!.id}"]`);
+    expect(label?.textContent?.trim()).toBe('Integration name');
+    expect(byTestId('move-name-hint')?.textContent).toContain(
+      'The name mentioned Acumatica, so we changed it to Sage Intacct.',
+    );
+    expect(nameInput()!.getAttribute('aria-describedby')).toContain('vendor-move-name-hint');
+
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration).toHaveBeenCalledWith(ROW, {
+      from_product_id: B.id,
+      to_product_id: TO.id,
+      expected_lane: 1,
+      name: 'Procore and Sage Intacct sync',
+    });
+  });
+
+  it('starts with the current name when it does not mention the old product, and sends none', async () => {
+    const fixture = await toConfirm(read(1, null, { name: 'Summit bridge' }));
+    expect(nameInput()?.value).toBe('Summit bridge');
+    expect(byTestId('move-name-hint')?.textContent).not.toContain('so we changed it');
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration.mock.calls[0]![1]).not.toHaveProperty('name');
+  });
+
+  it('sends a name the vendor typed, trimmed', async () => {
+    const fixture = await toConfirm(read(1, null, { name: 'Summit bridge' }));
+    await typeName(fixture, '  Summit bridge for Sage  ');
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration.mock.calls[0]![1]).toMatchObject({
+      name: 'Summit bridge for Sage',
+    });
+  });
+
+  it('refuses to clear a name on record, and moves nothing', async () => {
+    const fixture = await toConfirm(read(1, null, { name: 'Summit bridge' }));
+    await typeName(fixture, '   ');
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration).not.toHaveBeenCalled();
+    expect(text()).toContain("Enter a name. An integration's name cannot be left empty.");
+    expect(nameInput()!.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('shows a locked name read-only, with who set it, and never sends it', async () => {
+    const fixture = await toConfirm(
+      read(1, null, { name: 'Procore and Acumatica sync', name_locked: true }),
+    );
+    expect(nameInput()).toBeNull();
+    expect(byTestId('move-name-locked')?.textContent).toContain('Procore and Acumatica sync');
+    expect(byTestId('move-name-locked')?.textContent).toContain(
+      'AEC Integrations set this name, so the move keeps it.',
+    );
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration.mock.calls[0]![1]).not.toHaveProperty('name');
+  });
+
+  it('re-reads and shows the name read-only when AECi locked it during the save', async () => {
+    const fixture = await toConfirm(read(1, null, { name: 'Procore and Acumatica sync' }));
+    api.moveIntegration.mockReset();
+    api.moveIntegration.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          error: { code: 'FIELD_LOCKED_BY_AECI', message: 'x', details: { fields: ['name'] } },
+        },
+      }),
+    );
+    api.moveCheck.mockResolvedValue(
+      read(1, null, { name: 'Procore and Acumatica sync', name_locked: true }),
+    );
+    await next(fixture, 'move-confirm');
+    expect(byTestId('move-name-locked')).not.toBeNull();
+    expect(text()).toContain(
+      "AEC Integrations set this integration's name while you were moving it",
+    );
+  });
+
+  it('offers no name field on a request to AEC Integrations', async () => {
+    const fixture = await openPrefilled(read(4, 'not_owner', { name: 'Procore and Acumatica' }));
+    await next(fixture);
+    await next(fixture);
+    await next(fixture);
+    expect(byTestId('move-confirm')?.textContent?.trim()).toBe('Send request');
+    expect(nameInput()).toBeNull();
+  });
+});
 
 describe('IntegrationMoveDialog', () => {
   it('opens title first on step 1 of 4', async () => {

@@ -21,6 +21,10 @@ vi.mock('../lib/algolia-sync', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lib/algolia-sync')>();
   return { ...real, syncIndexTargets: vi.fn(async () => []) };
 });
+vi.mock('../posthog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../posthog')>()),
+  logBatchToPosthog: vi.fn(),
+}));
 
 import {
   auditLog,
@@ -39,6 +43,7 @@ import { syncIndexTargets, type IndexTargetIds } from '../lib/algolia-sync';
 import type { AuthzVariables } from '../lib/authz';
 import { checkVetoedAtMismatch } from '../lib/data-quality';
 import { findSyncServicePairBlock } from '../lib/integration-twins';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import {
@@ -273,6 +278,13 @@ const veto = (id: string, auth = AUTH_PROCORE, reasonCode = 'not_authorised') =>
   call(auth, `/api/vendor/integrations/${id}/veto`, 'POST', { reason_code: reasonCode });
 const withdraw = (vetoId: string, auth = AUTH_PROCORE) =>
   call(auth, `/api/vendor/vetoes/${vetoId}/withdraw`, 'POST');
+
+/** The PostHog copies of the audit rows with this action (AECI-2548). */
+const forwarded = (action: string) =>
+  vi
+    .mocked(logBatchToPosthog)
+    .mock.calls.flatMap((args) => args[3])
+    .filter((event) => event.action === action);
 const pairRow = async (id: string) =>
   (await t.db.query.connectorEvidencedPairs.findFirst({
     where: eq(connectorEvidencedPairs.id, id),
@@ -464,6 +476,30 @@ describe('withdraw and lift', () => {
     expect(row).toMatchObject({ endedHow: 'withdrawn' });
   });
 
+  it('forwards the withdraw audit row when no row is left on the pair (AECI-2548)', async () => {
+    const filed = await veto(PAIR);
+    await t.db.delete(connectorEvidencedPairs).where(eq(connectorEvidencedPairs.id, PAIR));
+    vi.mocked(logBatchToPosthog).mockClear();
+    const res = await withdraw(filed.body.veto.id);
+    expect(res.status).toBe(200);
+    expect(forwarded('integration.veto_withdrawn')).toEqual([
+      expect.objectContaining({
+        entity_id: filed.body.veto.id,
+        vendor_id: PROCORE,
+        source: 'vendor-portal',
+      }),
+    ]);
+  });
+
+  it('forwards the withdraw audit row when the pair is still there', async () => {
+    const filed = await veto(PAIR);
+    vi.mocked(logBatchToPosthog).mockClear();
+    await withdraw(filed.body.veto.id);
+    expect(forwarded('integration.veto_withdrawn')).toEqual([
+      expect.objectContaining({ vendor_id: PROCORE }),
+    ]);
+  });
+
   it('another vendor cannot withdraw it: 404', async () => {
     const filed = await veto(PAIR);
     expect((await withdraw(filed.body.veto.id, AUTH_ACUMATICA)).status).toBe(404);
@@ -506,6 +542,24 @@ describe('withdraw and lift', () => {
     });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('VETO_NOT_IN_FORCE');
+  });
+
+  it('forwards the admin lift audit row when no row is left on the pair (AECI-2559)', async () => {
+    const filed = await veto(PAIR);
+    await t.db.delete(connectorEvidencedPairs).where(eq(connectorEvidencedPairs.id, PAIR));
+    vi.mocked(logBatchToPosthog).mockClear();
+    const res = await call(AUTH_ADMIN, `/api/admin/vetoes/${filed.body.veto.id}/lift`, 'POST', {
+      end_reason: 'unauthorised_account',
+      note: 'The seat that filed it was granted in error.',
+    });
+    expect(res.status).toBe(200);
+    expect(forwarded('integration.veto_lifted')).toEqual([
+      expect.objectContaining({
+        entity_id: filed.body.veto.id,
+        vendor_id: PROCORE,
+        source: 'admin-moderation',
+      }),
+    ]);
   });
 
   it('lists the vetoes a vendor filed and the vetoes on pairs it owns', async () => {

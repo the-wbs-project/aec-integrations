@@ -1,5 +1,5 @@
 /**
- * AECI-1551 — the portal Conversations list (`STAGE_2_ATTESTATIONS_SPEC.md` §15.11):
+ * AECI-1551 — the portal Discussions list (named Conversations until AECI-1952) (`STAGE_2_ATTESTATIONS_SPEC.md` §15.11):
  * one row per thread with the other company, the data row, the last activity, open
  * or closed and the help ask; each row links to the thread's page; the status
  * filter and Previous / Next behave as on the Changes page; empty and failed states;
@@ -37,6 +37,7 @@ function item(n: number, over: Partial<VendorThreadListItem> = {}): VendorThread
     closed_reason: null,
     closed_cause: null,
     help_requested_at: null,
+    unread: false,
     ...over,
   };
 }
@@ -49,7 +50,11 @@ function page(
   return { data: [...items], page: n, perPage: VENDOR_THREADS_PAGE_SIZE, total };
 }
 
-async function mount(listThreads: ReturnType<typeof vi.fn>, me = VENDOR_ME_FIXTURE) {
+async function mount(
+  listThreads: ReturnType<typeof vi.fn>,
+  me = VENDOR_ME_FIXTURE,
+  url = '/vendor/summit-bim/threads',
+) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
@@ -67,7 +72,7 @@ async function mount(listThreads: ReturnType<typeof vi.fn>, me = VENDOR_ME_FIXTU
   const store = TestBed.inject(VendorPortalStore);
   store.seed(me);
   const harness = await RouterTestingHarness.create();
-  await harness.navigateByUrl('/vendor/summit-bim/threads', VendorThreadsPage);
+  await harness.navigateByUrl(url, VendorThreadsPage);
   const fixture = harness.fixture;
   await settle(fixture);
   return { fixture, store };
@@ -92,16 +97,14 @@ describe('VendorThreadsPage (AECI-1551)', () => {
     const { fixture } = await mount(listThreads);
     expect(listThreads).toHaveBeenCalledWith(1, VENDOR_THREADS_PAGE_SIZE, 'all');
     const [open, closed] = rows(fixture);
-    expect(open!.textContent).toContain('Conversation with Procore Technologies about RFIs');
+    expect(open!.textContent).toContain('Discussion with Procore Technologies about RFIs');
     expect(open!.textContent).toContain('Last activity Oct 20, 2026');
     expect(open!.querySelector('[data-thread-state]')?.textContent).toContain('Open');
     expect(open!.textContent).toContain('1 message');
     expect(open!.querySelector('[data-thread-help]')?.textContent).toContain(
       'AEC Integrations was asked to look',
     );
-    expect(closed!.textContent).toContain(
-      'Conversation with Procore Technologies about a data row',
-    );
+    expect(closed!.textContent).toContain('Discussion with Procore Technologies about a data row');
     expect(closed!.querySelector('[data-thread-state]')?.textContent).toContain('Closed');
     expect(closed!.querySelector('[data-thread-help]')).toBeNull();
   });
@@ -156,10 +159,10 @@ describe('VendorThreadsPage (AECI-1551)', () => {
     expect(el(fixture).querySelector('[data-threads-page]')?.textContent).toContain('Page 2 of 2');
   });
 
-  it('says so when there is no conversation yet', async () => {
+  it('says so when there is no discussion yet', async () => {
     const { fixture } = await mount(vi.fn().mockResolvedValue(page([])));
     expect(el(fixture).querySelector('[data-threads-empty]')?.textContent).toContain(
-      'No conversations yet.',
+      'No discussions yet.',
     );
   });
 
@@ -169,7 +172,7 @@ describe('VendorThreadsPage (AECI-1551)', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue(page([item(1)]));
     const { fixture } = await mount(listThreads);
-    expect(text(fixture)).toContain('Could not load your conversations.');
+    expect(text(fixture)).toContain('Could not load your discussions.');
     Array.from(el(fixture).querySelectorAll('button'))
       .find((b) => b.textContent?.trim() === 'Try again')!
       .click();
@@ -184,5 +187,72 @@ describe('VendorThreadsPage (AECI-1551)', () => {
     await store.revalidate(['threads']);
     await settle(fixture);
     expect(listThreads).toHaveBeenCalledTimes(2);
+  });
+
+  // ── AECI-1952 (§6.26): the Discussions name, the unread mark and the Unread filter ──
+
+  it('is headed Discussions', async () => {
+    const { fixture } = await mount(vi.fn().mockResolvedValue(page([item(1)])));
+    expect(el(fixture).querySelector('#vendor-threads-heading')?.textContent?.trim()).toBe(
+      'Discussions',
+    );
+  });
+
+  it('marks an unread row with a dot and the word Unread, and a read row with neither', async () => {
+    const { fixture } = await mount(
+      vi.fn().mockResolvedValue(page([item(1, { unread: true }), item(2)])),
+    );
+    const [unread, read] = rows(fixture);
+    expect(unread!.hasAttribute('data-thread-unread')).toBe(true);
+    expect(unread!.querySelector('[data-thread-unread-dot]')?.getAttribute('aria-hidden')).toBe(
+      'true',
+    );
+    expect(unread!.querySelector('[data-thread-unread-label]')?.textContent?.trim()).toBe('Unread');
+    expect(read!.hasAttribute('data-thread-unread')).toBe(false);
+    expect(read!.querySelector('[data-thread-unread-dot]')).toBeNull();
+    expect(read!.querySelector('[data-thread-unread-label]')).toBeNull();
+  });
+
+  it('offers an Unread filter that reads status=unread', async () => {
+    const listThreads = vi.fn().mockResolvedValue(page([item(1, { unread: true })]));
+    const { fixture } = await mount(listThreads);
+    const chip = el(fixture).querySelector<HTMLButtonElement>('[data-status="unread"]')!;
+    expect(chip.textContent?.trim()).toBe('Unread');
+    chip.click();
+    await settle(fixture);
+    expect(listThreads).toHaveBeenLastCalledWith(1, VENDOR_THREADS_PAGE_SIZE, 'unread');
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('opens on the Unread filter when the link asks for it', async () => {
+    const listThreads = vi.fn().mockResolvedValue(page([item(1, { unread: true })]));
+    const { fixture } = await mount(
+      listThreads,
+      VENDOR_ME_FIXTURE,
+      '/vendor/summit-bim/threads?status=unread',
+    );
+    expect(listThreads).toHaveBeenCalledWith(1, VENDOR_THREADS_PAGE_SIZE, 'unread');
+    expect(el(fixture).querySelector('[data-status="unread"]')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+  });
+
+  it('ignores an unknown status in the link', async () => {
+    const listThreads = vi.fn().mockResolvedValue(page([item(1)]));
+    await mount(listThreads, VENDOR_ME_FIXTURE, '/vendor/summit-bim/threads?status=bogus');
+    expect(listThreads).toHaveBeenCalledWith(1, VENDOR_THREADS_PAGE_SIZE, 'all');
+  });
+
+  it('drops the mark once the thread is read: a fresh visit re-reads the list', async () => {
+    const listThreads = vi
+      .fn()
+      .mockResolvedValueOnce(page([item(1, { unread: true })]))
+      .mockResolvedValue(page([item(1, { unread: false })]));
+    const first = await mount(listThreads);
+    expect(rows(first.fixture)[0]!.hasAttribute('data-thread-unread')).toBe(true);
+    // Opening the thread writes the marker server-side. Coming back mounts the page anew.
+    const second = await mount(listThreads);
+    expect(listThreads).toHaveBeenCalledTimes(2);
+    expect(rows(second.fixture)[0]!.hasAttribute('data-thread-unread')).toBe(false);
   });
 });

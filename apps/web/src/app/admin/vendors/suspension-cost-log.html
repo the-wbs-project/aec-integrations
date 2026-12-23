@@ -1,7 +1,7 @@
 <!-- AECI-2124: a part of the vendor page's Suspension panel. The log is the console table,
-     a void opens in the entry's detail row, and the add form opens in place of its
-     secondary opener. Both confirms are primary: a logged cost can be voided, and a void
-     gives back to the vendor what the entry would have deducted. -->
+     and the add form and a void open in the console's form dialog (AECI-2549). Both
+     confirms are primary: a logged cost can be voided, and a void gives back to the
+     vendor what the entry would have deducted. -->
 @if (!readOnly()) {
 <p [class]="captionClass" class="max-w-[42rem]" i18n="@@admin.vendors.suspension.cost.rule">
   Write each entry at the time, by task, and only for costs the breach caused. Staff time counts at
@@ -47,7 +47,7 @@
     </thead>
     <tbody>
       @for (entry of entries(); track entry.id) {
-      <tr [class]="voidingId() === entry.id ? t.rowOpen : t.row" [attr.data-entry]="entry.id">
+      <tr [class]="voiding()?.id === entry.id ? t.rowOpen : t.row" [attr.data-entry]="entry.id">
         <td [class]="t.nowrap">{{ entry.work_date }}</td>
         <td [class]="t.cell">
           <span [class]="t.sub">{{ kindLabel(entry.kind) }}</span>
@@ -80,9 +80,8 @@
             compact
             type="button"
             [id]="idPrefix() + '-void-open-' + entry.id"
-            [attr.aria-expanded]="voidingId() === entry.id"
-            [disabled]="voidPending()"
-            (click)="askVoid(entry.id)"
+            aria-haspopup="dialog"
+            (click)="askVoid(entry)"
             i18n="@@admin.vendors.suspension.cost.void"
           >
             Void
@@ -90,87 +89,18 @@
           }
         </td>
       </tr>
-      @if (voidingId() === entry.id) {
-      <tr [class]="t.detailRow">
-        <td colspan="6" [class]="t.detailCell">
-          <div [class]="t.detailInner">
-            <form
-              method="dialog"
-              novalidate
-              [class]="voidFormClass"
-              [attr.aria-busy]="voidPending() ? 'true' : null"
-              (aecSubmit)="confirmVoid(entry.id)"
-              (keydown.escape)="onVoidEscape($event)"
-            >
-              <div [class]="fieldClass">
-                <label
-                  [class]="labelClass"
-                  [attr.for]="idPrefix() + '-void-reason-' + entry.id"
-                  i18n="@@admin.vendors.suspension.cost.voidReason"
-                >
-                  Why are you voiding this entry? (required)
-                </label>
-                <textarea
-                  rows="2"
-                  [class]="inputClass"
-                  class="min-h-20 resize-y"
-                  [attr.id]="idPrefix() + '-void-reason-' + entry.id"
-                  [attr.maxlength]="reasonMax"
-                  [attr.aria-invalid]="voidReasonError() ? 'true' : null"
-                  [attr.aria-describedby]="voidReasonError() ? idPrefix() + '-void-reason-error' : null"
-                  aria-required="true"
-                  [value]="voidReason()"
-                  (input)="onVoidReasonInput($event)"
-                ></textarea>
-                @if (voidReasonError()) {
-                <p
-                  [class]="errorClass"
-                  [attr.id]="idPrefix() + '-void-reason-error'"
-                  i18n="@@admin.vendors.suspension.cost.voidReasonError"
-                >
-                  Write a reason before voiding the entry.
-                </p>
-                }
-              </div>
-              @if (voidFailedMessage()) {
-              <p #voidFailedAlert tabindex="-1" [class]="failedClass" role="alert">
-                {{ voidFailedMessage() }}
-              </p>
-              }
-              <div [class]="actionsClass">
-                <button aecButton compact type="submit" [disabled]="voidPending()">
-                  @if (voidPending()) {
-                  <span i18n="@@admin.vendors.suspension.cost.voidPending">Voiding…</span>
-                  } @else {
-                  <span i18n="@@admin.vendors.suspension.cost.voidConfirm">Void this entry</span>
-                  }
-                </button>
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  [disabled]="voidPending()"
-                  (click)="cancelVoid()"
-                  i18n="@@admin.vendors.suspension.cost.voidCancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </td>
-      </tr>
-      } }
+      }
     </tbody>
   </table>
 </div>
-} @if (!readOnly()) { @if (!formOpen()) {
+} @if (!readOnly()) {
 <div>
   <button
     aecButton
     variant="secondary"
     compact
     type="button"
+    aria-haspopup="dialog"
     [id]="idPrefix() + '-cost-open'"
     (click)="openForm()"
     i18n="@@admin.vendors.suspension.cost.open"
@@ -178,161 +108,240 @@
     Add a cost entry
   </button>
 </div>
-} @else {
-<form
-  method="dialog"
-  novalidate
-  [class]="formClass"
-  [attr.aria-busy]="pending() ? 'true' : null"
-  (aecSubmit)="submit()"
-  (keydown.escape)="onEscape($event)"
+<!-- AECI-2549: the log's one form dialog, outside the table, so the re-read after a
+     write cannot destroy it. It holds the add form or an entry's void. Title-First, and
+     not dismissable while a write runs. -->
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="dialogTitle()"
+  [subtitle]="voiding()?.description ?? null"
+  [subtitleDetail]="voidDetail()"
+  [busy]="pending() || voidPending()"
+  [wide]="adding()"
+  [testId]="adding() ? 'cost-add-dialog' : 'cost-void-dialog'"
+  (closed)="onDialogClosed($event)"
 >
-  <fieldset class="m-0 border-0 p-0">
-    <legend [class]="labelClass" i18n="@@admin.vendors.suspension.cost.field.kind">Kind</legend>
-    <div class="mt-2 flex flex-wrap gap-x-6 gap-y-2">
-      @for (option of kindOptions; track option) {
-      <label class="flex min-h-11 items-center gap-2 text-t-14 text-(--text-primary)">
-        <input
-          type="radio"
-          [class]="choiceClass"
-          [attr.name]="idPrefix() + '-cost-kind'"
-          [attr.id]="idPrefix() + '-cost-kind-' + option"
-          [checked]="kind() === option"
-          (change)="onKindChange(option)"
-        />
-        {{ kindLabel(option) }}
-      </label>
-      }
-    </div>
-  </fieldset>
-
-  <div class="grid gap-4 sm:grid-cols-2">
-    <div [class]="fieldClass">
-      <label
-        [class]="labelClass"
-        [attr.for]="idPrefix() + '-cost-date'"
-        i18n="@@admin.vendors.suspension.cost.field.date"
-      >
-        Date of the work (UTC)
-      </label>
-      <input
-        type="date"
-        [class]="inputClass"
-        [attr.id]="idPrefix() + '-cost-date'"
-        [attr.max]="maxDate()"
-        [attr.aria-invalid]="showErrors() && !dateValid() ? 'true' : null"
-        [attr.aria-describedby]="showErrors() && !dateValid() ? idPrefix() + '-cost-date-error' : null"
-        aria-required="true"
-        [value]="workDate()"
-        (input)="onInput('workDate', $event)"
-      />
-      @if (showErrors() && !dateValid()) {
-      <p
-        [class]="errorClass"
-        [attr.id]="idPrefix() + '-cost-date-error'"
-        i18n="@@admin.vendors.suspension.cost.field.dateError"
-      >
-        Enter a date no later than today (UTC).
-      </p>
-      }
-    </div>
-    <div [class]="fieldClass">
-      @if (kind() === 'staff') {
-      <label
-        [class]="labelClass"
-        [attr.for]="idPrefix() + '-cost-quantity'"
-        i18n="@@admin.vendors.suspension.cost.field.minutes"
-      >
-        Minutes
-      </label>
-      } @else {
-      <label
-        [class]="labelClass"
-        [attr.for]="idPrefix() + '-cost-quantity'"
-        i18n="@@admin.vendors.suspension.cost.field.amount"
-      >
-        Amount in dollars
-      </label>
-      }
-      <input
-        type="text"
-        [attr.inputmode]="kind() === 'staff' ? 'numeric' : 'decimal'"
-        [class]="inputClass"
-        [attr.id]="idPrefix() + '-cost-quantity'"
-        [attr.aria-invalid]="showErrors() && !quantityValid() ? 'true' : null"
-        [attr.aria-describedby]="showErrors() && !quantityValid() ? idPrefix() + '-cost-quantity-error' : null"
-        aria-required="true"
-        [value]="quantity()"
-        (input)="onInput('quantity', $event)"
-      />
-      @if (kind() === 'staff' && staffPreview(); as counts) {
-      <p [class]="hintClass" i18n="@@admin.vendors.suspension.cost.field.counts">
-        Counts for {{ counts }}.
-      </p>
-      } @if (showErrors() && !quantityValid()) {
-      <p
-        [class]="errorClass"
-        [attr.id]="idPrefix() + '-cost-quantity-error'"
-        i18n="@@admin.vendors.suspension.cost.field.quantityError"
-      >
-        Enter a whole number of minutes, or a dollar amount above zero.
-      </p>
-      }
-    </div>
-  </div>
-
-  <div [class]="fieldClass">
-    <label
-      [class]="labelClass"
-      [attr.for]="idPrefix() + '-cost-description'"
-      i18n="@@admin.vendors.suspension.cost.field.description"
+  <ng-template aecAdminDialogBody>
+    @if (adding()) {
+    <form
+      method="dialog"
+      novalidate
+      [class]="formClass"
+      [attr.aria-busy]="pending() ? 'true' : null"
+      (aecSubmit)="submit()"
     >
-      What was the task? (required, sent to the vendor on the statement)
-    </label>
-    <textarea
-      rows="2"
-      [class]="inputClass"
-      class="min-h-20 resize-y"
-      [attr.id]="idPrefix() + '-cost-description'"
-      [attr.maxlength]="descriptionMax"
-      [attr.aria-invalid]="showErrors() && !descriptionValid() ? 'true' : null"
-      [attr.aria-describedby]="showErrors() && !descriptionValid() ? idPrefix() + '-cost-description-error' : null"
-      aria-required="true"
-      [value]="description()"
-      (input)="onInput('description', $event)"
-    ></textarea>
-    @if (showErrors() && !descriptionValid()) {
-    <p
-      [class]="errorClass"
-      [attr.id]="idPrefix() + '-cost-description-error'"
-      i18n="@@admin.vendors.suspension.cost.field.descriptionError"
+      <fieldset class="m-0 border-0 p-0">
+        <legend [class]="labelClass" i18n="@@admin.vendors.suspension.cost.field.kind">Kind</legend>
+        <div class="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+          @for (option of kindOptions; track option) {
+          <label class="flex min-h-11 items-center gap-2 text-t-14 text-(--text-primary)">
+            <input
+              type="radio"
+              [class]="choiceClass"
+              [attr.name]="idPrefix() + '-cost-kind'"
+              [attr.id]="idPrefix() + '-cost-kind-' + option"
+              [checked]="kind() === option"
+              (change)="onKindChange(option)"
+            />
+            {{ kindLabel(option) }}
+          </label>
+          }
+        </div>
+      </fieldset>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div [class]="fieldClass">
+          <label
+            [class]="labelClass"
+            [attr.for]="idPrefix() + '-cost-date'"
+            i18n="@@admin.vendors.suspension.cost.field.date"
+          >
+            Date of the work (UTC)
+          </label>
+          <input
+            type="date"
+            [class]="inputClass"
+            [attr.id]="idPrefix() + '-cost-date'"
+            [attr.max]="maxDate()"
+            [attr.aria-invalid]="showErrors() && !dateValid() ? 'true' : null"
+            [attr.aria-describedby]="showErrors() && !dateValid() ? idPrefix() + '-cost-date-error' : null"
+            aria-required="true"
+            [value]="workDate()"
+            (input)="onInput('workDate', $event)"
+          />
+          @if (showErrors() && !dateValid()) {
+          <p
+            [class]="errorClass"
+            [attr.id]="idPrefix() + '-cost-date-error'"
+            i18n="@@admin.vendors.suspension.cost.field.dateError"
+          >
+            Enter a date no later than today (UTC).
+          </p>
+          }
+        </div>
+        <div [class]="fieldClass">
+          @if (kind() === 'staff') {
+          <label
+            [class]="labelClass"
+            [attr.for]="idPrefix() + '-cost-quantity'"
+            i18n="@@admin.vendors.suspension.cost.field.minutes"
+          >
+            Minutes
+          </label>
+          } @else {
+          <label
+            [class]="labelClass"
+            [attr.for]="idPrefix() + '-cost-quantity'"
+            i18n="@@admin.vendors.suspension.cost.field.amount"
+          >
+            Amount in dollars
+          </label>
+          }
+          <input
+            type="text"
+            [attr.inputmode]="kind() === 'staff' ? 'numeric' : 'decimal'"
+            [class]="inputClass"
+            [attr.id]="idPrefix() + '-cost-quantity'"
+            [attr.aria-invalid]="showErrors() && !quantityValid() ? 'true' : null"
+            [attr.aria-describedby]="showErrors() && !quantityValid() ? idPrefix() + '-cost-quantity-error' : null"
+            aria-required="true"
+            [value]="quantity()"
+            (input)="onInput('quantity', $event)"
+          />
+          @if (kind() === 'staff' && staffPreview(); as counts) {
+          <p [class]="hintClass" i18n="@@admin.vendors.suspension.cost.field.counts">
+            Counts for {{ counts }}.
+          </p>
+          } @if (showErrors() && !quantityValid()) {
+          <p
+            [class]="errorClass"
+            [attr.id]="idPrefix() + '-cost-quantity-error'"
+            i18n="@@admin.vendors.suspension.cost.field.quantityError"
+          >
+            Enter a whole number of minutes, or a dollar amount above zero.
+          </p>
+          }
+        </div>
+      </div>
+
+      <div [class]="fieldClass">
+        <label
+          [class]="labelClass"
+          [attr.for]="idPrefix() + '-cost-description'"
+          i18n="@@admin.vendors.suspension.cost.field.description"
+        >
+          What was the task? (required, sent to the vendor on the statement)
+        </label>
+        <textarea
+          rows="2"
+          [class]="inputClass"
+          class="min-h-20 resize-y"
+          [attr.id]="idPrefix() + '-cost-description'"
+          [attr.maxlength]="descriptionMax"
+          [attr.aria-invalid]="showErrors() && !descriptionValid() ? 'true' : null"
+          [attr.aria-describedby]="showErrors() && !descriptionValid() ? idPrefix() + '-cost-description-error' : null"
+          aria-required="true"
+          [value]="description()"
+          (input)="onInput('description', $event)"
+        ></textarea>
+        @if (showErrors() && !descriptionValid()) {
+        <p
+          [class]="errorClass"
+          [attr.id]="idPrefix() + '-cost-description-error'"
+          i18n="@@admin.vendors.suspension.cost.field.descriptionError"
+        >
+          Describe the task.
+        </p>
+        }
+      </div>
+
+      @if (failedMessage()) {
+      <p #failedAlert tabindex="-1" [class]="failedClass" role="alert">{{ failedMessage() }}</p>
+      }
+      <div [class]="actionsClass">
+        <button aecButton compact type="submit" [disabled]="pending()">
+          @if (pending()) {
+          <span i18n="@@admin.vendors.suspension.cost.pending">Logging…</span>
+          } @else {
+          <span i18n="@@admin.vendors.suspension.cost.confirm">Log this cost</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="pending()"
+          (click)="dlg.close()"
+          i18n="@@admin.vendors.suspension.cost.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    } @else if (voiding(); as v) {
+    <form
+      method="dialog"
+      novalidate
+      [class]="voidFormClass"
+      [attr.aria-busy]="voidPending() ? 'true' : null"
+      (aecSubmit)="confirmVoid(v.id)"
     >
-      Describe the task.
-    </p>
+      <div [class]="fieldClass">
+        <label
+          [class]="labelClass"
+          [attr.for]="idPrefix() + '-void-reason-' + v.id"
+          i18n="@@admin.vendors.suspension.cost.voidReason"
+        >
+          Why are you voiding this entry? (required)
+        </label>
+        <textarea
+          rows="2"
+          [class]="inputClass"
+          class="min-h-20 resize-y"
+          [attr.id]="idPrefix() + '-void-reason-' + v.id"
+          [attr.maxlength]="reasonMax"
+          [attr.aria-invalid]="voidReasonError() ? 'true' : null"
+          [attr.aria-describedby]="voidReasonError() ? idPrefix() + '-void-reason-error' : null"
+          aria-required="true"
+          [value]="voidReason()"
+          (input)="onVoidReasonInput($event)"
+        ></textarea>
+        @if (voidReasonError()) {
+        <p
+          [class]="errorClass"
+          [attr.id]="idPrefix() + '-void-reason-error'"
+          i18n="@@admin.vendors.suspension.cost.voidReasonError"
+        >
+          Write a reason before voiding the entry.
+        </p>
+        }
+      </div>
+      @if (voidFailedMessage()) {
+      <p #voidFailedAlert tabindex="-1" [class]="failedClass" role="alert">
+        {{ voidFailedMessage() }}
+      </p>
+      }
+      <div [class]="actionsClass">
+        <button aecButton compact type="submit" [disabled]="voidPending()">
+          @if (voidPending()) {
+          <span i18n="@@admin.vendors.suspension.cost.voidPending">Voiding…</span>
+          } @else {
+          <span i18n="@@admin.vendors.suspension.cost.voidConfirm">Void this entry</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="voidPending()"
+          (click)="dlg.close()"
+          i18n="@@admin.vendors.suspension.cost.voidCancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
     }
-  </div>
-
-  @if (failedMessage()) {
-  <p #failedAlert tabindex="-1" [class]="failedClass" role="alert">{{ failedMessage() }}</p>
-  }
-  <div [class]="actionsClass">
-    <button aecButton compact type="submit" [disabled]="pending()">
-      @if (pending()) {
-      <span i18n="@@admin.vendors.suspension.cost.pending">Logging…</span>
-      } @else {
-      <span i18n="@@admin.vendors.suspension.cost.confirm">Log this cost</span>
-      }
-    </button>
-    <button
-      aecButton
-      variant="ghost"
-      type="button"
-      [disabled]="pending()"
-      (click)="closeForm()"
-      i18n="@@admin.vendors.suspension.cost.cancel"
-    >
-      Cancel
-    </button>
-  </div>
-</form>
-} }
+  </ng-template>
+</aec-admin-form-dialog>
+}

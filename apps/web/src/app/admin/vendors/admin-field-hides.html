@@ -1,5 +1,6 @@
 <!-- AECI-2112: the panel and its heading are the vendor page's ("Values under review",
-     mock-up 14). The intro, the opener and the form sit inside it. -->
+     mock-up 14). The intro and the opener sit inside it. AECI-2483: every form opens in
+     the dialog at the end of this file, never inline (DESIGN.md "The Detached-Form Rule"). -->
 <div class="flex flex-wrap items-start justify-between gap-4">
   <p
     [id]="id('heading')"
@@ -14,242 +15,21 @@
     your reason, and can still edit the field. When AEC Integrations holds it, no vendor is told,
     and a promote that changes the value ends the hide.
   </p>
-  @if (!formOpen()) {
   <button
     aecButton
     variant="secondary"
     compact
     type="button"
+    aria-haspopup="dialog"
     [id]="id('open')"
-    [attr.aria-expanded]="formOpen()"
-    [attr.aria-controls]="id('form')"
     (click)="openForm()"
     i18n="@@admin.fieldHides.open"
   >
     Hide a value
   </button>
-  }
 </div>
 
-@if (formOpen()) {
-<form
-  method="dialog"
-  [id]="id('form')"
-  [class]="c.form"
-  class="mt-4"
-  novalidate
-  [attr.aria-labelledby]="id('form-title')"
-  (aecSubmit)="confirming() ? submit() : review()"
-  (keydown.escape)="onFormEscape()"
->
-  <p
-    [id]="id('form-title')"
-    class="text-t-16 font-semibold text-(--text-primary)"
-    i18n="@@admin.fieldHides.form.title"
-  >
-    Hide a value while you check it
-  </p>
-  @if (!confirming()) {
-  <div [class]="c.field">
-    <label [attr.for]="id('record')" [class]="c.label" i18n="@@admin.fieldHides.form.record">
-      Record
-    </label>
-    <select
-      #recordInput
-      [id]="id('record')"
-      [disabled]="pending()"
-      (change)="onRecord($event)"
-      [class]="c.input"
-    >
-      <option value="" [selected]="recordKey() === ''" i18n="@@admin.fieldHides.form.recordPick">
-        Choose a record
-      </option>
-      @for (r of records(); track r.key) {
-      <option [value]="r.key" [selected]="recordKey() === r.key">{{ r.label }}</option>
-      }
-    </select>
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('field')" [class]="c.label" i18n="@@admin.fieldHides.form.field">
-      Field
-    </label>
-    <select
-      [id]="id('field')"
-      [disabled]="pending() || !record()"
-      (change)="onField($event)"
-      [class]="c.input"
-    >
-      <option value="" [selected]="field() === ''" i18n="@@admin.fieldHides.form.fieldPick">
-        Choose a field
-      </option>
-      @for (f of fields(); track f) {
-      <option [value]="f" [selected]="field() === f">{{ fieldLabel(f) }}</option>
-      }
-    </select>
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('source')" [class]="c.label" i18n="@@admin.fieldHides.source.label">
-      Source link (required)
-    </label>
-    <p [id]="id('source-help')" [class]="c.hint" i18n="@@admin.fieldHides.source.help">
-      The https:// page the request points to. The vendor sees it. Readers never do.
-    </p>
-    <input
-      #sourceInput
-      [id]="id('source')"
-      type="url"
-      inputmode="url"
-      required
-      [disabled]="pending()"
-      [attr.aria-invalid]="sourceError() ? 'true' : null"
-      [attr.aria-describedby]="sourceError() ? id('source-help') + ' ' + id('source-error') : id('source-help')"
-      [value]="sourceUrl()"
-      (input)="onSource($event)"
-      [class]="c.input"
-    />
-    @if (sourceError()) {
-    <p
-      [id]="id('source-error')"
-      role="alert"
-      [class]="c.error"
-      i18n="@@admin.fieldHides.source.required"
-    >
-      Enter the source as a full https:// link.
-    </p>
-    }
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('received')" [class]="c.label" i18n="@@admin.fieldHides.received.label">
-      Request received (required)
-    </label>
-    <p [id]="id('received-help')" [class]="c.hint" i18n="@@admin.fieldHides.received.help">
-      The hide-by and decide-by dates count business days from this date.
-    </p>
-    <input
-      #receivedInput
-      [id]="id('received')"
-      type="date"
-      required
-      [attr.max]="today()"
-      [disabled]="pending()"
-      [attr.aria-invalid]="receivedError() ? 'true' : null"
-      [attr.aria-describedby]="receivedError() ? id('received-help') + ' ' + id('received-error') : id('received-help')"
-      [value]="receivedAt()"
-      (input)="onReceived($event)"
-      [class]="c.input"
-      class="max-w-48"
-    />
-    @if (receivedError()) {
-    <p
-      [id]="id('received-error')"
-      role="alert"
-      [class]="c.error"
-      i18n="@@admin.fieldHides.received.required"
-    >
-      Enter the date the request was received. It cannot be in the future.
-    </p>
-    }
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('reason')" [class]="c.label" i18n="@@admin.fieldHides.reason.label">
-      Reason shown to the vendor (required)
-    </label>
-    <p [id]="id('reason-help')" [class]="c.hint" i18n="@@admin.fieldHides.reason.help">
-      The vendor reads this in its portal messages and beside the field. Say what you are checking,
-      not that the value is wrong.
-    </p>
-    <textarea
-      #reasonInput
-      [id]="id('reason')"
-      rows="2"
-      required
-      [attr.maxlength]="reasonMax"
-      [disabled]="pending()"
-      [attr.aria-invalid]="reasonError() ? 'true' : null"
-      [attr.aria-describedby]="reasonError() ? id('reason-help') + ' ' + id('reason-error') : id('reason-help')"
-      [value]="reason()"
-      (input)="onReason($event)"
-      [class]="c.input"
-      class="min-h-20 resize-y"
-    ></textarea>
-    @if (reasonError()) {
-    <p
-      [id]="id('reason-error')"
-      role="alert"
-      [class]="c.error"
-      i18n="@@admin.fieldHides.reason.required"
-    >
-      Enter a reason for the vendor. The vendor reads it in its portal messages.
-    </p>
-    }
-  </div>
-  <div [class]="c.field">
-    <label [attr.for]="id('note')" [class]="c.label" i18n="@@admin.fieldHides.note.label">
-      Internal note (optional, never shown to the vendor)
-    </label>
-    <textarea
-      [id]="id('note')"
-      rows="2"
-      [attr.maxlength]="reasonMax"
-      [disabled]="pending()"
-      [value]="internalNote()"
-      (input)="onNote($event)"
-      [class]="c.input"
-      class="min-h-20 resize-y"
-    ></textarea>
-  </div>
-  } @else {
-  <div [class]="noticeClass" class="grid gap-2" data-testid="field-hide-confirm">
-    <p class="font-semibold" i18n="@@admin.fieldHides.confirm.summary">
-      Hide {{ fieldLabel(field()) }} on {{ record()?.label }}.
-    </p>
-    <p i18n="@@admin.fieldHides.confirm.effect">
-      The public page will show "Under review. AEC Integrations is checking this detail." in its
-      place, and search drops the value. The vendor gets a portal message with your reason. The
-      vendor's own change to the field ends the hide.
-    </p>
-  </div>
-  } @if (formError(); as message) {
-  <p [id]="id('form-error')" tabindex="-1" role="alert" [class]="c.failed">{{ message }}</p>
-  }
-  <div [class]="c.actions">
-    @if (confirming()) {
-    <!-- Primary, not danger: Restore undoes a hide (DESIGN.md §5 Buttons, ruled 2026-11-24). -->
-    <button #confirmButton aecButton compact type="submit" [disabled]="pending()">
-      @if (pending()) {
-      <span i18n="@@admin.fieldHides.saving">Saving…</span>
-      } @else {
-      <span i18n="@@admin.fieldHides.confirm">Hide the value</span>
-      }
-    </button>
-    <button
-      aecButton
-      variant="secondary"
-      compact
-      type="button"
-      [disabled]="pending()"
-      (click)="back()"
-      i18n="@@admin.fieldHides.back"
-    >
-      Back
-    </button>
-    } @else {
-    <button aecButton compact type="submit" [disabled]="pending()" i18n="@@admin.fieldHides.review">
-      Review
-    </button>
-    }
-    <button
-      aecButton
-      variant="ghost"
-      type="button"
-      (click)="closeForm()"
-      i18n="@@admin.fieldHides.cancel"
-    >
-      Cancel
-    </button>
-  </div>
-</form>
-} @if (loading()) {
+@if (loading()) {
 <p [class]="c.statusLine" class="mt-4" i18n="@@admin.fieldHides.loading">
   Loading the values under review…
 </p>
@@ -273,8 +53,8 @@
   No value is under review on this vendor's records.
 </p>
 } @else {
-<!-- The console table recipe (mock-up 14). One tbody per hide, so the row and its
-     restore or status reply form stay one group. -->
+<!-- The console table recipe (mock-up 14). One tbody per hide. Restore and "Record
+     status reply" open the dialog below, so nothing opens under a row. -->
 <div
   [class]="c.t.region"
   class="mt-4"
@@ -300,7 +80,7 @@
     </thead>
     @for (hide of hides(); track hide.id) {
     <tbody>
-      <tr [class]="action()?.id === hide.id ? c.t.rowOpen : c.t.row" data-testid="field-hide-row">
+      <tr [class]="isRowOpen(hide) ? c.t.rowOpen : c.t.row" data-testid="field-hide-row">
         <th scope="row" [class]="c.t.rowHead">
           {{ hide.entity_name ?? hide.entity_id }}
           <span [class]="c.t.sub"
@@ -370,9 +150,8 @@
               variant="secondary"
               compact
               type="button"
+              aria-haspopup="dialog"
               [id]="triggerId(hide, 'reply')"
-              [attr.aria-expanded]="isOpen(hide, 'reply')"
-              [attr.aria-controls]="actionFormId(hide, 'form')"
               (click)="openAction(hide, 'reply')"
               i18n="@@admin.fieldHides.reply"
             >
@@ -383,9 +162,8 @@
               variant="secondary"
               compact
               type="button"
+              aria-haspopup="dialog"
               [id]="triggerId(hide, 'restore')"
-              [attr.aria-expanded]="isOpen(hide, 'restore')"
-              [attr.aria-controls]="actionFormId(hide, 'form')"
               (click)="openAction(hide, 'restore')"
             >
               @if (hide.ended_by_new_value) {
@@ -397,95 +175,327 @@
           </span>
         </td>
       </tr>
-      @if (action()?.id === hide.id) {
-      <tr [class]="c.t.detailRow">
-        <td colspan="4" [class]="c.t.detailCell">
-          <div [class]="c.t.detailInner">
-            <form
-              method="dialog"
-              [id]="actionFormId(hide, 'form')"
-              [class]="c.form"
-              novalidate
-              (aecSubmit)="runAction(hide)"
-              (keydown.escape)="onActionEscape(hide)"
-            >
-              <div [class]="c.field">
-                <label [attr.for]="actionFormId(hide, 'text')" [class]="c.label">
-                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
-                  <span i18n="@@admin.fieldHides.decision.label">What we decided (required)</span>
-                  } @else if (isOpen(hide, 'restore')) {
-                  <span i18n="@@admin.fieldHides.restore.reasonLabel"
-                    >Reason shown to the vendor (required)</span
-                  >
-                  } @else {
-                  <span i18n="@@admin.fieldHides.reply.noteLabel"
-                    >What you told the requester (required, internal)</span
-                  >
-                  }
-                </label>
-                <p [id]="actionFormId(hide, 'help')" [class]="c.hint">
-                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
-                  <span i18n="@@admin.fieldHides.decision.help"
-                    >The value has changed since the hide, and the page shows the new value. Record
-                    what we decided about the request. A vendor that holds the record reads
-                    it.</span
-                  >
-                  } @else if (isOpen(hide, 'restore')) {
-                  <span i18n="@@admin.fieldHides.restore.help"
-                    >Restoring decides the value stands. It goes back on the public page.</span
-                  >
-                  } @else {
-                  <span i18n="@@admin.fieldHides.reply.help"
-                    >Recorded in the audit trail only. The vendor is not told.</span
-                  >
-                  }
-                </p>
-                <textarea
-                  #actionInput
-                  [id]="actionFormId(hide, 'text')"
-                  rows="2"
-                  required
-                  [attr.maxlength]="reasonMax"
-                  [attr.aria-describedby]="actionFormId(hide, 'help')"
-                  [disabled]="pending()"
-                  [value]="actionText()"
-                  (input)="onActionText($event)"
-                  [class]="c.input"
-                  class="min-h-20 resize-y"
-                ></textarea>
-              </div>
-              @if (actionError(); as message) {
-              <p [id]="actionFormId(hide, 'error')" tabindex="-1" role="alert" [class]="c.failed">
-                {{ message }}
-              </p>
-              }
-              <div [class]="c.actions">
-                <button aecButton compact type="submit" [disabled]="pending()">
-                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
-                  <span i18n="@@admin.fieldHides.decision.confirm">Record the decision</span>
-                  } @else if (isOpen(hide, 'restore')) {
-                  <span i18n="@@admin.fieldHides.restore.confirm">Restore the value</span>
-                  } @else {
-                  <span i18n="@@admin.fieldHides.reply.confirm">Record the reply</span>
-                  }
-                </button>
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  (click)="closeAction(hide)"
-                  i18n="@@admin.fieldHides.action.cancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </td>
-      </tr>
-      }
     </tbody>
     }
   </table>
 </div>
 }
+
+<!-- AECI-2483: the console's form dialog, one instance outside the list so a reload
+     cannot destroy it. Title-First, and not dismissable while a write is in flight. -->
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="dialogTitle()"
+  [subtitle]="dialogSubtitle()"
+  [subtitleDetail]="dialogSubtitleDetail()"
+  [busy]="pending()"
+  [wide]="dialogFor()?.kind === 'hide'"
+  testId="field-hide-dialog"
+  (closed)="onDialogClosed($event)"
+>
+  <ng-template aecAdminDialogBody>
+    @if (dialogFor(); as d) { @if (d.kind === 'hide') {
+    <form
+      method="dialog"
+      [id]="id('form')"
+      [class]="c.form"
+      novalidate
+      (aecSubmit)="confirming() ? submit() : review()"
+    >
+      @if (!confirming()) {
+      <div [class]="c.field">
+        <label [attr.for]="id('record')" [class]="c.label" i18n="@@admin.fieldHides.form.record">
+          Record
+        </label>
+        <select
+          #recordInput
+          [id]="id('record')"
+          [disabled]="pending()"
+          (change)="onRecord($event)"
+          [class]="c.input"
+        >
+          <option
+            value=""
+            [selected]="recordKey() === ''"
+            i18n="@@admin.fieldHides.form.recordPick"
+          >
+            Choose a record
+          </option>
+          @for (r of records(); track r.key) {
+          <option [value]="r.key" [selected]="recordKey() === r.key">{{ r.label }}</option>
+          }
+        </select>
+      </div>
+      <div [class]="c.field">
+        <label [attr.for]="id('field')" [class]="c.label" i18n="@@admin.fieldHides.form.field">
+          Field
+        </label>
+        <select
+          [id]="id('field')"
+          [disabled]="pending() || !record()"
+          (change)="onField($event)"
+          [class]="c.input"
+        >
+          <option value="" [selected]="field() === ''" i18n="@@admin.fieldHides.form.fieldPick">
+            Choose a field
+          </option>
+          @for (f of fields(); track f) {
+          <option [value]="f" [selected]="field() === f">{{ fieldLabel(f) }}</option>
+          }
+        </select>
+      </div>
+      <div [class]="c.field">
+        <label [attr.for]="id('source')" [class]="c.label" i18n="@@admin.fieldHides.source.label">
+          Source link (required)
+        </label>
+        <p [id]="id('source-help')" [class]="c.hint" i18n="@@admin.fieldHides.source.help">
+          The https:// page the request points to. The vendor sees it. Readers never do.
+        </p>
+        <input
+          #sourceInput
+          [id]="id('source')"
+          type="url"
+          inputmode="url"
+          required
+          [disabled]="pending()"
+          [attr.aria-invalid]="sourceError() ? 'true' : null"
+          [attr.aria-describedby]="sourceError() ? id('source-help') + ' ' + id('source-error') : id('source-help')"
+          [value]="sourceUrl()"
+          (input)="onSource($event)"
+          [class]="c.input"
+        />
+        @if (sourceError()) {
+        <p
+          [id]="id('source-error')"
+          role="alert"
+          [class]="c.error"
+          i18n="@@admin.fieldHides.source.required"
+        >
+          Enter the source as a full https:// link.
+        </p>
+        }
+      </div>
+      <div [class]="c.field">
+        <label
+          [attr.for]="id('received')"
+          [class]="c.label"
+          i18n="@@admin.fieldHides.received.label"
+        >
+          Request received (required)
+        </label>
+        <p [id]="id('received-help')" [class]="c.hint" i18n="@@admin.fieldHides.received.help">
+          The hide-by and decide-by dates count business days from this date.
+        </p>
+        <input
+          #receivedInput
+          [id]="id('received')"
+          type="date"
+          required
+          [attr.max]="today()"
+          [disabled]="pending()"
+          [attr.aria-invalid]="receivedError() ? 'true' : null"
+          [attr.aria-describedby]="receivedError() ? id('received-help') + ' ' + id('received-error') : id('received-help')"
+          [value]="receivedAt()"
+          (input)="onReceived($event)"
+          [class]="c.input"
+          class="max-w-48"
+        />
+        @if (receivedError()) {
+        <p
+          [id]="id('received-error')"
+          role="alert"
+          [class]="c.error"
+          i18n="@@admin.fieldHides.received.required"
+        >
+          Enter the date the request was received. It cannot be in the future.
+        </p>
+        }
+      </div>
+      <div [class]="c.field">
+        <label [attr.for]="id('reason')" [class]="c.label" i18n="@@admin.fieldHides.reason.label">
+          Reason shown to the vendor (required)
+        </label>
+        <p [id]="id('reason-help')" [class]="c.hint" i18n="@@admin.fieldHides.reason.help">
+          The vendor reads this in its portal messages and beside the field. Say what you are
+          checking, not that the value is wrong.
+        </p>
+        <textarea
+          #reasonInput
+          [id]="id('reason')"
+          rows="2"
+          required
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [attr.aria-invalid]="reasonError() ? 'true' : null"
+          [attr.aria-describedby]="reasonError() ? id('reason-help') + ' ' + id('reason-error') : id('reason-help')"
+          [value]="reason()"
+          (input)="onReason($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+        @if (reasonError()) {
+        <p
+          [id]="id('reason-error')"
+          role="alert"
+          [class]="c.error"
+          i18n="@@admin.fieldHides.reason.required"
+        >
+          Enter a reason for the vendor. The vendor reads it in its portal messages.
+        </p>
+        }
+      </div>
+      <div [class]="c.field">
+        <label [attr.for]="id('note')" [class]="c.label" i18n="@@admin.fieldHides.note.label">
+          Internal note (optional, never shown to the vendor)
+        </label>
+        <textarea
+          [id]="id('note')"
+          rows="2"
+          [attr.maxlength]="reasonMax"
+          [disabled]="pending()"
+          [value]="internalNote()"
+          (input)="onNote($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+      </div>
+      } @else {
+      <div [class]="noticeClass" class="grid gap-2" data-testid="field-hide-confirm">
+        <p class="font-semibold" i18n="@@admin.fieldHides.confirm.summary">
+          Hide {{ fieldLabel(field()) }} on {{ record()?.label }}.
+        </p>
+        <p i18n="@@admin.fieldHides.confirm.effect">
+          The public page will show "Under review. AEC Integrations is checking this detail." in its
+          place, and search drops the value. The vendor gets a portal message with your reason. The
+          vendor's own change to the field ends the hide.
+        </p>
+      </div>
+      } @if (formError(); as message) {
+      <p [id]="id('form-error')" tabindex="-1" role="alert" [class]="c.failed">{{ message }}</p>
+      }
+      <div [class]="c.actions">
+        @if (confirming()) {
+        <!-- Primary, not danger: Restore undoes a hide (DESIGN.md §5 Buttons, ruled 2026-11-24). -->
+        <button #confirmButton aecButton compact type="submit" [disabled]="pending()">
+          @if (pending()) {
+          <span i18n="@@admin.fieldHides.saving">Saving…</span>
+          } @else {
+          <span i18n="@@admin.fieldHides.confirm">Hide the value</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="secondary"
+          compact
+          type="button"
+          [disabled]="pending()"
+          (click)="back()"
+          i18n="@@admin.fieldHides.back"
+        >
+          Back
+        </button>
+        } @else {
+        <button
+          aecButton
+          compact
+          type="submit"
+          [disabled]="pending()"
+          i18n="@@admin.fieldHides.review"
+        >
+          Review
+        </button>
+        }
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="pending()"
+          (click)="closeDialog()"
+          i18n="@@admin.fieldHides.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    } @else { @let hide = d.hide; @let mode = d.kind;
+    <form
+      method="dialog"
+      [id]="actionFormId(hide, 'form')"
+      [class]="c.form"
+      novalidate
+      (aecSubmit)="runAction(hide, mode)"
+    >
+      <div [class]="c.field">
+        <label [attr.for]="actionFormId(hide, 'text')" [class]="c.label">
+          @if (mode === 'restore' && hide.ended_by_new_value) {
+          <span i18n="@@admin.fieldHides.decision.label">What we decided (required)</span>
+          } @else if (mode === 'restore') {
+          <span i18n="@@admin.fieldHides.restore.reasonLabel"
+            >Reason shown to the vendor (required)</span
+          >
+          } @else {
+          <span i18n="@@admin.fieldHides.reply.noteLabel"
+            >What you told the requester (required, internal)</span
+          >
+          }
+        </label>
+        <p [id]="actionFormId(hide, 'help')" [class]="c.hint">
+          @if (mode === 'restore' && hide.ended_by_new_value) {
+          <span i18n="@@admin.fieldHides.decision.help"
+            >The value has changed since the hide, and the page shows the new value. Record what we
+            decided about the request. A vendor that holds the record reads it.</span
+          >
+          } @else if (mode === 'restore') {
+          <span i18n="@@admin.fieldHides.restore.help"
+            >Restoring decides the value stands. It goes back on the public page.</span
+          >
+          } @else {
+          <span i18n="@@admin.fieldHides.reply.help"
+            >Recorded in the audit trail only. The vendor is not told.</span
+          >
+          }
+        </p>
+        <textarea
+          #actionInput
+          [id]="actionFormId(hide, 'text')"
+          rows="2"
+          required
+          [attr.maxlength]="reasonMax"
+          [attr.aria-describedby]="actionFormId(hide, 'help')"
+          [disabled]="pending()"
+          [value]="actionText()"
+          (input)="onActionText($event)"
+          [class]="c.input"
+          class="min-h-20 resize-y"
+        ></textarea>
+      </div>
+      @if (actionError(); as message) {
+      <p [id]="actionFormId(hide, 'error')" tabindex="-1" role="alert" [class]="c.failed">
+        {{ message }}
+      </p>
+      }
+      <div [class]="c.actions">
+        <button aecButton compact type="submit" [disabled]="pending()">
+          @if (mode === 'restore' && hide.ended_by_new_value) {
+          <span i18n="@@admin.fieldHides.decision.confirm">Record the decision</span>
+          } @else if (mode === 'restore') {
+          <span i18n="@@admin.fieldHides.restore.confirm">Restore the value</span>
+          } @else {
+          <span i18n="@@admin.fieldHides.reply.confirm">Record the reply</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="pending()"
+          (click)="closeDialog()"
+          i18n="@@admin.fieldHides.action.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    } }
+  </ng-template>
+</aec-admin-form-dialog>

@@ -61,7 +61,7 @@ const COLOR_HINT =
   '      border      →  border-(--border-default) / -strong\n' +
   '      brand       →  bg-(--accent-primary), hover:bg-(--accent-primary-hover)\n' +
   '  The token definition site (styles.css) and the Google brand mark in\n' +
-  '  login.html are allow-listed in eslint.color-patterns.mjs. For a genuine\n' +
+  '  sign-in-form.html are allow-listed in eslint.color-patterns.mjs. For a genuine\n' +
   '  one-off, put `constraints-guard-allow-next-line` in a comment above and\n' +
   '  say why.';
 

@@ -218,7 +218,6 @@ export const VendorAccountSchema = z.object({
   facebook_url: z.string().nullable(),
   instagram_url: z.string().nullable(),
   youtube_url: z.string().nullable(),
-  crunchbase_url: z.string().nullable(),
   wiki_url: z.string().nullable(),
   github_org: z.string().nullable(),
 
@@ -441,7 +440,6 @@ export const UpdateVendorProfileSchema = z
     facebook_url: editableUrl.nullable().optional(),
     instagram_url: editableUrl.nullable().optional(),
     youtube_url: editableUrl.nullable().optional(),
-    crunchbase_url: editableUrl.nullable().optional(),
     wiki_url: editableUrl.nullable().optional(),
     github_org: shortText.nullable().optional(),
   })

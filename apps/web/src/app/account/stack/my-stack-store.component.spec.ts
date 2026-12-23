@@ -13,8 +13,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MyStackResponse } from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
+import { AuthService } from '../../auth/auth.service';
+import { SessionStatus } from '../../auth/session-status';
 import { AccountApi } from '../account-api';
-import { MyStackStore } from './my-stack-store';
+import { MyStackStore, STACK_NOTICE_OPEN_KEY } from './my-stack-store';
 import { MY_STACK_ON } from './my-stack-flag';
 
 const PRODUCT_ID = '00000000-0000-4000-8000-0000000000p1';
@@ -49,7 +51,9 @@ function setup(
   api: Partial<Record<keyof AccountApi, unknown>>,
   platform = 'browser',
   switchOn = true,
+  liveSession = false,
 ) {
+  const sessionStatus = { markSignedOut: vi.fn() };
   const analytics = {
     stackItemAdded: vi.fn(),
     stackEdited: vi.fn(),
@@ -65,9 +69,14 @@ function setup(
       { provide: PLATFORM_ID, useValue: platform },
       { provide: AccountApi, useValue: api },
       { provide: Analytics, useValue: analytics },
+      {
+        provide: AuthService,
+        useValue: { sessionSnapshot: vi.fn(async () => ({ signedIn: liveSession })) },
+      },
+      { provide: SessionStatus, useValue: sessionStatus },
     ],
   });
-  return { store: TestBed.inject(MyStackStore), analytics };
+  return { store: TestBed.inject(MyStackStore), analytics, sessionStatus };
 }
 
 describe('MyStackStore (AECI-2218)', () => {
@@ -215,5 +224,227 @@ describe('MyStackStore (AECI-2218)', () => {
 
     expect(markStackNoticeSeen).toHaveBeenCalledTimes(1);
     expect(store.settings()?.notice_seen_at).not.toBeNull();
+  });
+});
+
+describe('MyStackStore: the notice stays until "Got it" (AECI-2508)', () => {
+  const SEEN = '2026-12-01T00:00:00.000Z';
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    localStorage.clear();
+  });
+
+  it('opens the notice on the first save and keeps it across a reload once stamped', async () => {
+    const seen = stackFixture({ settings: { excluded_from_totals: false, notice_seen_at: SEEN } });
+    const { store } = setup({
+      addStackItem: vi.fn(async () => stackFixture()),
+      markStackNoticeSeen: vi.fn(async () => seen),
+    });
+    await store.save(PRODUCT_ID, 'product_page');
+    expect(store.noticeOpen()).toBe(true);
+    // Not before the API has recorded it.
+    expect(localStorage.getItem(STACK_NOTICE_OPEN_KEY)).toBeNull();
+
+    await store.markNoticeSeen();
+    expect(localStorage.getItem(STACK_NOTICE_OPEN_KEY)).toBe('1');
+
+    // A reload: a fresh store reads the list and opens the notice again.
+    TestBed.resetTestingModule();
+    const { store: reloaded } = setup({ getStack: vi.fn(async () => seen) });
+    await reloaded.load();
+    expect(reloaded.noticeOpen()).toBe(true);
+  });
+
+  it('"Got it" closes it everywhere and forgets the flag', async () => {
+    localStorage.setItem(STACK_NOTICE_OPEN_KEY, '1');
+    const seen = stackFixture({ settings: { excluded_from_totals: false, notice_seen_at: SEEN } });
+    const { store } = setup({ getStack: vi.fn(async () => seen) });
+    await store.load();
+    expect(store.noticeOpen()).toBe(true);
+
+    store.dismissNotice();
+    expect(store.noticeOpen()).toBe(false);
+    expect(localStorage.getItem(STACK_NOTICE_OPEN_KEY)).toBeNull();
+  });
+
+  it('never opens from the flag for a list whose notice was never recorded', async () => {
+    localStorage.setItem(STACK_NOTICE_OPEN_KEY, '1');
+    const { store } = setup({ getStack: vi.fn(async () => stackFixture()) });
+    await store.load();
+
+    expect(store.noticeOpen()).toBe(false);
+  });
+});
+
+describe('MyStackStore: remove and move from the product page (AECI-2508)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const twoGroups = (): MyStackResponse =>
+    stackFixture({
+      items: [
+        stackFixture().items[0]!,
+        { ...stackFixture().items[0]!, id: 'item-2', group_id: null },
+      ],
+    });
+
+  it('removes the product from every group it is in, with counts-only analytics', async () => {
+    const removeStackItem = vi.fn(async () => stackFixture({ items: [] }));
+    const { store, analytics } = setup({
+      getStack: vi.fn(async () => twoGroups()),
+      removeStackItem,
+    });
+    await store.load();
+    const removed = await store.removeProduct(PRODUCT_ID);
+
+    expect(removed.map((i) => i.id)).toEqual(['item-1', 'item-2']);
+    expect(removeStackItem).toHaveBeenCalledWith('item-1');
+    expect(removeStackItem).toHaveBeenCalledWith('item-2');
+    expect(analytics.stackEdited).toHaveBeenCalledWith({
+      change: 'item_removed',
+      item_count: 0,
+      group_count: 1,
+    });
+  });
+
+  it('moves one item and reports the move with counts only', async () => {
+    const moveStackItem = vi.fn(async () => stackFixture());
+    const { store, analytics } = setup({ moveStackItem });
+    await store.moveItem('item-1', GROUP_ID);
+
+    expect(moveStackItem).toHaveBeenCalledWith('item-1', GROUP_ID);
+    const payload = JSON.stringify(analytics.stackEdited.mock.calls[0]![0]);
+    expect(payload).toContain('item_moved');
+    expect(payload).not.toContain(GROUP_ID);
+    expect(payload).not.toContain(LABEL);
+  });
+
+  // ─── AECI-2551 ──────────────────────────────────────────────────────────────
+
+  function failure(status: number, code: string): HttpErrorResponse {
+    return new HttpErrorResponse({ status, error: { error: { code, message: code } } });
+  }
+
+  it.each([
+    [404, 'NOT_FOUND', 'stale'],
+    [409, 'STACK_GROUP_DUPLICATE', 'duplicate'],
+    [422, 'STACK_LIMIT', 'limit'],
+  ])('re-reads the list after a %i, so the page shows the server', async (status, code, kind) => {
+    const fresh = stackFixture({ groups: [] });
+    const getStack = vi.fn(async () => fresh);
+    getStack.mockResolvedValueOnce(stackFixture());
+    const { store } = setup({ getStack });
+    await store.load();
+    const err = await store
+      .write(async () => {
+        throw failure(status, code);
+      })
+      .catch((e: unknown) => e);
+    expect(getStack).toHaveBeenCalledTimes(2);
+    expect(store.groups()).toEqual([]);
+    expect(store.availability()).toBe('ready');
+    expect(store.failureOf(err)).toBe(kind);
+  });
+
+  it('does not re-read after a 429 or a 500', async () => {
+    for (const [status, code] of [
+      [429, 'RATE_LIMITED'],
+      [500, 'INTERNAL'],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const getStack = vi.fn(async () => stackFixture());
+      const { store } = setup({
+        getStack,
+        removeStackItem: vi.fn(async () => {
+          throw failure(status, code);
+        }),
+      });
+      await store.load();
+      await expect(store.removeProduct(PRODUCT_ID)).rejects.toBeInstanceOf(HttpErrorResponse);
+      expect(getStack).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a 401 with no session left ends the session and signs the header out', async () => {
+    const add = vi.fn(async () => {
+      throw failure(401, 'UNAUTHENTICATED');
+    });
+    const { store, sessionStatus } = setup({
+      getStack: vi.fn(async () => stackFixture()),
+      addStackItem: add,
+    });
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('session');
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(store.sessionEnded()).toBe(true);
+    expect(sessionStatus.markSignedOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 401 the browser repairs is retried once', async () => {
+    const add = vi.fn(async () => stackFixture());
+    add.mockRejectedValueOnce(failure(401, 'UNAUTHENTICATED'));
+    const { store, sessionStatus } = setup(
+      { getStack: vi.fn(async () => stackFixture()), addStackItem: add },
+      'browser',
+      true,
+      true,
+    );
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('added');
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(store.sessionEnded()).toBe(false);
+    expect(sessionStatus.markSignedOut).not.toHaveBeenCalled();
+  });
+
+  it('a retry that still answers 401 is a plain failure, never a sign-in loop', async () => {
+    const add = vi.fn(async () => {
+      throw failure(401, 'UNAUTHENTICATED');
+    });
+    const { store } = setup(
+      { getStack: vi.fn(async () => stackFixture()), addStackItem: add },
+      'browser',
+      true,
+      true,
+    );
+    await store.load();
+    expect(await store.save(PRODUCT_ID, 'product_page')).toBe('error');
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(store.sessionEnded()).toBe(false);
+  });
+
+  it('a read with no session left fails and ends the session', async () => {
+    const { store } = setup({
+      getStack: vi.fn(async () => {
+        throw failure(401, 'UNAUTHENTICATED');
+      }),
+    });
+    await store.load();
+    expect(store.availability()).toBe('failed');
+    expect(store.sessionEnded()).toBe(true);
+  });
+
+  it('treats a removal another tab already made as done', async () => {
+    const getStack = vi.fn(async () => stackFixture({ items: [] }));
+    getStack.mockResolvedValueOnce(stackFixture());
+    const { store } = setup({
+      getStack,
+      removeStackItem: vi.fn(async () => {
+        throw notFound();
+      }),
+    });
+    await store.load();
+    const removed = await store.removeProduct(PRODUCT_ID);
+    expect(removed.map((i) => i.id)).toEqual(['item-1']);
+    expect(store.items()).toEqual([]);
+  });
+
+  it('still throws a 404 on remove when the re-read keeps the item', async () => {
+    const { store } = setup({
+      getStack: vi.fn(async () => stackFixture()),
+      removeStackItem: vi.fn(async () => {
+        throw notFound();
+      }),
+    });
+    await store.load();
+    await expect(store.removeProduct(PRODUCT_ID)).rejects.toBeInstanceOf(HttpErrorResponse);
   });
 });

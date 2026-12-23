@@ -23,11 +23,15 @@
  *      non-material policy version, and an expedited reason on anything but the Vendor
  *      Terms and the two policies (400).
  *   2. No `legal_versions` row exists for it yet, else 409 `LEGAL_VERSION_EXISTS`.
- *   3. It takes effect at least 30 days from now, else 422 `LEGAL_NOTICE_WINDOW`. A
- *      Vendor Terms or policy version with an expedited reason (`law` or `error`) only has
- *      to be in the future. The reason is recorded only when the window needed it.
- *      `details.reason` is `passed` (the moment is not in the future: move the date)
- *      or `too_soon` (inside 30 days: move it, or expedite a Vendor Terms change).
+ *   3. It takes effect at least 30 days from now, else 422 `LEGAL_NOTICE_WINDOW`. Two
+ *      exceptions only have to be in the future. A document's FIRST version (AECI-2478,
+ *      ruling 97, `legalPublishIsFirstVersion`: no other version of it was ever published
+ *      or dated) owes no 30-day notice (counsel Q60), and records `short_window_reason =
+ *      'first_version'`, never an expedited reason. A later Vendor Terms or policy version
+ *      with an expedited reason (`law` or `error`) records that reason. Each reason is
+ *      recorded only when the window needed it. `details.reason` is `passed` (the moment
+ *      is not in the future: move the date) or `too_soon` (inside 30 days: move it, or
+ *      expedite a Vendor Terms change). A first version is never `too_soon`.
  *   4. The CI-built PDF is in `UPLOADS` at `legal/<slug>/v<version>.pdf`, starts with
  *      `%PDF-` and is at most 5 MB, else 409 `LEGAL_PDF_MISSING`. The key is built from
  *      the upcoming map's entry, never from the request. Its sha256 is recorded.
@@ -66,6 +70,7 @@ import {
   ApiErrorCode,
   LEGAL_AGREEMENT_CURRENT_VERSIONS,
   LEGAL_AGREEMENT_UPCOMING_VERSIONS,
+  LEGAL_IN_FORCE_MAPS,
   LEGAL_NOTICE_WINDOW_DAYS,
   LEGAL_POLICY_CURRENT_VERSIONS,
   LEGAL_POLICY_UPCOMING_VERSIONS,
@@ -80,11 +85,14 @@ import {
   ResendLegalNoticeResponseSchema,
   legalEffectiveAtMs,
   legalPdfKey,
+  legalPublishIsFirstVersion,
   type AdminLegalUpcomingEntry,
   type AdminLegalVersionsResponse,
   type LegalAgreementUpcomingVersion,
+  type LegalInForceMaps,
   type LegalPublishableDocument,
   type LegalNoticeWindowReason,
+  type LegalShortWindowReason,
   type PublishLegalVersionResponse,
   type ResendLegalNoticeResponse,
 } from '@aeci/shared';
@@ -162,6 +170,11 @@ export interface AdminLegalVersionsDeps {
   now?: () => Date;
   /** The upcoming map. Injected so specs need not edit the shared constant. */
   upcoming?: UpcomingMap;
+  /**
+   * The committed version maps `legalPublishIsFirstVersion` reads (AECI-2478): which
+   * versions of a document have an effective day. Injected so specs can date one.
+   */
+  maps?: LegalInForceMaps;
 }
 
 /** The tier's publish switch. Only `"true"` is on. */
@@ -175,6 +188,7 @@ export function createAdminLegalVersionsHandler(
   deps: AdminLegalVersionsDeps = {},
 ): (c: LegalContext) => Promise<Response> {
   const upcomingMap = deps.upcoming ?? SHARED_UPCOMING;
+  const maps = deps.maps ?? LEGAL_IN_FORCE_MAPS;
   return async (c) => {
     const entries = LEGAL_PUBLISHABLE_DOCUMENTS.flatMap((document) => {
       const u = upcomingMap[document];
@@ -226,6 +240,9 @@ export function createAdminLegalVersionsHandler(
         effective_on: u.effectiveOn,
         effective_at: Number.isNaN(at) ? '' : new Date(at).toISOString(),
         current_version: currentVersionOf(document),
+        // AECI-2478: every row of the document is read above, so this is the publish's
+        // own answer. The entry's own row is excluded by the rule itself.
+        first_version: legalPublishIsFirstVersion(document, u.version, rows, maps),
         published: row ? toLegalVersion(row) : null,
         notice_sends: row ? (counts.get(row.id) ?? null) : null,
         notice_deliveries: row ? (deliveries.get(row.id) ?? null) : null,
@@ -273,6 +290,7 @@ export function createPublishLegalVersionHandler(
 ): (c: LegalContext) => Promise<Response> {
   const clock = deps.now ?? (() => new Date());
   const upcomingMap = deps.upcoming ?? SHARED_UPCOMING;
+  const maps = deps.maps ?? LEGAL_IN_FORCE_MAPS;
   return async (c) => {
     // ── 0. The tier's switch, then the body ───────────────────────────────────
     if (!legalPublishEnabled(c.env)) {
@@ -321,12 +339,33 @@ export function createPublishLegalVersionHandler(
     // ── 3. The notice window ─────────────────────────────────────────────────
     const nowMs = now.getTime();
     const windowMet = effectiveAt - nowMs >= LEGAL_NOTICE_WINDOW_DAYS * DAY_MS;
+    const inFuture = effectiveAt > nowMs;
+    // AECI-2478 (ruling 97): a document's first version owes no 30-day notice. Decided from
+    // every row of the document, whatever its moment: once any version is published, the
+    // next is a later version. Read only when the window is short, where it can matter.
+    const firstVersion =
+      !windowMet &&
+      inFuture &&
+      legalPublishIsFirstVersion(
+        document,
+        version,
+        await db
+          .select({
+            document: legalVersions.document,
+            version: legalVersions.version,
+            effectiveAt: legalVersions.effectiveAt,
+          })
+          .from(legalVersions)
+          .where(eq(legalVersions.document, document)),
+        maps,
+      );
     // The Vendor Terms clause, which since AECI-1969 also governs the two policies it
-    // incorporates.
-    const expedited = legalDocumentMayBeExpedited(document)
-      ? (payload.expedited_reason ?? null)
-      : null;
-    if (!windowMet && !(expedited && effectiveAt > nowMs)) {
+    // incorporates. Never for a first version: it is not a change, so it is never expedited.
+    const expedited =
+      legalDocumentMayBeExpedited(document) && !firstVersion
+        ? (payload.expedited_reason ?? null)
+        : null;
+    if (!windowMet && !(inFuture && (firstVersion || expedited))) {
       // `details.reason` tells the page which advice to give: a date already passed is
       // only fixed by moving it, while a date inside the window may also be expedited.
       const reason: LegalNoticeWindowReason = effectiveAt <= nowMs ? 'passed' : 'too_soon';
@@ -339,6 +378,9 @@ export function createPublishLegalVersionHandler(
         { field: 'version', details: { reason } },
       );
     }
+
+    const shortWindowReason: LegalShortWindowReason | null =
+      !windowMet && firstVersion ? 'first_version' : null;
 
     // ── 4. The PDF ───────────────────────────────────────────────────────────
     const pdfKey = legalPdfKey(document, version);
@@ -359,8 +401,10 @@ export function createPublishLegalVersionHandler(
       material: payload.material,
       requiresAcceptance: payload.requires_acceptance,
       // Recorded only when the window needed it, so a later notice never calls a
-      // version expedited that gave the full 30 days.
+      // version expedited that gave the full 30 days. A first version records its own
+      // reason instead (AECI-2478), so no notice ever calls it expedited.
       expeditedReason: windowMet ? null : expedited,
+      shortWindowReason,
       pdfKey,
       pdfSha256: pdf.sha256,
       pdfBytes: pdf.bytes,
@@ -385,6 +429,7 @@ export function createPublishLegalVersionHandler(
         requires_acceptance: row.requiresAcceptance,
         summary: payload.summary,
         expedited_reason: row.expeditedReason,
+        short_window_reason: row.shortWindowReason,
         pdf_key: pdfKey,
         pdf_sha256: row.pdfSha256,
         pdf_bytes: row.pdfBytes,

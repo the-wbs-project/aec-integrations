@@ -32,6 +32,7 @@ import {
   productVendors,
   profiles,
   reviews,
+  searchConsolePulls,
   statsCache,
   taxonomyAudiences,
   taxonomyCategories,
@@ -48,10 +49,12 @@ import {
 import { makeTestDb, type TestDb } from '../test/d1';
 import { ARRIVAL_CF_COVERAGE_MIN } from './arrival-coverage';
 import {
+  AI_CRAWLER_QUIET_DAYS,
   BROWSER_EVIDENCE_COVERAGE_MIN,
   BROWSER_EVIDENCE_COVERAGE_MIN_ROWS,
   browserEvidenceCaptureEnabled,
   CHECKS,
+  checkAiCrawlerRowsAbsent,
   checkAlgoliaDrift,
   checkAcceptanceWithoutRetentionDate,
   checkAlgoliaUnclaimedLogo,
@@ -86,6 +89,15 @@ import {
   checkVendorSuspensionPastWindow,
 } from './data-quality';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
+
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
 
 const NOW = new Date('2026-06-24T04:00:00.000Z');
 const OLD = '2026-01-01T00:00:00.000Z'; // >30d and >48h before NOW
@@ -1031,7 +1043,7 @@ describe('checkLegalAgreementUnpublished', () => {
     agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn } },
   });
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1106,7 +1118,7 @@ describe('checkLegalAgreementDateMoved (AECI-1689)', () => {
     });
   };
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1672,6 +1684,122 @@ describe('checkBrowserEvidenceCoverage', () => {
     expect(browserEvidenceCaptureEnabled({ BROWSER_EVIDENCE_ENABLED: 'false' })).toBe(false);
     expect(browserEvidenceCaptureEnabled({ BROWSER_EVIDENCE_ENABLED: 'TRUE' })).toBe(false);
     expect(browserEvidenceCaptureEnabled({})).toBe(false);
+  });
+});
+
+// ── ai_crawler_rows_absent (AECI-762) ─────────────────────────────────────────
+
+describe('checkAiCrawlerRowsAbsent', () => {
+  // `NOW` is 2026-06-24T04:00Z, so the window is 2026-06-21 to 2026-06-23, [00:00, 24:00).
+  const IN_WINDOW = '2026-06-22T12:00:00.000Z';
+  const BEFORE_WINDOW = '2026-06-20T23:59:59.000Z';
+  const TODAY = '2026-06-24T01:00:00.000Z';
+
+  async function crawl(
+    botName: string,
+    createdAt: string,
+    extra: Partial<typeof pageViews.$inferInsert> = {},
+  ) {
+    await t.db.insert(pageViews).values({
+      path: '/products/:slug',
+      concretePath: '/products/procore',
+      isBot: true,
+      botName,
+      createdAt,
+      ...extra,
+    });
+  }
+
+  it('reports nothing to measure on a tier that has never seen an AI crawler', async () => {
+    await crawl('Googlebot', BEFORE_WINDOW);
+    const finding = await checkAiCrawlerRowsAbsent(t.db, NOW);
+    expect(finding.lines).toEqual([]);
+    expect(finding.note).toContain('nothing to measure');
+  });
+
+  it('passes when an AI crawler wrote a row inside the window', async () => {
+    await crawl('GPTBot (OpenAI)', BEFORE_WINDOW);
+    await crawl('ChatGPT-User (OpenAI)', IN_WINDOW);
+    const finding = await checkAiCrawlerRowsAbsent(t.db, NOW);
+    expect(finding.lines).toEqual([]);
+    expect(finding.note).toBe('AI crawler rows present from 2026-06-21 to 2026-06-23');
+  });
+
+  it('fails after three silent days on a tier that had AI crawler rows', async () => {
+    await crawl('OpenAI', BEFORE_WINDOW); // a retired label still counts as history
+    await crawl('Googlebot', IN_WINDOW); // other crawlers do not count
+    await crawl('ClaudeBot (Anthropic)', TODAY); // today is not a closed day
+    const finding = await checkAiCrawlerRowsAbsent(t.db, NOW);
+    expect(finding.lines).toEqual([
+      'No AI crawler wrote a page_views row from 2026-06-21 to 2026-06-23 (3 days), ' +
+        'though this tier has recorded them before. The edge has most likely started ' +
+        'blocking AI crawlers. See "AI crawler rows absent" in docs/runbooks/alerts.md.',
+    ]);
+    expect(finding.note).toBe('0 AI crawler rows from 2026-06-21 to 2026-06-23');
+  });
+
+  it('counts only bot rows in the window', async () => {
+    await crawl('PerplexityBot', BEFORE_WINDOW);
+    await crawl('PerplexityBot', IN_WINDOW, { isBot: false });
+    expect((await checkAiCrawlerRowsAbsent(t.db, NOW)).lines).toHaveLength(1);
+    // A bot row in the window counts with or without a concrete path.
+    await crawl('PerplexityBot', IN_WINDOW, { concretePath: null });
+    expect((await checkAiCrawlerRowsAbsent(t.db, NOW)).lines).toEqual([]);
+  });
+
+  it('reads history only from bot rows with a concrete path, as the crawl index holds them', async () => {
+    await crawl('PerplexityBot', BEFORE_WINDOW, { concretePath: null });
+    await crawl('PerplexityBot', BEFORE_WINDOW, { isBot: false });
+    const finding = await checkAiCrawlerRowsAbsent(t.db, NOW);
+    expect(finding.note).toContain('nothing to measure');
+  });
+
+  it('is registered at `warn` and counts 1 when tripped', async () => {
+    expect(CHECKS.find((c) => c.id === 'ai_crawler_rows_absent')?.severity).toBe('warn');
+    expect(AI_CRAWLER_QUIET_DAYS).toBe(3);
+    await crawl('Meta-ExternalAgent (Meta)', BEFORE_WINDOW);
+    const results = await runDataQualityChecks({ db: t.db, now: NOW });
+    expect(results.find((r) => r.id === 'ai_crawler_rows_absent')?.count).toBe(1);
+  });
+});
+
+// ── search_console_* (AECI-936) ────────────────────────────────────────────────
+// The checks themselves are tested in `search-console-health.spec.ts`. Here: each is
+// registered at `error`, the highest severity, and reaches the run's results.
+
+describe('search console checks (AECI-936)', () => {
+  it.each(['search_console_pull_missed', 'search_console_stale', 'search_console_gaps'])(
+    '%s is registered at error',
+    (id) => {
+      expect(CHECKS.find((c) => c.id === id)?.severity).toBe('error');
+    },
+  );
+
+  it('fires search_console_gaps through the daily run when a day inside the range has no pull', async () => {
+    const pull = (day: string) => ({
+      engine: 'google' as const,
+      host: 'www.aecintegrations.com',
+      day,
+      rows: 1,
+      truncated: false,
+      fetchedAt: '2026-06-23T22:05:00.000Z',
+      source: 'weekly' as const,
+    });
+    await t.db.insert(searchConsolePulls).values([pull('2026-07-05'), pull('2026-07-07')]);
+    const results = await runDataQualityChecks({
+      db: t.db,
+      now: new Date('2026-07-12T04:00:00Z'),
+      searchConsolePullEnabled: true,
+    });
+    // Without the flag (local, staging, demo) the same ledger is skipped, not failed.
+    const off = await runDataQualityChecks({ db: t.db, now: new Date('2026-07-12T04:00:00Z') });
+    expect(off.find((r) => r.id === 'search_console_gaps')).toMatchObject({
+      skipped: true,
+      count: 0,
+    });
+    const gaps = results.find((r) => r.id === 'search_console_gaps');
+    expect(gaps?.count).toBe(1);
+    expect(gaps?.sample[0]).toContain('Day 2026-07-06 has no completed Google pull');
   });
 });
 

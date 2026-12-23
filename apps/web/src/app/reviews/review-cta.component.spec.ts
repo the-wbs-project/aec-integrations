@@ -7,6 +7,7 @@ import type { AccountReview } from '@aeci/shared';
 
 import { AccountApi } from '../account/account-api';
 import { AuthService } from '../auth/auth.service';
+import { SignInDialogService } from '../auth/sign-in-dialog/sign-in-dialog.service';
 
 import { ReviewCta } from './review-cta';
 
@@ -159,6 +160,22 @@ describe('ReviewCta', () => {
     expect(anchor(el).getAttribute('href')).toBe(
       '/auth/login?return=%2Fproducts%2Fprocore%2Freview',
     );
+  });
+
+  // AECI-2477: "Sign in to review" opens the sign-in dialog, back to the review form.
+  it('opens the sign-in dialog from "Sign in to review", returning to the review form', async () => {
+    const { fixture, el } = create('procore', makeAuthMock({ signedIn: false }), makeAccountMock());
+    const dialog = TestBed.inject(SignInDialogService);
+    dialog.attachHost();
+    await hydrate(fixture);
+
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    anchor(el).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(dialog.opening()).toMatchObject({
+      prompt: 'review',
+      returnPath: '/products/procore/review',
+    });
   });
 
   it('stays neutral when auth is unconfigured (graceful degradation)', async () => {

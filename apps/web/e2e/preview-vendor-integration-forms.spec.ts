@@ -136,6 +136,12 @@ const FORMS: readonly {
     name: 'the owner edit form',
     url: `${PRODUCTS}/summit-model-coordination/integrations`,
     steps: [
+      // The owned rows start collapsed: open the claimed one, which offers the edit.
+      {
+        trigger:
+          '[data-owned-row]:has([data-testid="edit-owned-integration"]) [data-testid="owned-row-toggle"]',
+        shows: '[data-testid="edit-owned-integration"]',
+      },
       {
         trigger: '[data-testid="edit-owned-integration"]',
         shows: 'aec-vendor-integration-edit-form form',

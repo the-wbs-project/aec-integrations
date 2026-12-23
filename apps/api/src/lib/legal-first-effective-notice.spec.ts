@@ -88,6 +88,7 @@ async function seedVersion(
     material: true,
     requiresAcceptance: false,
     expeditedReason: null,
+    shortWindowReason: null,
     pdfKey: `legal/${document}/v${version}.pdf`,
     pdfSha256: '0'.repeat(64),
     pdfBytes: 1,

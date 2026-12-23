@@ -14,11 +14,14 @@
  *
  * - **Products and vendors are listed unfiltered**, as their list endpoints are,
  *   apart from the AECI-1238 visibility filter.
- * - **One URL per unordered product PAIR** (AECI-294). The pair spans both live
- *   arms the integrations list reads: `integrations` and
- *   `connector_evidenced_pairs` (AECI-1091). The context is the alphabetically
- *   first slug, `defaultIntegrationContext`, which is SQLite's BINARY `min()`.
- *   `lastmod` is the newest `updated_at` across the pair's rows.
+ * - **Two URLs per unordered product PAIR, one per orientation** (AECI-340,
+ *   `STAGE_1_5_SPEC.md` §11.2; one URL before it, AECI-294). The pair spans both
+ *   live arms the integrations list reads: `integrations` and
+ *   `connector_evidenced_pairs` (AECI-1091). The rows are grouped on the
+ *   alphabetical key, SQLite's BINARY `min()`/`max()` (`defaultIntegrationContext`),
+ *   and each group emits the A-to-Z orientation, then the reverse. Both carry the
+ *   same `lastmod`, the newest `updated_at` across the pair's rows. An empty pair
+ *   has no live row, so it is never listed.
  * - **A retired slug is withheld** (AECI-978). `slug_redirects` is read in the
  *   same batch, and a `from_slug` is dropped from the product and vendor loops
  *   and, since AECI-979, from the taxonomy term loop.
@@ -208,14 +211,20 @@ export async function listCatalogUrls(db: Db): Promise<CatalogUrl[]> {
     });
   }
   for (const pair of pairRows) {
-    urls.push({
-      path: `/products/${pair.context}/integrations/${pair.other}`,
-      pageType: 'pair',
-      lastmod: pair.lastmod,
-      publishedAt: pair.firstCreated ?? null,
-      pairSlugs: [pair.context, pair.other],
-      pairHasReviews: Number(pair.reviews) > 0,
-    });
+    // AECI-340: each orientation is its own indexable page with a self-canonical.
+    for (const [context, other] of [
+      [pair.context, pair.other],
+      [pair.other, pair.context],
+    ] as const) {
+      urls.push({
+        path: `/products/${context}/integrations/${other}`,
+        pageType: 'pair',
+        lastmod: pair.lastmod,
+        publishedAt: pair.firstCreated ?? null,
+        pairSlugs: [context, other],
+        pairHasReviews: Number(pair.reviews) > 0,
+      });
+    }
   }
   for (const term of termRows) {
     if (term.kind === 'trade' && !isPublishedTrade({ product_count: Number(term.n) })) continue;

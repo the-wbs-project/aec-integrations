@@ -89,9 +89,13 @@ export function hasWhatItSyncs(
 
     @if (facts().length > 0) {
       <div class="space-y-4" data-testid="what-it-syncs-facts-block">
-        <dl class="m-0 grid gap-4" [class]="factColumns()" data-testid="what-it-syncs-facts">
+        <dl [class]="'m-0 grid gap-4 ' + factColumns()" data-testid="what-it-syncs-facts">
           @for (fact of facts(); track fact.key) {
-            <div aecCard class="min-w-0 p-6" [attr.data-testid]="'what-it-syncs-fact-' + fact.key">
+            <div
+              aecCard
+              [class]="'min-w-0 p-6'"
+              [attr.data-testid]="'what-it-syncs-fact-' + fact.key"
+            >
               <dt class="aec-overline text-(--text-secondary)">{{ fact.label }}</dt>
               <dd class="m-0 mt-2 text-t-16 leading-relaxed text-(--text-primary) break-words">
                 {{ fact.value }}
@@ -120,13 +124,12 @@ export function hasWhatItSyncs(
       <div class="space-y-4">
         <ul
           role="list"
-          class="m-0 grid list-none gap-3 p-0"
-          [class]="objectColumns()"
+          [class]="'m-0 grid list-none gap-3 p-0 ' + objectColumns()"
           aria-labelledby="what-it-syncs-title"
           data-testid="what-it-syncs-objects"
         >
           @for (o of objects(); track o.slug) {
-            <li aecCard class="min-w-0 p-4" data-testid="what-it-syncs-object">
+            <li aecCard [class]="'min-w-0 p-4'" data-testid="what-it-syncs-object">
               <p class="m-0 text-t-16 font-semibold text-(--text-primary) break-words">
                 {{ o.name }}
               </p>

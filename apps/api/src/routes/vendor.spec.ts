@@ -513,7 +513,6 @@ describe('PATCH /api/vendor/profile', () => {
     ['facebook_url', 'https://facebook.com/autodesk', 'facebookUrl'],
     ['instagram_url', 'https://instagram.com/autodesk', 'instagramUrl'],
     ['youtube_url', 'https://youtube.com/@autodesk', 'youtubeUrl'],
-    ['crunchbase_url', 'https://crunchbase.com/organization/autodesk', 'crunchbaseUrl'],
     ['wiki_url', 'https://en.wikipedia.org/wiki/Autodesk', 'wikiUrl'],
     ['github_org', 'autodesk', 'githubOrg'],
   ];

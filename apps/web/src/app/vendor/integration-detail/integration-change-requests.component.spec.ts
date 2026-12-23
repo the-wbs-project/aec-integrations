@@ -580,7 +580,7 @@ describe('thread reads (AECI-1546)', () => {
     const fixture = await mount(IntegrationChangeRequests, big);
     const row = el(fixture).querySelector(testid(`thread-${claimId}`))!;
     expect(row.textContent).toContain('4 messages');
-    expect(row.textContent).toContain('Conversation with Procore Technologies');
+    expect(row.textContent).toContain('Discussion with Procore Technologies');
     const other = el(fixture).querySelector(testid(`thread-${big.claims[4]!.id}`))!;
     expect(other.textContent).toContain('No messages yet.');
   });

@@ -8,6 +8,7 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   viewChild,
@@ -22,6 +23,7 @@ import {
 } from '@spartan-ng/brain/dialog';
 
 import {
+  INTEGRATION_EDIT_MAX_LENGTH,
   MOVE_REQUEST_NOTE_MAX,
   type IntegrationMoveCheckResponse,
   type IntegrationMoveProduct,
@@ -39,6 +41,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
 import { AecIcon } from '../../shared/icon/icon';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import {
@@ -60,6 +63,11 @@ import {
   movedContextSlug,
   moveFrameConflictText,
   moveIsRequest,
+  moveNameHint,
+  moveNameLockedText,
+  moveNameProblem,
+  moveNameStart,
+  moveNameToSend,
   moveOutcomeLists,
   moveRefusalNotice,
   moveRequestProductsLine,
@@ -147,6 +155,7 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
     BrnDialogTitle,
     BrnDialogDescription,
     AecButton,
+    AecFormSubmit,
     AecIcon,
     DatePipe,
     NewTabIcon,
@@ -583,6 +592,57 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                     </div>
                   </dl>
                 }
+                @if (!isRequest() && nameStart(); as ns) {
+                  <!-- AECI-2481 (§4.9.15): the name, renamed for the new product in the
+                       same step. Enter in the field confirms, as "Move it" does. -->
+                  @if (ns.locked) {
+                    <dl class="mt-4 text-sm" data-testid="move-name-locked">
+                      <dt [class]="labelClass" i18n="@@vendor.move.name.label">Integration name</dt>
+                      <dd class="m-0 mt-1 break-words font-semibold text-(--text-primary)">
+                        @if (ns.value) {
+                          {{ ns.value }}
+                        } @else {
+                          <ng-container i18n="@@vendor.move.name.none">No name</ng-container>
+                        }
+                      </dd>
+                      <dd class="m-0 mt-1" [class]="hintClass" i18n="@@vendor.move.name.lockedHint">
+                        AEC Integrations set this name, so the move keeps it.
+                      </dd>
+                    </dl>
+                  } @else {
+                    <form
+                      method="dialog"
+                      novalidate
+                      class="mt-4 space-y-1"
+                      (aecSubmit)="confirm()"
+                      data-testid="move-name-form"
+                    >
+                      <label [for]="ids.name" [class]="labelClass" i18n="@@vendor.move.name.label"
+                        >Integration name</label
+                      >
+                      <p [id]="ids.nameHint" [class]="hintClass" data-testid="move-name-hint">
+                        {{ nameHint() }}
+                      </p>
+                      <input
+                        [id]="ids.name"
+                        type="text"
+                        autocomplete="off"
+                        [attr.maxlength]="nameMax"
+                        [value]="nameDraft()"
+                        (input)="setName($event)"
+                        [attr.aria-invalid]="nameError() ? 'true' : null"
+                        [attr.aria-describedby]="
+                          nameError() ? ids.nameHint + ' ' + ids.nameError : ids.nameHint
+                        "
+                        [class]="inputClass"
+                        data-testid="move-name"
+                      />
+                      @if (nameError(); as message) {
+                        <p [id]="ids.nameError" [class]="errorClass">{{ message }}</p>
+                      }
+                    </form>
+                  }
+                }
                 @if (check()?.lane === 2 && lists(); as l) {
                   <section
                     class="mt-4 rounded-control border border-(--status-error) px-4 py-3"
@@ -875,7 +935,12 @@ export class IntegrationMoveDialog {
     confirmClears: `${ID}-confirm-clears`,
     note: `${ID}-note`,
     noteHint: `${ID}-note-hint`,
+    name: `${ID}-name`,
+    nameHint: `${ID}-name-hint`,
+    nameError: `${ID}-name-error`,
   };
+
+  protected readonly nameMax = INTEGRATION_EDIT_MAX_LENGTH.name;
 
   protected readonly noteMax = MOVE_REQUEST_NOTE_MAX;
 
@@ -936,6 +1001,7 @@ export class IntegrationMoveDialog {
     this.refusal.set(null);
     this.frameConflict.set(false);
     this.saveError.set(null);
+    this.nameError.set(null);
     this.result.set(null);
     this.another.set([]);
     this.restoreAfterClose = false;
@@ -1144,6 +1210,43 @@ export class IntegrationMoveDialog {
 
   protected readonly trimmedNote = computed(() => this.note().trim());
 
+  // ── The name (AECI-2481, §4.9.15) ───────────────────────────────────────────
+
+  /** Where the name field starts for this move. Each read, "Move another" included,
+   *  computes its own suggestion. */
+  protected readonly nameStart = computed(
+    () => {
+      const c = this.check();
+      return c ? moveNameStart(c) : null;
+    },
+    // A re-read that names the same start (a refusal re-renders step 3) keeps what the
+    // vendor typed. A new name, lock or product resets the field.
+    {
+      equal: (x, y) =>
+        x === y ||
+        (x !== null &&
+          y !== null &&
+          x.current === y.current &&
+          x.value === y.value &&
+          x.locked === y.locked),
+    },
+  );
+
+  /** The typed name. Reset to the start whenever the start changes. */
+  protected readonly nameDraft = linkedSignal(() => this.nameStart()?.value ?? '');
+  protected readonly nameError = signal<string | null>(null);
+
+  protected readonly nameHint = computed(() => {
+    const c = this.check();
+    const start = this.nameStart();
+    return c && start ? moveNameHint(c, start) : '';
+  });
+
+  protected setName(event: Event): void {
+    this.nameDraft.set((event.target as HTMLInputElement).value);
+    this.nameError.set(null);
+  }
+
   protected setNote(event: Event): void {
     this.note.set((event.target as HTMLTextAreaElement).value);
   }
@@ -1164,6 +1267,7 @@ export class IntegrationMoveDialog {
   protected back(): void {
     const step = this.step();
     this.saveError.set(null);
+    this.nameError.set(null);
     if (step === 'check') this.goTo('pick');
     else if (step === 'outcome') {
       this.refusal.set(null);
@@ -1253,6 +1357,16 @@ export class IntegrationMoveDialog {
     const from = c.status.from_product_id;
     const to = c.status.to_product_id;
     if (!from || !to) return;
+    const start = this.nameStart();
+    const draft = this.nameDraft();
+    const problem = start ? moveNameProblem(draft, start) : null;
+    this.nameError.set(problem);
+    if (problem) {
+      this.document.getElementById(this.ids.name)?.focus();
+      return;
+    }
+    // Sent only when it differs from the current name (§4.9.15).
+    const name = start ? moveNameToSend(draft, start) : undefined;
     this.busy.set(true);
     this.saveError.set(null);
     try {
@@ -1260,6 +1374,7 @@ export class IntegrationMoveDialog {
         from_product_id: from,
         to_product_id: to,
         expected_lane: c.lane,
+        ...(name !== undefined ? { name } : {}),
       });
       // The rows left on the product, read before the refresh lands.
       this.another.set(
@@ -1289,6 +1404,25 @@ export class IntegrationMoveDialog {
         this.frameConflict.set(true);
         this.refusal.set(null);
         this.goTo('outcome');
+        return;
+      }
+      if (refused.code === 'FIELD_LOCKED_BY_AECI') {
+        // AECi locked the name since the read. Re-read, so the name shows read-only.
+        try {
+          this.check.set(
+            await this.api.moveCheck(target.id, { from_product_id: from, to_product_id: to }),
+          );
+        } catch {
+          // The line below still says what happened.
+        }
+        this.saveError.set(moveNameLockedText());
+        return;
+      }
+      if (refused.code === 'INTEGRATION_INVALID_VALUE') {
+        this.nameError.set(
+          $localize`:@@vendor.move.name.invalid:This name cannot be saved. Enter a name that is not empty and not too long.`,
+        );
+        this.document.getElementById(this.ids.name)?.focus();
         return;
       }
       this.saveError.set(

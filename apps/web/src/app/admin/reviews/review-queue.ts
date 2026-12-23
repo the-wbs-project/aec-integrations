@@ -45,8 +45,14 @@ import { compareText } from '@aeci/shared/text-sort';
 
 import { AdminPaginator } from '../admin-paginator';
 import { AdminSummaryStore } from '../admin-summary.store';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  injectRefocus,
+  type AdminFormDialogResult,
+} from '../console/admin-form-dialog';
 import { CONSOLE_FILTER } from '../console/console-filter';
-import { CONSOLE_LABEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import { CONSOLE_LABEL_CLASS, CONSOLE_PANEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { AdminDangerAction, type AdminDangerConfirmStep } from '../console/danger-action';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
@@ -125,7 +131,7 @@ const BanReasonSchema = z.object({
  * `/admin/review-updates` (the Same-Behavior Rule). The buttons a card carries come
  * from `reviewDecisionsFor(status)`, the table the API enforces: Approve and Reject
  * on a pending review, Remove on an approved one, nothing on rejected or removed.
- * Remove needs a reason and a second, deliberate confirm, the same inline two-step
+ * Remove needs a reason and a second, deliberate confirm, the same two-step
  * the review-updates queue uses. A remove does not touch the pending badge.
  *
  * ── THE TABLE (AECI-2102, mock-up 14, ruled 2026-11-24) ──────────────────────
@@ -134,20 +140,25 @@ const BanReasonSchema = z.object({
  * Previous and Next page the loaded set (`SCREEN_PAGE_SIZE` a page); the capped-set
  * note is unchanged. Focus: after a decision removes a row it moves to the
  * disclosure of the row that took its place, or to the queue heading when none
- * is left. A failed decision moves it to the row's alert, because the disabled
+ * is left. A failed Approve moves it to the row's alert, because the disabled
  * button would otherwise drop it to the body.
  *
- * ── THE DANGER FORM (AECI-2104 part 2) ───────────────────────────────────────
- * Reject and Remove are `<aec-admin-danger-action>` (`admin/console/danger-action.ts`):
- * the opener, the reason, its refusals, Remove's locked second step, Cancel and
- * Escape live there. This component keeps which row's form is open, the in-flight
- * id it passes as `busy`, and the row-level failure alert, which Approve shares.
+ * ── THE DANGER FORM (AECI-2104 part 2, in a dialog since AECI-2549) ──────────
+ * Reject and Remove are `<aec-admin-danger-action>` (`admin/console/danger-action.ts`)
+ * in its `embedded` mode, inside the queue's one `AdminFormDialog` (the
+ * Detached-Form Rule). The reason, its refusals, Remove's locked second step,
+ * Cancel and Escape live there. The row keeps only the openers. This component
+ * keeps which row and decision the dialog shows and the in-flight id it passes as
+ * `busy`. A refused write stays in the dialog with its alert. A decided row leaves
+ * once the dialog has closed.
  */
 @Component({
   selector: 'aec-review-queue',
   imports: [
     AdminDangerAction,
+    AdminDialogBody,
     AdminDisclosureButton,
+    AdminFormDialog,
     AdminPaginator,
     AecButton,
     AecFormSubmit,
@@ -171,6 +182,7 @@ export class ReviewQueue {
   /** A field's inline error: the shared recipe (AECI-1984). */
   protected readonly errorClass = FIELD_ERROR_CLASS;
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly f = CONSOLE_FILTER;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
@@ -208,8 +220,33 @@ export class ReviewQueue {
   protected busyWith(id: string, action: ReviewDecision): boolean {
     return this.pendingActionId() === id && this.pendingDecision() === action;
   }
-  /** Id of the review whose reject form is open (one at a time). */
-  protected readonly rejectingId = signal<string | null>(null);
+  /** The review and decision the dialog shows. Kept until `(closed)`, so the
+   *  dialog's content does not vanish while it closes (AECI-2549). */
+  protected readonly dialogId = signal<string | null>(null);
+  protected readonly dialogMode = signal<'reject' | 'remove' | null>(null);
+  protected readonly dialogRow = computed(
+    () => this.reviews().find((r) => r.id === this.dialogId()) ?? null,
+  );
+  protected readonly dialogTitle = computed(() =>
+    this.dialogMode() === 'remove'
+      ? $localize`:@@admin.reviews.dialog.remove.title:Remove this review from the page`
+      : $localize`:@@admin.reviews.dialog.reject.title:Reject this review`,
+  );
+  /** The dialog's decision is running: nothing closes it. */
+  protected readonly dialogBusy = computed(() => {
+    const id = this.dialogId();
+    const mode = this.dialogMode();
+    return id !== null && mode !== null && this.busyWith(id, mode);
+  });
+  /** The dialog's refusal, shown in its danger form. */
+  protected readonly formError = signal<string | null>(null);
+  /** What the dialog's write decided, applied once it has closed. */
+  private decidedOnClose: {
+    readonly id: string;
+    readonly prompt: RepeatOffenderPrompt | null;
+  } | null = null;
+  private readonly refocus = injectRefocus();
+  private readonly formDialog = viewChild.required(AdminFormDialog);
   // ── AECI-1643 status tabs + remove ─────────────────────────────────────────
   protected readonly statusFilter = signal<ReviewStatus>('pending');
   protected readonly statusOptions: ReadonlyArray<{ key: ReviewStatus; label: string }> = [
@@ -220,8 +257,6 @@ export class ReviewQueue {
     { key: 'withdrawn', label: $localize`:@@admin.reviews.filter.withdrawn:Withdrawn` },
   ];
   protected readonly reasonMax = REVIEW_REASON_MAX;
-  /** Id of the review whose remove form is open (one at a time). */
-  protected readonly removingId = signal<string | null>(null);
 
   /** Reject's words. One message covers both of its rules (empty, over 500). */
   protected readonly rejectCopy = {
@@ -467,8 +502,6 @@ export class ReviewQueue {
     if (this.statusFilter() === status) return;
     this.statusFilter.set(status);
     this.page.set(1);
-    this.rejectingId.set(null);
-    this.removingId.set(null);
     this.failedAction.set(null);
     this.liveMessage.set('');
     void this.load();
@@ -665,77 +698,110 @@ export class ReviewQueue {
     }
   }
 
-  /** The reject form opened or closed (its opener, Cancel or Escape). One row's
-   *  form is open at a time. The danger form starts each open clean and focuses
-   *  its own field, and it ignores a close while the row's request runs. */
-  protected onRejectOpen(id: string, open: boolean): void {
-    if (open) {
-      this.failedAction.set(null);
-      this.rejectingId.set(id);
-    } else if (this.rejectingId() === id) {
-      this.rejectingId.set(null);
-    }
+  /** A row's Reject or Remove: open the dialog. Runs in the opener's click, never
+   *  an effect (NG0602). */
+  protected openForm(id: string, mode: 'reject' | 'remove'): void {
+    this.failedAction.set(null);
+    this.formError.set(null);
+    this.decidedOnClose = null;
+    this.dialogId.set(id);
+    this.dialogMode.set(mode);
+    this.formDialog().open();
   }
 
-  /** The danger form checked the reason (trimmed, 1 to 500 characters). */
-  protected async confirmReject(id: string, reason: string): Promise<void> {
-    if (this.pendingActionId()) return;
-    this.failedAction.set(null);
+  /**
+   * The dialog has closed, so the page is visible again (AECI-2126). A decided row
+   * leaves now and the region announces. A reject that was the reviewer's third
+   * raises the "consider a ban" notice. Cancel leaves focus on the opener, which the
+   * dialog restores.
+   */
+  protected onDialogClosed(result: AdminFormDialogResult): void {
+    const id = this.dialogId();
+    const mode = this.dialogMode();
+    const decided = this.decidedOnClose;
+    this.decidedOnClose = null;
+    this.dialogId.set(null);
+    this.dialogMode.set(null);
+    this.formError.set(null);
+    if (decided) {
+      this.removeRow(decided.id);
+      if (decided.prompt) this.repeatOffenderPrompt.set(decided.prompt);
+    }
+    if (result.message) this.liveMessage.set(result.message);
+    if (!decided && id && mode) this.refocus([`review-${id}-${mode}`, 'admin-reviews-heading']);
+  }
+
+  /** The danger form checked the reason (trimmed, 1 to 500 characters). Parent
+   *  contract (§5.0d): the error clears and busy sets, both synchronously. */
+  protected async confirmReject(reason: string): Promise<void> {
+    const id = this.dialogId();
+    if (!id || this.pendingActionId()) return;
+    this.formError.set(null);
     this.pendingActionId.set(id);
     this.pendingDecision.set('reject');
     try {
       const res = await this.api.moderate(id, { action: 'reject', rejection_reason: reason });
-      this.rejectingId.set(null);
+      this.clearPending();
       const rejected = $localize`:@@admin.reviews.announce.rejected:Review rejected.`;
       const prompt = res.repeat_offender;
       // AECI-218: surface the advisory "consider a ban" banner when this
       // rejection was the reviewer's 3rd+ (the API decides; null otherwise).
       // AECI-1858: the banner is inserted already filled, which a screen reader does
       // not announce, so the queue's one live region says it with the rejection.
-      this.onModerated(id, prompt ? `${rejected} ${this.banPromptAnnouncement(prompt)}` : rejected);
-      this.repeatOffenderPrompt.set(prompt);
+      this.summaryStore.decrement('reviews');
+      this.decidedOnClose = { id, prompt };
+      this.formDialog().finish(
+        prompt ? `${rejected} ${this.banPromptAnnouncement(prompt)}` : rejected,
+      );
     } catch (err) {
-      this.onModerateError(id, err);
-    } finally {
-      this.pendingActionId.set(null);
-      this.pendingDecision.set(null);
+      this.clearPending();
+      this.onFormError(id, err);
     }
   }
 
   // ── AECI-1643 remove a published review ────────────────────────────────────
 
-  /** The remove form opened or closed. As for Reject. */
-  protected onRemoveOpen(id: string, open: boolean): void {
-    if (open) {
-      this.failedAction.set(null);
-      this.removingId.set(id);
-    } else if (this.removingId() === id) {
-      this.removingId.set(null);
-    }
-  }
-
   /** Step two's "Remove permanently". The danger form checked the reason and
    *  showed the locked confirm first. Only this press sends. */
-  protected async confirmRemove(id: string, reason: string): Promise<void> {
-    if (this.pendingActionId()) return;
-    this.failedAction.set(null);
+  protected async confirmRemove(reason: string): Promise<void> {
+    const id = this.dialogId();
+    if (!id || this.pendingActionId()) return;
+    this.formError.set(null);
     this.pendingActionId.set(id);
     this.pendingDecision.set('remove');
     try {
       await this.api.moderate(id, { action: 'remove', rejection_reason: reason });
-      this.removingId.set(null);
+      this.clearPending();
       // Not in the pending count, so the badge does not move.
-      this.removeRow(id);
-      this.liveMessage.set(
+      this.decidedOnClose = { id, prompt: null };
+      this.formDialog().finish(
         $localize`:@@admin.reviews.announce.removed:Review removed from the product page. We email the reviewer your reason.`,
       );
     } catch (err) {
-      if (isAlreadyModerated(err)) this.removingId.set(null);
-      this.onModerateError(id, err);
-    } finally {
-      this.pendingActionId.set(null);
-      this.pendingDecision.set(null);
+      this.clearPending();
+      this.onFormError(id, err);
     }
+  }
+
+  /** The dialog's write failed. A lost race (422, or 409 REVIEW_ALREADY_MODERATED)
+   *  closes it and drops the row without decrementing, as `onModerateError` does.
+   *  Anything else stays in the dialog, with its alert, to retry. */
+  private onFormError(id: string, err: unknown): void {
+    if (isAlreadyModerated(err)) {
+      this.decidedOnClose = { id, prompt: null };
+      this.formDialog().finish(
+        $localize`:@@admin.reviews.announce.alreadyModerated:That review was already moderated.`,
+      );
+      return;
+    }
+    this.formError.set(
+      $localize`:@@admin.reviews.action.failed:Something went wrong. Please try again.`,
+    );
+  }
+
+  private clearPending(): void {
+    this.pendingActionId.set(null);
+    this.pendingDecision.set(null);
   }
 
   // ── AECI-2339 withdraw at the reviewer's request ───────────────────────────
@@ -833,7 +899,6 @@ export class ReviewQueue {
   private onModerateError(id: string, err: unknown): void {
     if (isAlreadyModerated(err)) {
       this.removeRow(id);
-      this.rejectingId.set(null);
       this.failedAction.set(null);
       this.liveMessage.set(
         $localize`:@@admin.reviews.announce.alreadyModerated:That review was already moderated.`,

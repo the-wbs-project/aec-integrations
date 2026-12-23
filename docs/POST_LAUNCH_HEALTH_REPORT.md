@@ -61,6 +61,70 @@ nil-to-negligible. The value is a known zero to accrue against.
 
 ## Entries
 
+## 2026-12-17 — AECI-1715: production browser-evidence capture on
+
+**Capture change, not a snapshot.** This entry dates a seam in the production `page_views` series.
+From this deploy, production rows can carry `browser_evidence` (`ran` or `interacted`). Rows written
+before it are NULL in both columns, so the columns are not comparable across the seam.
+
+**Prod SHA / deploy:** `fcaab679`, `deployedAt` 2026-12-17T05:56:18Z from `GET /api/version`. The switch itself merged as `2ca2bef7` (PR #1452) at 04:57 UTC.
+**Privacy Policy 1.2 in force from:** 2026-12-16, 12:00 UTC. The deploy came after it.
+
+**What turned on.** `BROWSER_EVIDENCE_ENABLED` is `"true"` in the production block of both Workers.
+The SSR Worker injects `window.__AECI_BROWSER_EVIDENCE__`, the page tracker posts `ran` and
+`interacted`, and the API stores them. A DNT, GPC or held-region row still gets nothing. The
+`browser_evidence_coverage` data-quality check now measures production. Its first run reads the deploy
+day, part of it from before the deploy, so a failure that morning is expected. The first full day is
+read the second morning.
+
+**Verified on production:**
+
+| Check | Result |
+|---|---|
+| An arrival row from a test visit gains `ran`, then `interacted` | Pass. A headless Chrome visit to `/` at 06:00 UTC posted `ran`, then `interacted` after a click, both `204`. Row 663553 stores `interacted`, stamped 06:00:19 UTC |
+| A GPC visit's row stays NULL in both columns | Pass. A visit with GPC on at 06:00 UTC posted no report, and no `page_views` row carries its ray |
+| First full-day `browser_evidence_coverage` reading (coverage, row count) | Not yet read |
+
+**Regressions / tickets filed:** not yet read. **Threshold tuning:** none yet. The floor of 0.8 and the
+20-row minimum are starting values. AECI-1715 records the first reading.
+**Actions / follow-ups:** day-7 blocker-loss read on AECI-1715. Day-14 shadow run (AECI-1716,
+AECI-2013).
+
+## 2026-12-10 — AECI-762: classifier `tc-2026.12.1`, one label per crawler purpose
+
+**Version change, not a snapshot.** `NAMED_BOTS` splits the labels that mixed purposes. `OpenAI`
+becomes `OAI-SearchBot (OpenAI)` and `ChatGPT-User (OpenAI)`. `Meta` becomes
+`Meta-ExternalAgent (Meta)` and `Facebook (link preview)`. `Perplexity-User` leaves `PerplexityBot`,
+and `DuckAssistBot` leaves `DuckDuckBot`. `Claude-SearchBot (Anthropic)`, `MistralAI-User` and
+`CCBot (Common Crawl)` are new. Each new label maps to its purpose in `BOT_PURPOSE_BY_LABEL`.
+`RETIRED_NAMED_BOT_LABELS` keeps `OpenAI` and `Meta` self-declared on stored rows. Ingest also stores
+`page_views.bot_purpose` (migration `0159`), which the classifier does not read. No class or family
+rule changes.
+
+**The shadow run moves nothing on stored rows, by construction.** The classifier reads the stored
+`bot_name`. No stored row has a new label, and the two retired labels still read
+`ua_self_declared` at `purpose_unknown`, as before. A production shadow run was not made for this
+entry.
+
+**The three §3c metrics.**
+
+| Metric | Result |
+|---|---|
+| False exclusions | None possible on stored rows. From the deploy forward, a `MistralAI-User` fetch is `is_bot = 1`. It read as a person before, because its user agent has no "bot" token. |
+| Missed automation | Fewer. The `MistralAI-User` rows above. Claude-SearchBot and CCBot were already bots, under `Other bot`. |
+| Unresolved share | Unchanged on stored rows. New rows with a split label stay Identified. |
+
+**Side effects from the deploy forward.**
+
+- The 05:00 digest's crawler groups and the `/admin/traffic` crawler breakdown show the new labels.
+  `OpenAI` and `Meta` stop growing. The bot total is unchanged, apart from `MistralAI-User`.
+- Backfill surviving page-view days at the new classifier version after each tier deploy, following
+  `runbooks/alerts.md`, "Backfill traffic classifications". Until the trailing 30 days are backfilled,
+  the home page's "Most viewed" row falls back to categories and refills one day at a time.
+- The new data-quality check `ai_crawler_rows_absent` runs from the next 04:00 job.
+- `bot_purpose` is NULL on stored rows until
+  `scripts/ops/2026-12-page-view-bot-purpose-backfill/` runs on the tier. It has not run anywhere.
+
 ## 2026-11-26 — AECI-2061: classifier `tc-2026.11.3`, a `Google-InspectionTool` label
 
 **Version change, not a snapshot.** `NAMED_BOTS` gains `Google-InspectionTool`, above the `Googlebot`
@@ -234,6 +298,8 @@ work" as a valid outcome.
 **Actions / follow-ups:** re-run this measurement when `app_started` sustains **200+ page loads a
 day** for a week, or immediately after the first paid or outbound marketing campaign lands. That is
 the named re-open trigger; the scale, not the mechanism, is what would make the proxy worth it.
+(2026-12-17: AECI-2568 retired `app_started`, so the page-load half of this trigger needs restating.
+See `ANALYTICS_BASELINE.md`.)
 
 ## 2026-09-09 — AECI-827: the long memory now corrects itself
 

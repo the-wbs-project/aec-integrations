@@ -686,7 +686,8 @@ const HASH_PLACEHOLDER = '0'.repeat(64);
 async function readVendorContent(db: Db, vendorId: string): Promise<OwnershipVendorContent> {
   const row = await db.query.vendors.findFirst({ where: eq(vendors.id, vendorId) });
   if (!row) throw new Error(`ownership record v2: vendor ${vendorId} vanished mid-read`);
-  return OwnershipVendorContentSchema.parse(projectRow('vendor', row));
+  // `crunchbaseUrl` has no column since AECI-2513. It goes out as `null` (see the field map).
+  return OwnershipVendorContentSchema.parse(projectRow('vendor', { ...row, crunchbaseUrl: null }));
 }
 
 /** Group `{ productId, slug }` rows into sorted slug lists per product. */

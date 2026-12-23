@@ -15,7 +15,12 @@
  *      what changed framed against product_a, and returns focus to its trigger.
  */
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideZonelessChangeDetection } from '@angular/core';
+import {
+  EnvironmentInjector,
+  Injector,
+  createComponent,
+  provideZonelessChangeDetection,
+} from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +41,7 @@ import { VendorPortalStore } from '../vendor-portal-store';
 
 import { VendorOwnedIntegrations, ownedRowsForProduct } from './vendor-owned-integrations';
 import { expectVendorDocsLink } from './vendor-docs-link.testing';
+import { VENDOR_RETIRE_CONFIRM_START_OPEN } from './vendor-owned-retire';
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
 
@@ -149,6 +155,66 @@ describe('VendorOwnedIntegrations — what it shows', () => {
     expect(rowEl(fixture, CLAIMED.id)).not.toBeNull();
   });
 
+  it('starts each row collapsed, its title, route and status shown, and opens it on a press', async () => {
+    const fixture = await create();
+    const row = rowEl(fixture, CLAIMED.id)!;
+    const toggle = row.querySelector<HTMLButtonElement>('[data-testid="owned-row-toggle"]')!;
+    const panel = row.querySelector<HTMLElement>(`[id="${toggle.getAttribute('aria-controls')}"]`)!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.hidden).toBe(true);
+    expect(
+      row.querySelector<HTMLElement>('[data-testid="owned-status"]')!.closest('[hidden]'),
+    ).toBeNull();
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector('[data-testid="owned-detail-link"]')).not.toBeNull();
+  });
+
+  it('puts the status line inside the clickable header, and holds the header fill while open', async () => {
+    const fixture = await create();
+    const row = rowEl(fixture, CLAIMED.id)!;
+    const header = row.querySelector<HTMLElement>('[data-testid="owned-row-header"]')!;
+    expect(header.querySelector('[data-testid="owned-status"]')).not.toBeNull();
+    expect(header.querySelector('[data-testid="owned-row-toggle"]')).not.toBeNull();
+    expect(header.className).toContain('hover:bg-(--surface-sunken)');
+    expect(header.className).not.toContain(' bg-(--surface-sunken-hover)');
+    row.querySelector<HTMLButtonElement>('[data-testid="owned-row-toggle"]')!.click();
+    fixture.detectChanges();
+    // Open is a step darker than the hover fill, so it reads as the panel's header.
+    expect(header.className).toContain(' bg-(--surface-sunken-hover)');
+    expect(header.className).toContain('border-b');
+    expect(row.querySelector('[data-testid="owned-row-toggle"] .rotate-180')).not.toBeNull();
+  });
+
+  it("opens the row the preview's ?retire= names, so its confirmation is visible", async () => {
+    api.getIntegrations.mockResolvedValue({
+      integrations: [],
+      owned: [...VENDOR_OWNED_INTEGRATIONS_FIXTURE],
+    });
+    await TestBed.inject(VendorPortalStore).revalidate(['integrations']);
+    // The token is the preview's, read once at construction: give this instance its own.
+    const ref = createComponent(VendorOwnedIntegrations, {
+      environmentInjector: TestBed.inject(EnvironmentInjector),
+      elementInjector: Injector.create({
+        providers: [{ provide: VENDOR_RETIRE_CONFIRM_START_OPEN, useValue: CLAIMED.id }],
+      }),
+    });
+    ref.setInput('contextProductId', PRIMARY);
+    for (let i = 0; i < 3; i++) {
+      ref.changeDetectorRef.detectChanges();
+      await flush();
+    }
+    ref.changeDetectorRef.detectChanges();
+    const host = ref.location.nativeElement as HTMLElement;
+    const toggle = (id: string) =>
+      host.querySelector(`[data-owned-row="${id}"] [data-testid="owned-row-toggle"]`)!;
+    expect(toggle(CLAIMED.id).getAttribute('aria-expanded')).toBe('true');
+    expect(toggle(UNCLAIMED.id).getAttribute('aria-expanded')).toBe('false');
+    ref.destroy();
+  });
+
   it('names the route, and falls back to the two product names for an untitled row', async () => {
     const fixture = await create();
     expect(rowEl(fixture, UNCLAIMED.id)!.textContent).toContain('through Agave ERP Sync');
@@ -218,7 +284,7 @@ describe('VendorOwnedIntegrations — what it shows', () => {
     const fixture = await create([retired]);
     const row = rowEl(fixture, retired.id)!;
     expect(row.textContent).toContain('AEC Integrations retired this integration');
-    expect(row.querySelector('button')).toBeNull();
+    expect(row.querySelector('button:not([data-testid="owned-row-toggle"])')).toBeNull();
   });
 });
 
@@ -268,7 +334,7 @@ describe('VendorOwnedIntegrations — the claim', () => {
       .click();
     await settle(fixture);
     const row = rowEl(fixture, UNCLAIMED.id)!;
-    expect(row.querySelector('button')).toBeNull();
+    expect(row.querySelector('button:not([data-testid="owned-row-toggle"])')).toBeNull();
     expect(document.activeElement).toBe(row.querySelector('[data-testid="owned-status"]'));
   });
 

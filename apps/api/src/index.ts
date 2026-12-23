@@ -77,6 +77,7 @@ import {
 } from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
 import { createIndexNowRunnerRouter } from './routes/internal-indexnow';
+import { createOutboundClicksIngestRouter } from './routes/internal-outbound-clicks';
 import { createAdminAuditLogHandler } from './routes/admin-audit';
 import { createAdminListDataObjectsHandler } from './routes/admin-data-objects';
 import {
@@ -126,6 +127,13 @@ import {
 } from './routes/admin-vendors';
 import { createAdminVendorAcceptancesHandler } from './routes/admin-vendor-acceptances';
 import {
+  createAdminVendorPerformanceCompositionHandler,
+  createAdminVendorPerformanceExportHandler,
+  createAdminVendorPerformanceHandler,
+  createAdminVendorPerformancePairsHandler,
+  createAdminVendorPerformanceProductsHandler,
+} from './routes/admin-vendor-performance';
+import {
   createAdminUpdateBillingEmailHandler,
   createAdminUpdateVendorLegalNameHandler,
   createAdminVendorBillingHandler,
@@ -150,6 +158,12 @@ import {
   createEraseClaimInvitationDataHandler,
   createUpdateClaimOfferHandler,
 } from './routes/claim-offers';
+import { isAdminMcpPath } from './lib/admin-mcp/config';
+import {
+  createAdminOAuthConsentDecisionHandler,
+  createAdminOAuthConsentViewHandler,
+} from './lib/admin-mcp/consent-routes';
+import { handleAdminMcpRequest } from './lib/admin-mcp/dispatch';
 import {
   createAdminProductRequestsListHandler,
   createDecideProductRequestHandler,
@@ -210,6 +224,7 @@ import {
 } from './routes/admin-reindex';
 import {
   createAdminSeoFunnelHandler,
+  createAdminSeoSearchConsolePullsHandler,
   createAdminSeoQueueHandler,
   createAdminSeoTrendHandler,
 } from './routes/admin-seo';
@@ -469,6 +484,7 @@ import {
   createSeatInvitePreviewHandler,
 } from './routes/seat-invites';
 import { createVendorUpdatesHandler } from './routes/vendor-updates';
+import { createVendorNeedsHandler } from './routes/vendor-needs';
 import {
   createListVendorHistoryHandler,
   createVendorHistoryCsvHandler,
@@ -801,6 +817,15 @@ app.route('/', reviewPromote);
 // rate-limited (`docs/waf-rate-limits.md` §6.2): token-gated, machine to machine,
 // once a day, and a 429 would cost the day's submission. See `routes/internal-indexnow.ts`.
 app.route('/', createIndexNowRunnerRouter());
+
+// The outbound-click export's ingest route (AECI-940, `VENDOR_PERFORMANCE_SPEC.md` §3.8).
+// A GitHub Actions job asks PostHog for daily click totals and posts one UTC day at a
+// time; the Worker holds no PostHog key (ADR 0024).
+//   - POST /api/internal/outbound-clicks/day
+// Bearer `OUTBOUND_CLICKS_INGEST_TOKEN`, own sub-router and `onError`. Deliberately NOT
+// rate-limited (`docs/waf-rate-limits.md` §6.2): token-gated, machine to machine, and the
+// history backfill posts hundreds of days in one run. See `routes/internal-outbound-clicks.ts`.
+app.route('/', createOutboundClicksIngestRouter());
 
 // AECI-193 auth-spike sub-router. Own router because `requireUserAuth()`
 // extends `Variables` (`c.get('user')`), which the `phase28` type doesn't
@@ -1339,6 +1364,36 @@ authAdmin.get(
 // license, acceptances and (from E4.4) early-unassign requests. A read: no audit, no
 // limiter; 404 on an unknown vendor, 200 with `billing_account: null` when it has none.
 authAdmin.get('/api/admin/vendors/:id/billing', requireAdmin(), createAdminVendorBillingHandler());
+// AECI-940: the Insights tab's Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.3).
+// Reads over `page_views`: no audit row, no limiter; 404 on an unknown vendor or an
+// unowned `product`. The vendor twins wait for the handoff (AECI-2499).
+authAdmin.get(
+  '/api/admin/vendors/:id/performance',
+  requireAdmin(),
+  createAdminVendorPerformanceHandler(),
+);
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/products',
+  requireAdmin(),
+  createAdminVendorPerformanceProductsHandler(),
+);
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/pairs',
+  requireAdmin(),
+  createAdminVendorPerformancePairsHandler(),
+);
+// The report as CSV, from the same reader (§4.2). A read: no audit row, no limiter.
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/export',
+  requireAdmin(),
+  createAdminVendorPerformanceExportHandler(),
+);
+// Operator only, ruled 2026-12-16 (kept): what the counted views are made of.
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/composition',
+  requireAdmin(),
+  createAdminVendorPerformanceCompositionHandler(),
+);
 // AECI-1046: the vendor-held integrations a vendor owns (the Integrations tab), and the
 // admin retire and restore of one. The ninth named write exception in
 // `ADMIN_PANEL_SPEC.md`: a MODERATION write on a vendor's listing, on the owner
@@ -1532,6 +1587,16 @@ authAdmin.patch(
   requireAdmin(),
   rateLimit('write'),
   createUpdateClaimOfferHandler(),
+);
+// AECI-2574: the admin MCP server's consent page. An admin approves or denies an MCP
+// client's sign-in (`lib/admin-mcp/consent-routes.ts`). The read takes no limit. The
+// decision writes an audit row on approval, so `rateLimit('write')` after the guard.
+authAdmin.get('/api/admin/oauth/consent', requireAdmin(), createAdminOAuthConsentViewHandler());
+authAdmin.post(
+  '/api/admin/oauth/consent',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminOAuthConsentDecisionHandler(),
 );
 // AECI-2428, Chris's outreach rule 2: record a reply opt-out (it cancels the live
 // offer it answers), and erase an address's claim offers and opt-out on request.
@@ -1747,6 +1812,11 @@ authAdmin.delete(
 authAdmin.get('/api/admin/seo/queue', requireAdmin(), createAdminSeoQueueHandler());
 authAdmin.get('/api/admin/seo/trend', requireAdmin(), createAdminSeoTrendHandler());
 authAdmin.get('/api/admin/seo/funnel', requireAdmin(), createAdminSeoFunnelHandler());
+authAdmin.get(
+  '/api/admin/seo/search-console-pulls',
+  requireAdmin(),
+  createAdminSeoSearchConsolePullsHandler(),
+);
 // §5.14 / AECI-1223 — the email screen. Three READS over `notification_sends` and
 // `notification_delivery_events`; no audit row, no `rateLimit()` (reads are never
 // limited). The address search is a POST so the address rides the body and never a
@@ -2236,6 +2306,10 @@ authVendor.get(
 authVendor.get('/api/vendor/data-objects', requireVendor(), createListDataObjectsHandler());
 // AECI-627. No path overlap with anything above, so ordering is free.
 authVendor.get('/api/vendor/updates', requireVendor(), createVendorUpdatesHandler());
+// AECI-1952: one count per kind of pending work no other portal read carries, for the
+// Overview's list and the tab counts. A seat is the gate. Owner-only kinds are 0 for a
+// member. A read: no limiter.
+authVendor.get('/api/vendor/needs', requireVendor(), createVendorNeedsHandler());
 // AECI-1194: the vendor's change history. A SEAT IS THE WHOLE GATE: no
 // `requireCapability` (reads are never gated, PAID_TIERS §4.3), no `rateLimit`
 // (reads are never rate-limited), and no audit row.
@@ -2699,6 +2773,11 @@ export default {
   fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
     const purger = apiCachePurgerFrom(ctx);
     const wrapped = withApiCachePurge(env, purger);
+    // AECI-2574: the admin MCP server and its OAuth endpoints (`lib/admin-mcp/`). Only
+    // these paths go through the OAuth provider. Off on a tier, they reach `app` and 404.
+    if (isAdminMcpPath(new URL(request.url).pathname)) {
+      return handleAdminMcpRequest(request, wrapped, ctx, (req, e, c) => app.fetch(req, e, c));
+    }
     const route = cacheableReadRoute(request);
     const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
     if (route && cached) {

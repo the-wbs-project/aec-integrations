@@ -7,6 +7,7 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   signal,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -295,24 +296,56 @@ import { SEGMENTED_CLASS, segmentClass } from '../shared/portal-segmented';
                 </li>
               } @else {
                 <li [attr.aria-labelledby]="'group-' + group.key">
-                  <div class="flex items-center gap-3 px-6 pt-4 pb-1">
+                  <!-- Collapsed by default: a counterpart with several integrations reads
+                       as one line until the vendor opens it. The rows stay in the DOM. The
+                       chevron is the disclosure button; its after: overlay stretches the
+                       click target over the whole header row. An open group's header keeps
+                       its fill so it reads as the header of the rows under it. -->
+                  <div [class]="groupHeaderClass(group.key)">
                     <aec-logo-or-initial
                       [claimStatus]="'stored'"
                       [src]="group.otherProduct.logo_url"
                       [name]="group.otherProduct.name"
                       size="sm"
                     />
-                    <h2 [id]="'group-' + group.key" class="m-0 min-w-0">
-                      <span
-                        class="block truncate font-body text-base font-semibold text-(--text-primary)"
-                        >{{ group.otherProduct.name }}</span
-                      >
+                    <h2 [id]="'group-' + group.key" class="m-0 min-w-0 flex-1">
+                      <span class="flex flex-wrap items-baseline gap-x-2">
+                        <span
+                          class="font-body text-base font-semibold break-words text-(--text-primary)"
+                          data-group-name
+                          >{{ group.otherProduct.name }}</span
+                        >
+                        <span class="font-body text-sm font-normal text-(--text-secondary)">{{
+                          countLine(group.integrations.length)
+                        }}</span>
+                      </span>
                     </h2>
-                    <span class="text-sm text-(--text-secondary)">{{
-                      countLine(group.integrations.length)
-                    }}</span>
+                    <button
+                      aecButton
+                      variant="ghost"
+                      iconOnly
+                      stretched
+                      type="button"
+                      [attr.aria-expanded]="isGroupOpen(group.key)"
+                      [attr.aria-controls]="'group-panel-' + group.key"
+                      [attr.aria-labelledby]="'group-' + group.key"
+                      (click)="toggleGroup(group.key)"
+                      [attr.data-testid]="'group-toggle-' + group.key"
+                      class="text-(--text-secondary)"
+                    >
+                      <!-- aec-icon's host is display: contents, so the turn goes on a wrapper. -->
+                      <span
+                        [class]="'inline-flex transition-transform duration-base ease-standard motion-reduce:transition-none'"
+                        [class.rotate-180]="isGroupOpen(group.key)"
+                        ><aec-icon name="chevron-down" decorative
+                      /></span>
+                    </button>
                   </div>
-                  <ul class="m-0 list-none p-0 ps-8">
+                  <ul
+                    [id]="'group-panel-' + group.key"
+                    [hidden]="!isGroupOpen(group.key)"
+                    class="m-0 list-none p-0 ps-8"
+                  >
                     @for (integration of group.integrations; track integration.id) {
                       <li>
                         <ng-container
@@ -447,6 +480,38 @@ export class VendorIntegrationsSection implements OnInit {
 
   protected readonly filter = signal<IntegrationFilter>(EMPTY_FILTER);
   protected readonly filterActive = computed(() => isFilterActive(this.filter()));
+
+  /**
+   * The counterpart groups the vendor has flipped from their default. A group with
+   * several integrations starts collapsed, so a long list reads as one line per
+   * product. While a filter is on, groups start open instead, because the vendor
+   * asked to see the matching rows. Any filter change resets the flips.
+   */
+  private readonly flippedGroups = linkedSignal<IntegrationFilter, ReadonlySet<string>>({
+    source: this.filter,
+    computation: () => new Set(),
+  });
+
+  protected isGroupOpen(key: string): boolean {
+    return this.filterActive() !== this.flippedGroups().has(key);
+  }
+
+  /** Hover fill when closed; a held fill while open, so the header reads as the
+   *  header of the rows under it. Matches the owned-integration rows. */
+  protected groupHeaderClass(key: string): string {
+    const base = 'relative flex cursor-pointer items-center gap-4 px-6 py-4 transition-colors';
+    return this.isGroupOpen(key)
+      ? `${base} bg-(--surface-sunken-hover)`
+      : `${base} hover:bg-(--surface-sunken)`;
+  }
+
+  protected toggleGroup(key: string): void {
+    this.flippedGroups.update((flipped) => {
+      const next = new Set(flipped);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }
 
   private readonly visible = computed(() => {
     const filter = this.filter();

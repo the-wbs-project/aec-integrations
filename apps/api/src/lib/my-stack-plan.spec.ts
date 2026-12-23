@@ -7,21 +7,29 @@
  * script's count and the erasure delete each scanned the whole table. This spec plans
  * each statement the way `live-integration-count.spec.ts` does, and plans the same
  * statements on the schema before `0153` to prove the pin fails without the index.
- * The one read that names a group could already use the partial unique index.
+ * The reads that name a group could already use the partial unique index. AECI-2564
+ * adds several groups, the scope check and the "Most matches" order to them.
  */
+import { ProductsListQuerySchema } from '@aeci/shared';
 import { count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { stackItems } from '../db/schema';
 import { makeTestDb, migrationFiles, type TestDb } from '../test/d1';
 import { readMyStack, stackErasureStatements, stackLimitSentinel } from './my-stack';
-import { listedStackProductIds } from './my-stack-matches';
+import {
+  listedStackProductIds,
+  readStackProductsByMatches,
+  readStackScopeGroups,
+  stackPartnerWhere,
+} from './my-stack-matches';
 import { stackCountsQuery } from './stack-employer-deletion';
 
 const INDEX = 'stack_items_profile_group_idx';
 const MIGRATION = migrationFiles().find((f) => f.includes('0153_'))!;
 const ME = '00000000-0000-4000-8000-000000000900';
 const GROUP = '00000000-0000-4000-8000-000000000031';
+const GROUP_2 = '00000000-0000-4000-8000-000000000032';
 
 interface Planned {
   sql: string;
@@ -74,7 +82,23 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
     'the match subquery (listedStackProductIds)': [
       explain(t, listedStackProductIds(t.db, ME).toSQL()),
     ],
-    'the match subquery, one group': [explain(t, listedStackProductIds(t.db, ME, GROUP).toSQL())],
+    'the match subquery, one group': [explain(t, listedStackProductIds(t.db, ME, [GROUP]).toSQL())],
+    // AECI-2564: several ticked groups, the scope check, and "Most matches" order.
+    'the match subquery, several groups': [
+      explain(t, listedStackProductIds(t.db, ME, [GROUP, GROUP_2]).toSQL()),
+    ],
+    'the scope check (readStackScopeGroups)': await plansOf(t, () =>
+      readStackScopeGroups(t.db, ME, [GROUP, GROUP_2]),
+    ),
+    'the most-matches page (readStackProductsByMatches)': await plansOf(t, () =>
+      readStackProductsByMatches(
+        t.db,
+        ME,
+        ProductsListQuerySchema.parse({ stack_sort: 'matches' }),
+        { groupIds: [GROUP, GROUP_2], match: 'any' },
+        stackPartnerWhere(t.db, ME, [GROUP, GROUP_2]),
+      ),
+    ),
     "the employer script's count (stackCountsQuery)": [
       explain(t, stackCountsQuery(t.db, [ME]).toSQL()),
     ],
@@ -83,6 +107,17 @@ async function accountReads(t: TestDb): Promise<Record<string, Planned[]>> {
     ],
   };
 }
+
+/**
+ * The reads that name a group. They reach `stack_items` by `profile_id` through the
+ * partial unique index, which they could before 0153 too.
+ */
+const NAMES_A_GROUP = [
+  'the match subquery, one group',
+  'the match subquery, several groups',
+  'the scope check (readStackScopeGroups)',
+  'the most-matches page (readStackProductsByMatches)',
+];
 
 interface Sqlable {
   toSQL(): { sql: string; params: unknown[] };
@@ -129,7 +164,7 @@ describe('AECI-2468: stack_items reads by account', () => {
 
   it('a read with no group filter uses the new index by name', async () => {
     const reads = await accountReads(t);
-    for (const name of Object.keys(reads).filter((n) => n !== 'the match subquery, one group')) {
+    for (const name of Object.keys(reads).filter((n) => !NAMES_A_GROUP.includes(n))) {
       for (const p of reads[name]!) {
         for (const line of stackItemLines(p)) expect(line, name).toContain(INDEX);
       }
@@ -144,7 +179,7 @@ describe('AECI-2468: stack_items reads by account', () => {
       const byAccount = Object.entries(reads).filter(([, planned]) =>
         planned.every((p) => stackItemLines(p).every((line) => BY_PROFILE.test(line))),
       );
-      expect(byAccount.map(([name]) => name)).toEqual(['the match subquery, one group']);
+      expect(byAccount.map(([name]) => name)).toEqual(NAMES_A_GROUP);
       const scans = Object.values(reads)
         .flat()
         .flatMap(stackItemLines)

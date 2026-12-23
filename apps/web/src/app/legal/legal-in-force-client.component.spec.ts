@@ -24,7 +24,7 @@ const MOMENT = legalEffectiveAtMs(DAY);
 const HOUR = 3_600_000;
 const MAPS: LegalInForceMaps = {
   ...LEGAL_IN_FORCE_MAPS,
-  policyUpcoming: { listing_accuracy: { version: '1.2', effectiveOn: DAY } },
+  policyUpcoming: { listing_accuracy: { version: '1.3', effectiveOn: DAY } },
 };
 /** What the API answers: since AECI-1969 (ruling 54) the policy switches only on its
  *  published row, which the read lists once the moment has come. */
@@ -35,7 +35,7 @@ const res = (now: number, row = true): LegalPublishedResponse => ({
       ? [
           {
             document: 'listing_accuracy',
-            version: '1.2',
+            version: '1.3',
             effective_at: new Date(MOMENT).toISOString(),
           },
         ]
@@ -62,14 +62,19 @@ function setup(platform: 'browser' | 'server', maps: LegalInForceMaps = MAPS) {
 }
 
 describe('LegalInForceClient', () => {
-  it("reads nothing with today's empty maps, or on the server", async () => {
-    const today = setup('browser', LEGAL_IN_FORCE_MAPS);
+  it('reads nothing with no upcoming entry, or on the server', async () => {
+    const today = setup('browser', {
+      ...LEGAL_IN_FORCE_MAPS,
+      agreementUpcoming: {},
+      policyUpcoming: {},
+      readerUpcoming: {},
+    });
     await today.client.refresh();
     today.http.expectNone(PATH);
     const server = setup('server');
     await server.client.refresh();
     server.http.expectNone(PATH);
-    expect(server.client.versions().policies.listing_accuracy).toBe('1.1');
+    expect(server.client.versions().policies.listing_accuracy).toBe('1.2');
   });
 
   it('decides with the API clock and keeps one answer until a moment passes', async () => {
@@ -77,7 +82,7 @@ describe('LegalInForceClient', () => {
     const first = t.client.refresh();
     t.http.expectOne(PATH).flush(res(MOMENT - 2 * HOUR));
     await first;
-    expect(t.client.versions().policies.listing_accuracy).toBe('1.1');
+    expect(t.client.versions().policies.listing_accuracy).toBe('1.2');
 
     // An hour later the moment is still ahead: the same answer, no read.
     t.advance(HOUR);
@@ -89,7 +94,7 @@ describe('LegalInForceClient', () => {
     const again = t.client.refresh();
     t.http.expectOne(PATH).flush(res(MOMENT + 1));
     await again;
-    expect(t.client.versions().policies.listing_accuracy).toBe('1.2');
+    expect(t.client.versions().policies.listing_accuracy).toBe('1.3');
 
     // No moment left: the answer holds for the page.
     t.advance(1000 * HOUR);
@@ -102,7 +107,7 @@ describe('LegalInForceClient', () => {
     const first = t.client.refresh();
     t.http.expectOne(PATH).flush(res(MOMENT + 1, false));
     await first;
-    expect(t.client.versions().policies.listing_accuracy).toBe('1.1');
+    expect(t.client.versions().policies.listing_accuracy).toBe('1.2');
   });
 
   it('a failed read keeps the build versions and asks again next time', async () => {
@@ -110,10 +115,10 @@ describe('LegalInForceClient', () => {
     const first = t.client.refresh();
     t.http.expectOne(PATH).flush('down', { status: 503, statusText: 'Service Unavailable' });
     await first;
-    expect(t.client.versions().policies.listing_accuracy).toBe('1.1');
+    expect(t.client.versions().policies.listing_accuracy).toBe('1.2');
     const again = t.client.refresh();
     t.http.expectOne(PATH).flush(res(MOMENT));
     await again;
-    expect(t.client.versions().policies.listing_accuracy).toBe('1.2');
+    expect(t.client.versions().policies.listing_accuracy).toBe('1.3');
   });
 });

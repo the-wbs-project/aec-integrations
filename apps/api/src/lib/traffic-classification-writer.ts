@@ -21,20 +21,26 @@
  *     first. This table is not the promote ledger, so the promote rule against
  *     `DO NOTHING` does not apply here.
  *
- * The statements run one after another, not in one `db.batch`: each is
- * independently idempotent, so a failure part-way leaves a prefix that the queue
- * retry completes without duplicating anything.
+ *  4. Each chunk shares one `db.batch` with its classification-day ledger row
+ *     (`page_view_classification_days`, AECI-940, `DATABASE_SCHEMA.md` §9.7a), so
+ *     the ledger never lags the rows it describes. The first batch also re-derives
+ *     the day's older versions into the ledger.
  *
- * Derived and log-class under ADR 0022: no `audit_log` row. It sends nothing and
- * changes no reported number (Phase 3, AECI-1346, switches the readers).
+ * The chunks run one batch after another, not in one `db.batch`: each is
+ * independently idempotent, so a failure part-way leaves a prefix that the queue
+ * retry completes without duplicating anything. Every committed prefix carries its
+ * ledger rows.
+ *
+ * Derived and log-class under ADR 0022: no `audit_log` row, for the ledger too.
  */
 
 import { PAGE_VIEWS_RETENTION_DAYS } from '@aeci/shared';
 import { and, count, eq, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
-import { pageViewClassifications } from '../db/schema';
+import { pageViewClassificationDays, pageViewClassifications } from '../db/schema';
 import { shiftDay } from './admin-analytics';
+import type { BatchStmt, BatchTuple } from './audit';
 import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
 import { chunked } from './promote-claims';
 import { SWARM_PRIOR_LOOKBACK_DAYS } from './swarm-detection';
@@ -185,6 +191,78 @@ async function storedCount(db: Db, day: string): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** One chunk's classification rows. `WHERE true` is required: SQLite cannot
+ *  otherwise tell the upsert clause from a join constraint after `INSERT … SELECT … FROM`.
+ *  A Drizzle builder, not `db.run(sql)`, so it waits for the batch on every driver. */
+function insertChunkStmt(
+  db: Db,
+  chunk: readonly ClassificationPayloadRow[],
+  run: { evaluatedAt: string; evidenceFrom: string; evidenceTo: string; day: string },
+): BatchStmt {
+  return db
+    .insert(pageViewClassifications)
+    .select(
+      sql`SELECT
+        NULL, json_extract(value, '$.i'), json_extract(value, '$.c'), json_extract(value, '$.r'),
+        ${TRAFFIC_CLASSIFIER_VERSION}, ${run.evaluatedAt},
+        ${run.evidenceFrom}, ${run.evidenceTo}, ${run.day}, ${run.evaluatedAt}
+      FROM json_each(${JSON.stringify(chunk)})
+      WHERE true`,
+    )
+    .onConflictDoNothing({
+      target: [pageViewClassifications.pageViewId, pageViewClassifications.classifierVersion],
+    });
+}
+
+/** Keep the greater `last_evaluated_at`, so writers in any order agree. */
+const LEDGER_KEEP_LATEST = {
+  target: [pageViewClassificationDays.viewDay, pageViewClassificationDays.classifierVersion],
+  set: {
+    lastEvaluatedAt: sql`max(${pageViewClassificationDays.lastEvaluatedAt}, excluded.last_evaluated_at)`,
+  },
+};
+
+/**
+ * The ledger row for the chunk's version, from the stored rows of exactly the chunk's
+ * views (AECI-940, `DATABASE_SCHEMA.md` §9.7a). It reads what the table holds after
+ * the insert, never the run's clock, so a same-version re-run that inserted nothing
+ * leaves the row as the first run wrote it, the value the old scan returned. One seek
+ * of `page_view_classifications_view_version_idx` per view, the same rows the insert's
+ * conflict check reads. A chunk is one day, so the group is one row.
+ */
+function ledgerUpsertChunkStmt(db: Db, ids: readonly number[]): BatchStmt {
+  return db
+    .insert(pageViewClassificationDays)
+    .select(
+      sql`SELECT pvc.view_day, pvc.classifier_version, max(pvc.evaluated_at)
+        FROM json_each(${JSON.stringify(ids)}) AS j
+        JOIN ${pageViewClassifications} AS pvc
+          ON pvc.page_view_id = j.value AND pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
+       WHERE true
+       GROUP BY pvc.view_day, pvc.classifier_version`,
+    )
+    .onConflictDoUpdate(LEDGER_KEEP_LATEST);
+}
+
+/**
+ * Every version already stored for `day`, re-derived into the ledger. Runs once per
+ * run, before the first chunk. A fresh nightly day has no rows yet and reads none. A
+ * re-classification at a new version reads the day's older rows once. It closes the
+ * one gap the reader's fallback cannot see: a day the ledger holds at the new version
+ * but not at an older one written before the ledger existed.
+ */
+export function ledgerRefreshDayStmt(db: Db, day: string): BatchStmt {
+  return db
+    .insert(pageViewClassificationDays)
+    .select(
+      sql`SELECT view_day, classifier_version, max(evaluated_at)
+        FROM ${pageViewClassifications}
+       WHERE view_day = ${day}
+       GROUP BY view_day, classifier_version`,
+    )
+    .onConflictDoUpdate(LEDGER_KEEP_LATEST);
+}
+
 /**
  * Classify and store one UTC day. Throws on a D1 failure; the caller rethrows so
  * the queue retries, which is safe because the insert is idempotent per version.
@@ -207,22 +285,28 @@ export async function classifyDay(
   });
 
   const before = await storedCount(db, day);
+  let first = true;
   for (const chunk of chunked(payload, CLASSIFICATION_ROWS_PER_STATEMENT)) {
-    // `WHERE true` is required: SQLite cannot otherwise tell the upsert clause
-    // from a join constraint after `INSERT … SELECT … FROM`.
-    await db.run(sql`
-      INSERT INTO page_view_classifications (
-        page_view_id, class, reason_codes, classifier_version, evaluated_at,
-        evidence_from, evidence_to, view_day, created_at
-      )
-      SELECT
-        json_extract(value, '$.i'), json_extract(value, '$.c'), json_extract(value, '$.r'),
-        ${TRAFFIC_CLASSIFIER_VERSION}, ${evaluatedAt},
-        ${built.evidence.from}, ${built.evidence.to}, ${day}, ${evaluatedAt}
-      FROM json_each(${JSON.stringify(chunk)})
-      WHERE true
-      ON CONFLICT (page_view_id, classifier_version) DO NOTHING
-    `);
+    // AECI-940: each chunk and the ledger rows that describe it commit together, so
+    // the ledger never holds less than the table. The first batch of a run also
+    // re-derives the day's other versions, which heals a day classified before the
+    // ledger existed and now re-classified at a new version.
+    const statements: BatchStmt[] = [];
+    if (first) statements.push(ledgerRefreshDayStmt(db, day));
+    statements.push(
+      insertChunkStmt(db, chunk, {
+        evaluatedAt,
+        evidenceFrom: built.evidence.from,
+        evidenceTo: built.evidence.to,
+        day,
+      }),
+      ledgerUpsertChunkStmt(
+        db,
+        chunk.map((r) => r.i),
+      ),
+    );
+    await db.batch(statements as BatchTuple);
+    first = false;
   }
   const after = await storedCount(db, day);
 

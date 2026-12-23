@@ -67,7 +67,7 @@
     <div
       aecCard
       stripe="forest"
-      class="flex flex-col gap-4 py-6 pe-6 ps-8"
+      [class]="'flex flex-col gap-4 py-6 pe-6 ps-8'"
       data-testid="review-score-overall"
     >
       <aec-figure
@@ -89,7 +89,7 @@
     <div
       aecCard
       stripe="clay"
-      class="flex flex-col gap-4 py-6 pe-6 ps-8"
+      [class]="'flex flex-col gap-4 py-6 pe-6 ps-8'"
       data-testid="review-score-onboarding"
     >
       <aec-figure
@@ -110,7 +110,7 @@
     </div>
     <div
       aecCard
-      class="flex flex-col justify-between gap-4 px-8 py-6 md:col-span-2 xl:col-span-1"
+      [class]="'flex flex-col justify-between gap-4 px-8 py-6 md:col-span-2 xl:col-span-1'"
       data-testid="review-scale"
     >
       <div class="relative mx-6 h-[108px]" aria-hidden="true">
@@ -179,8 +179,7 @@
   </div>
 
   <ul
-    class="grid grid-cols-1 items-start gap-6"
-    [class]="listColumnsClass()"
+    [class]="'grid grid-cols-1 items-start gap-6 ' + listColumnsClass()"
     data-testid="review-list"
   >
     @for (r of reviews(); track r.id) {
@@ -192,7 +191,7 @@
            the review text (DESIGN.md section 4, clash 14). Each is its own
            labelled section with its own fill, so it is never read or styled
            as part of the review. -->
-      <article aecCard class="flex flex-col gap-4 p-6" [attr.aria-labelledby]="titleId(r)">
+      <article aecCard [class]="'flex flex-col gap-4 p-6'" [attr.aria-labelledby]="titleId(r)">
         <div class="flex flex-col gap-4" data-testid="review-original">
           <div class="flex flex-col gap-1">
             <!-- An h4 under the list's h3 "Newest first" (AECI-1720). -->
@@ -332,7 +331,7 @@
         <section
           aecCard
           nested
-          class="space-y-2 p-4"
+          [class]="'space-y-2 p-4'"
           [attr.aria-labelledby]="replyLabelId(r, i)"
           data-testid="vendor-response"
         >

@@ -31,9 +31,10 @@
  * The `traffic-classify` job (`scheduled.ts`), right after it classifies yesterday,
  * so yesterday's rows carry their class. A classification backfill rebuilds each day
  * it classifies. One day is one `db.batch`: delete the day, insert it from
- * `page_views`, upsert its ledger row. Derived and exempt from `audit_log` (ADR 0022,
- * 2026-12-06 amendment): the delete never loses anything the same batch does not
- * re-derive. The retention delete at 400 days rides the 03:00 prune's audit row.
+ * `page_views`, upsert its ledger row. The nightly run pauses before each day so the
+ * 32 batches stay inside D1's per-database budget (AECI-2582). Derived and exempt
+ * from `audit_log` (ADR 0022, 2026-12-06 amendment): the delete never loses anything
+ * the same batch does not re-derive. The retention delete at 400 days rides the 03:00 prune's audit row.
  */
 
 import { and, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
@@ -158,17 +159,35 @@ export async function buildProductDailyDay(
 }
 
 /**
+ * How long the nightly rebuild waits before each day's batch (AECI-2582). D1 refuses a
+ * database that spends too much in a 10-second window ("D1 DB is overloaded"). Each
+ * day's insert-select reads the whole day of `page_views` with the correlated
+ * `NOT_INTERNAL` check, and 32 of them back to back, right after the classify writes,
+ * spent that budget on a heavy day (17,397 views on 2026-12-16). The pause spreads the
+ * run over about 32 extra seconds of wall time, which a queue consumer has to spare.
+ */
+export const ROLLUP_DAY_PAUSE_MS = 1_000;
+
+const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * The nightly rebuild: {@link ROLLUP_REBUILD_DAYS} days ending `throughDay`, newest
- * first, so a run cut short has still built the days the reads use most. Throws on the
- * first failure; the job rethrows and the queue retries the whole run.
+ * first, so a run cut short has still built the days the reads use most. It waits
+ * {@link ROLLUP_DAY_PAUSE_MS} before every day, the first included, so the first batch
+ * does not land in the same D1 window as the classify writes. Throws on the first
+ * failure; the job rethrows and the queue retries the whole run.
  */
 export async function rebuildRecentProductDaily(
   db: Db,
   throughDay: string,
   now: Date = new Date(),
   days: number = ROLLUP_REBUILD_DAYS,
+  pace: { sleep?: (ms: number) => Promise<void>; pauseMs?: number } = {},
 ): Promise<{ from: string; through: string; days: number }> {
+  const sleep = pace.sleep ?? realSleep;
+  const pauseMs = pace.pauseMs ?? ROLLUP_DAY_PAUSE_MS;
   for (let i = 0; i < days; i += 1) {
+    await sleep(pauseMs);
     await buildProductDailyDay(db, addDays(throughDay, -i), now);
   }
   return { from: addDays(throughDay, -(days - 1)), through: throughDay, days };

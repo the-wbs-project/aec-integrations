@@ -170,4 +170,42 @@ describe('AecSelect', () => {
     expect(btn.getAttribute('role')).toBe('combobox');
     expect(btn.getAttribute('aria-expanded')).toBe('false');
   });
+
+  // AECI-2476 C2: a click on an option dropped focus to <body>. The pick hands it back to
+  // the trigger. The open listbox is jsdom-hostile, so the pick is driven through the
+  // same handler the listbox's valueChange calls.
+  it('hands focus back to the trigger after a pick, and emits the value', () => {
+    const { fixture, el } = setup(null);
+    document.body.appendChild(el);
+    const picked: (string | null)[] = [];
+    fixture.componentInstance.changed.subscribe((v) => picked.push(v));
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    const select = fixture.componentInstance as unknown as {
+      selection: { set(v: AecSelectOption[]): void };
+      onChange(): void;
+    };
+    select.selection.set([OPTIONS[1]!]);
+    select.onChange();
+
+    expect(document.activeElement).toBe(trigger(el));
+    expect(picked).toEqual(['Google']);
+    el.remove();
+  });
+
+  // AECI-2508: "Add to a group" on the product hero's Forest ground.
+  it('on-brand with a hidden label: the label names the trigger for assistive tech only', () => {
+    const { el } = setup(null, OPTIONS, {
+      tone: 'on-brand',
+      labelHidden: true,
+      placeholder: 'Add to a group',
+    });
+    const label = el.querySelector('[id$="-label"]')!;
+    expect(label.className).toBe('sr-only');
+    const btn = trigger(el);
+    expect(btn.getAttribute('aria-labelledby')).toContain(label.id);
+    expect(btn.className).toContain('aec-btn-on-brand-secondary');
+    expect(btn.className).not.toContain('aec-field-control');
+  });
 });

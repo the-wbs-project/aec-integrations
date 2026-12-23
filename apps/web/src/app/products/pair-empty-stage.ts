@@ -165,8 +165,10 @@ const CARD_CATEGORIES = 2;
           </div>
         }
         <div
-          [class]="card.placeClass"
-          class="relative z-10 rounded-panel bg-(--surface-base) p-4 text-(--text-primary) shadow-card transition-transform duration-slow ease-standard md:w-[338px] md:rounded-card md:px-6 md:pt-6 md:pb-4"
+          [class]="
+            'relative z-10 rounded-panel bg-(--surface-base) p-4 text-(--text-primary) shadow-card transition-transform duration-slow ease-standard md:w-[338px] md:rounded-card md:px-6 md:pt-6 md:pb-4 ' +
+            card.placeClass
+          "
           [attr.data-testid]="'pair-side-' + card.key"
         >
           <span

@@ -93,17 +93,30 @@ function layoutSettled(page: Page): Promise<number> {
  * DOM click so Playwright does not scroll anything into view first. Returns the
  * `scrollY` at the click: the position the router saves for Back.
  */
-async function clickVisibleCard(page: Page): Promise<{ y: number; href: string }> {
-  const hit = await page.evaluate((selector) => {
-    const link = [...document.querySelectorAll<HTMLAnchorElement>(selector)].find((a) => {
-      const r = a.getBoundingClientRect();
-      return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
-    });
-    if (!link) return null;
-    const y = Math.round(window.scrollY);
-    link.click();
-    return { y, href: link.getAttribute('href')! };
-  }, LISTING_CARD_LINKS);
+async function clickVisibleCard(
+  page: Page,
+  focusFirst = false,
+): Promise<{ y: number; href: string; index: number }> {
+  const hit = await page.evaluate(
+    ([selector, focusFirst]) => {
+      const link = [...document.querySelectorAll<HTMLAnchorElement>(selector)].find((a) => {
+        const r = a.getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+      });
+      if (!link) return null;
+      const y = Math.round(window.scrollY);
+      const href = link.getAttribute('href')!;
+      const index = [...document.querySelectorAll('a[href]')]
+        .filter((a) => a.getAttribute('href') === href)
+        .indexOf(link);
+      // A keyboard press: the link holds focus when the navigation starts, as Enter
+      // leaves it. `preventScroll`, so the position under test does not move.
+      if (focusFirst) link.focus({ preventScroll: true });
+      link.click();
+      return { y, href, index };
+    },
+    [LISTING_CARD_LINKS, focusFirst] as const,
+  );
   expect(hit, 'a product card is on screen to click').not.toBeNull();
   return hit!;
 }
@@ -116,7 +129,12 @@ async function clickVisibleCard(page: Page): Promise<{ y: number; href: string }
  * setup runs again. Fails, rather than skips, when every attempt loads a new
  * document, so a broken hydration stays red.
  */
-async function scrollListingThenClickThrough(page: Page, maxAttempts = 4): Promise<number> {
+async function scrollListingThenClickThrough(
+  page: Page,
+  maxAttempts = 4,
+  onClick?: (card: { href: string; index: number }) => void,
+  focusFirst = false,
+): Promise<number> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     await page.goto('/products');
     await expect(page.locator('app-root')).toBeAttached();
@@ -157,7 +175,8 @@ async function scrollListingThenClickThrough(page: Page, maxAttempts = 4): Promi
     await markDocument(page);
     // A DOM click on a card already on screen. Playwright's own click would first
     // scroll the first row into view and so change the position under test.
-    const { y } = await clickVisibleCard(page);
+    const { y, href, index } = await clickVisibleCard(page, focusFirst);
+    onClick?.({ href, index });
     await expect(page).toHaveURL(/\/products\/[^/]+$/);
     await expect(page.locator('aec-product-detail')).toBeVisible();
     if (await documentMarked(page)) return y;
@@ -502,7 +521,7 @@ const FILTERED: FilteredCase[] = [
     url: async (page) => {
       const [first, second] = busiest((await facetCounts(page)).phases);
       return first && second
-        ? `/products?phase_id=${[first.id, second.id].sort().join(',')}`
+        ? `/products?phase=${[first.slug, second.slug].sort().join(',')}`
         : null;
     },
   },
@@ -512,7 +531,7 @@ const FILTERED: FilteredCase[] = [
       const [phase] = busiest((await facetCounts(page)).phases);
       if (!phase) return null;
       const [audience] = busiest((await facetCounts(page, `?phase_id=${phase.id}`)).audiences);
-      return audience ? `/phases/${phase.slug}?audience_id=${audience.id}` : null;
+      return audience ? `/phases/${phase.slug}?audience=${audience.slug}` : null;
     },
   },
 ];
@@ -598,7 +617,7 @@ const FILTER_PLANS: { name: string; plan: (page: Page) => Promise<FilterPlan | n
               { group: 'Phases', name: first.name },
               { group: 'Phases', name: second.name },
             ],
-            end: `/products?phase_id=${[first.id, second.id].sort().join(',')}`,
+            end: `/products?phase=${[first.slug, second.slug].sort().join(',')}`,
           }
         : null;
     },
@@ -613,7 +632,7 @@ const FILTER_PLANS: { name: string; plan: (page: Page) => Promise<FilterPlan | n
         ? {
             start: `/phases/${phase.slug}`,
             clicks: [{ group: 'Audiences', name: audience.name }],
-            end: `/phases/${phase.slug}?audience_id=${audience.id}`,
+            end: `/phases/${phase.slug}?audience=${audience.slug}`,
           }
         : null;
     },
@@ -697,7 +716,9 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
       let clickedAt = 0;
       for (const click of steps!.clicks) {
         clickedAt = await clickFilter(page, click);
-        await expect(page).toHaveURL(new RegExp(click.group === 'Phases' ? 'phase_id=' : '_id='));
+        await expect(page).toHaveURL(
+          new RegExp(click.group === 'Phases' ? '[?&]phase=' : '[?&](audience|trade|category)='),
+        );
         await layoutSettled(page);
       }
       await expect(page).toHaveURL(urlEndingWith(steps!.end));
@@ -739,7 +760,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     await markDocument(page);
 
     const clickedAt = await clickFilter(page, { group: 'Phases', name: phase!.name });
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     const filteredAt = await layoutSettled(page);
     const filteredCards = await cards.count();
 
@@ -749,7 +770,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     expect(await cards.count(), 'the "Load more" page is still there').toBe(loaded);
 
     await page.goForward();
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     await expectRestored(page, filteredAt, 'Forward across the filter click');
     expect(await cards.count()).toBe(filteredCards);
   });
@@ -773,7 +794,7 @@ test.describe('Back and Forward between filter states on one page (AECI-1900)', 
     await markDocument(page);
 
     const clickedAt = await clickFilter(page, { group: 'Phases', name: phase!.name });
-    await expect(page).toHaveURL(/phase_id=/);
+    await expect(page).toHaveURL(/[?&]phase=/);
     // The filter starts at its own page 1: the panel drops `?page=`.
     await expect(page).not.toHaveURL(/[?&]page=/);
     await layoutSettled(page);
@@ -1383,6 +1404,32 @@ test.describe('smooth scrolling is scoped to in-page section links', () => {
       offsets.length,
       `Back must restore instantly, saw ${offsets.join(', ')} ending at ${end}`,
     ).toBeLessThanOrEqual(3);
+  });
+
+  test('Back returns focus to the card that was pressed, without moving the page (AECI-2009)', async ({
+    page,
+  }) => {
+    let card = { href: '', index: -1 };
+    const saved = await scrollListingThenClickThrough(page, 4, (c) => (card = c), true);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/products$/, { timeout: 15_000 });
+    expect(await documentMarked(page), 'Back must stay in the same document').toBe(true);
+    const end = await layoutSettled(page);
+    expect(
+      Math.abs(end - saved),
+      `Back must restore ${saved}, landed at ${end}`,
+    ).toBeLessThanOrEqual(RESTORE_TOLERANCE_PX);
+    // The same card again: the link with that href at the same position, not the h1.
+    const focused = await page.evaluate(() => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLAnchorElement)) return null;
+      const href = active.getAttribute('href')!;
+      const index = [...document.querySelectorAll('a[href]')]
+        .filter((a) => a.getAttribute('href') === href)
+        .indexOf(active);
+      return { href, index };
+    });
+    expect(focused).toEqual(card);
   });
 });
 

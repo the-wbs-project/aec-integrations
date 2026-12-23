@@ -41,7 +41,7 @@ does not restate those terms.
 | 6 | Subscriptions have a **source**: Stripe, invoice (PO or bespoke deal, recorded by AECi with an invoice reference and end date), or complimentary (pilot, end date, no card). |
 | 7 | Prices: $250 a year, $25 a month. Monthly has **no commitment**. No volume tiers; a volume deal is an invoice-sourced grant. *Now stated in `PRICING_RULES.md` §2.* |
 | 8 | Payment is **Stripe** (Checkout launched from our portal, Stripe Billing for renewals, card by default, Stripe invoice on request). The founding discount is a Stripe coupon. A pilot is a complimentary subscription, not a coupon. The per-vendor price override is retired. *Discounts: `PRICING_RULES.md` §3.* |
-| 9 | The Managed Plan Agreement is accepted by the required box on the Stripe checkout page. A new version binds at the next renewal or purchase, announced in the 45-day email (30-day until AECI-1596). Nothing is re-signed mid-term. *As built 2026-11-12 (AECI-1620):* publishing a material version also sends its own change notice at publish, at least 30 days ahead, to the owner seats and billing email of every company with a live subscription (§3 step 12). *As built 2026-11-12 (AECI-1690):* a renewal binds the version in force at the new period's start. A monthly charge does not bind a version that needs acceptance until an owner seat has accepted it, and the subscriptions keep the version they carry. Nothing is cancelled for it (§3 step 9, ADR 0047). |
+| 9 | The Managed Plan Agreement is accepted by the required box on the Stripe checkout page. A new version binds at the next renewal or purchase, announced in the 45-day email (30-day until AECI-1596). Nothing is re-signed mid-term. *As built 2026-11-12 (AECI-1620):* publishing a material version also sends its own change notice at publish to the owner seats and billing email of every company with a live subscription (§3 step 12). Later versions need at least 30 days' notice; the first needs only a future effective moment (AECI-2478). *As built 2026-11-12 (AECI-1690):* a renewal binds the version in force at the new period's start. A monthly charge does not bind a version that needs acceptance until an owner seat has accepted it, and the subscriptions keep the version they carry. Nothing is cancelled for it (§3 step 9, ADR 0047). |
 | 10 | Only owner seats buy. One Stripe customer per billing account; a second purchase changes quantity. |
 | 11 | A subscription, once assigned, stays on its product until renewal. Unassigning early is a request to AECi, approved in the admin panel. A vendor may flag a product "release subscription at renewal" for a sunsetting product. |
 | 12 | Fewer subscriptions than assigned products at renewal: the vendor chooses before the date, else oldest assignment keeps the subscription and we email. |
@@ -88,9 +88,9 @@ Ruled 2026-10-28 (Chris, the E9 plan check):
   binds the version in force at its period start, held back on a monthly charge for a version that
   needs an acceptance nobody gave (decision 9, AECI-1690). So every agreement bump appends the old
   version to `LEGAL_AGREEMENT_KNOWN_VERSIONS`.
-- **R2, production gating.** The per-env var `STRIPE_CHECKOUT_ENABLED` is `"false"` on production
-  until the switch-on, and on demo while demo mirrors production (2026-10-31). It is `"true"` on
-  local and staging. When it is off, or `STRIPE_SECRET_KEY` is unset, the
+- **R2, production gating.** The per-env var `STRIPE_CHECKOUT_ENABLED` was `"false"` on production
+  until the switch-on on December 17, 2026, after the Managed Plan Agreement took effect. It is
+  `"true"` on local, staging, demo and production. When it is off, or `STRIPE_SECRET_KEY` is unset, the
   checkout, add and portal routes answer `503 STRIPE_UNAVAILABLE` and the Billing tab hides the
   panel. The webhook does not read the flag. Stripe secrets are recommended, never required, on
   every tier.
@@ -315,8 +315,10 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
     event is handled, so a chargeback is not automated. An operator who wants the products on Free
     cancels the Stripe subscription, which ends the subscriptions for good rather than until settled.
 12. **A new agreement version.** *As built 2026-11-12 (AECI-1620, counsel Q3).* An operator
-    publishes the version on `/admin/legal` (`ADMIN_PANEL_SPEC.md` §5.22) at least 30 days before it
-    takes effect. When it is a material change, the publish queues the change notice
+    publishes a later version on `/admin/legal` (`ADMIN_PANEL_SPEC.md` §5.22) at least 30 days before it
+    takes effect. *As built 2026-12-10 (AECI-2478, ruling 97):* a document's first in-force
+    version needs only a future effective date, because counsel's Q60 answer says it is not a
+    change. It still sends the change notice. When it is a material change, the publish queues the change notice
     `legal-terms-change`, one message per affected company on `aeci-legal-notice-{env}`
     (`apps/api/src/lib/legal-notice.ts`). Since AECI-1977 (ruling 62, 2026-11-20) every version of
     either agreement is material: both "Changes" sections promise the email for every new version,

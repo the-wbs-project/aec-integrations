@@ -129,7 +129,7 @@
               type="button"
               class="mt-1"
               [id]="triggerId(row.vendor_id)"
-              [attr.aria-expanded]="acting()?.vendorId === row.vendor_id"
+              aria-haspopup="dialog"
               [attr.aria-label]="liftLabel(row.company_name)"
               (click)="open(row.vendor_id, 'lift')"
               i18n="@@admin.brandAssets.action.lift"
@@ -143,7 +143,7 @@
               compact
               type="button"
               [id]="triggerId(row.vendor_id)"
-              [attr.aria-expanded]="acting()?.vendorId === row.vendor_id"
+              aria-haspopup="dialog"
               [attr.aria-label]="holdLabel(row.company_name)"
               (click)="open(row.vendor_id, 'hold')"
               i18n="@@admin.brandAssets.action.hold"
@@ -153,124 +153,130 @@
             }
           </td>
         </tr>
-        @if (acting()?.vendorId === row.vendor_id) {
-        <tr [class]="t.detailRow">
-          <td colspan="7" [class]="t.detailCell">
-            <div [class]="t.detailInner">
-              <form
-                method="dialog"
-                novalidate
-                [class]="formClass"
-                data-testid="brand-asset-hold-form"
-                (aecSubmit)="confirm()"
-                (keydown.escape)="cancel()"
-              >
-                <p [class]="noticeClass" role="note">
-                  @if (acting()?.action === 'hold') {
-                  <ng-container i18n="@@admin.brandAssets.form.holdNote">
-                    The hold keeps the logos up until the last daily run before the limit. The
-                    removal runs then at the latest.
-                  </ng-container>
-                  } @else {
-                  <ng-container i18n="@@admin.brandAssets.form.liftNote">
-                    Lifting the hold puts this company back on the next daily run.
-                  </ng-container>
-                  }
-                </p>
-                <div [class]="fieldClass">
-                  <label
-                    [class]="labelClass"
-                    [attr.for]="'brand-asset-reason-' + row.vendor_id"
-                    i18n="@@admin.brandAssets.field.reason"
-                  >
-                    Reason (required)
-                  </label>
-                  <p
-                    [class]="hintClass"
-                    [attr.id]="'brand-asset-reason-hint-' + row.vendor_id"
-                    i18n="@@admin.brandAssets.field.reasonHint"
-                  >
-                    Recorded in the audit trail. Up to {{ reasonMax }} characters.
-                  </p>
-                  <textarea
-                    #reasonInput
-                    rows="2"
-                    [class]="inputClass"
-                    class="min-h-20 resize-y"
-                    [attr.id]="'brand-asset-reason-' + row.vendor_id"
-                    [attr.maxlength]="reasonMax"
-                    [attr.aria-describedby]="'brand-asset-reason-hint-' + row.vendor_id + (reasonError() ? ' brand-asset-reason-error-' + row.vendor_id : '')"
-                    [attr.aria-invalid]="reasonError() ? 'true' : null"
-                    aria-required="true"
-                    [value]="reason()"
-                    (input)="onReasonInput($event)"
-                  ></textarea>
-                  @if (reasonError()) {
-                  <p
-                    [class]="errorClass"
-                    role="alert"
-                    [attr.id]="'brand-asset-reason-error-' + row.vendor_id"
-                    i18n="@@admin.brandAssets.field.reasonError"
-                  >
-                    Write a reason first.
-                  </p>
-                  }
-                </div>
-                <div [class]="fieldClass">
-                  <label
-                    [class]="labelClass"
-                    [attr.for]="'brand-asset-note-' + row.vendor_id"
-                    i18n="@@admin.brandAssets.field.note"
-                  >
-                    Internal note (optional)
-                  </label>
-                  <textarea
-                    rows="2"
-                    [class]="inputClass"
-                    class="min-h-20 resize-y"
-                    [attr.id]="'brand-asset-note-' + row.vendor_id"
-                    [attr.maxlength]="reasonMax"
-                    [value]="internalNote()"
-                    (input)="onNoteInput($event)"
-                  ></textarea>
-                </div>
-                @if (failedMessage()) {
-                <p
-                  [id]="'brand-asset-failed-' + row.vendor_id"
-                  tabindex="-1"
-                  [class]="failedTextClass"
-                  role="alert"
-                >
-                  {{ failedMessage() }}
-                </p>
-                }
-                <div [class]="actionsClass">
-                  <button aecButton compact type="submit" [disabled]="pending()">
-                    @if (acting()?.action === 'hold') {
-                    <span i18n="@@admin.brandAssets.form.confirmHold">Hold the removal</span>
-                    } @else {
-                    <span i18n="@@admin.brandAssets.form.confirmLift">Lift the hold</span>
-                    }
-                  </button>
-                  <button
-                    aecButton
-                    variant="ghost"
-                    type="button"
-                    [disabled]="pending()"
-                    (click)="cancel()"
-                    i18n="@@admin.brandAssets.form.cancel"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </div>
-          </td>
-        </tr>
-        }
       </tbody>
       }
     </table>
   </div>
   }
+  <!-- AECI-2549: Hold and Lift hold open in the console's form dialog, one instance
+       outside the list so the reload after a write cannot destroy it. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogRow()?.company_name ?? null"
+    [busy]="pending()"
+    testId="brand-asset-hold-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (acting(); as d) { @if (dialogRow(); as r) {
+      <form
+        method="dialog"
+        novalidate
+        [class]="formClass"
+        data-testid="brand-asset-hold-form"
+        (aecSubmit)="confirm()"
+      >
+        <p [class]="noticeClass" role="note">
+          @if (d.action === 'hold') {
+          <ng-container i18n="@@admin.brandAssets.form.holdNote">
+            The hold keeps the logos up until the last daily run before the limit. The removal runs
+            then at the latest.
+          </ng-container>
+          } @else {
+          <ng-container i18n="@@admin.brandAssets.form.liftNote">
+            Lifting the hold puts this company back on the next daily run.
+          </ng-container>
+          }
+        </p>
+        <div [class]="fieldClass">
+          <label
+            [class]="labelClass"
+            [attr.for]="'brand-asset-reason-' + r.vendor_id"
+            i18n="@@admin.brandAssets.field.reason"
+          >
+            Reason (required)
+          </label>
+          <p
+            [class]="hintClass"
+            [attr.id]="'brand-asset-reason-hint-' + r.vendor_id"
+            i18n="@@admin.brandAssets.field.reasonHint"
+          >
+            Recorded in the audit trail. Up to {{ reasonMax }} characters.
+          </p>
+          <textarea
+            #reasonInput
+            rows="2"
+            [class]="inputClass"
+            class="min-h-20 resize-y"
+            [attr.id]="'brand-asset-reason-' + r.vendor_id"
+            [attr.maxlength]="reasonMax"
+            [attr.aria-describedby]="'brand-asset-reason-hint-' + r.vendor_id + (reasonError() ? ' brand-asset-reason-error-' + r.vendor_id : '')"
+            [attr.aria-invalid]="reasonError() ? 'true' : null"
+            aria-required="true"
+            [value]="reason()"
+            (input)="onReasonInput($event)"
+          ></textarea>
+          @if (reasonError()) {
+          <p
+            [class]="errorClass"
+            role="alert"
+            [attr.id]="'brand-asset-reason-error-' + r.vendor_id"
+            i18n="@@admin.brandAssets.field.reasonError"
+          >
+            Write a reason first.
+          </p>
+          }
+        </div>
+        <div [class]="fieldClass">
+          <label
+            [class]="labelClass"
+            [attr.for]="'brand-asset-note-' + r.vendor_id"
+            i18n="@@admin.brandAssets.field.note"
+          >
+            Internal note (optional)
+          </label>
+          <textarea
+            rows="2"
+            [class]="inputClass"
+            class="min-h-20 resize-y"
+            [attr.id]="'brand-asset-note-' + r.vendor_id"
+            [attr.maxlength]="reasonMax"
+            [value]="internalNote()"
+            (input)="onNoteInput($event)"
+          ></textarea>
+        </div>
+        @if (failedMessage()) {
+        <p
+          [id]="'brand-asset-failed-' + r.vendor_id"
+          tabindex="-1"
+          [class]="failedTextClass"
+          role="alert"
+        >
+          {{ failedMessage() }}
+        </p>
+        }
+        <div [class]="actionsClass">
+          <button aecButton compact type="submit" [disabled]="pending()">
+            @if (d.action === 'hold') {
+            <span i18n="@@admin.brandAssets.form.confirmHold">Hold the removal</span>
+            } @else {
+            <span i18n="@@admin.brandAssets.form.confirmLift">Lift the hold</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            [disabled]="pending()"
+            (click)="dlg.close()"
+            i18n="@@admin.brandAssets.form.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

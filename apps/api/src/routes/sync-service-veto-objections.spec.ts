@@ -20,6 +20,10 @@ vi.mock('../lib/algolia-sync', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lib/algolia-sync')>();
   return { ...real, syncIndexTargets: vi.fn(async () => []) };
 });
+vi.mock('../posthog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../posthog')>()),
+  logBatchToPosthog: vi.fn(),
+}));
 vi.mock('../lib/email', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lib/email')>();
   return {
@@ -46,6 +50,7 @@ import { readAdminQueueCounts } from '../lib/admin-queue-counts';
 import type { AuthzVariables } from '../lib/authz';
 import { businessWindowEnd } from '../lib/business-days';
 import { sendVetoObjectionSubmittedNotification } from '../lib/email';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import {
@@ -211,6 +216,13 @@ const removal = async () => {
 };
 const object = (vetoId: string, body: unknown, auth = AUTH_RIVETS) =>
   call(auth, `/api/vendor/vetoes/${vetoId}/objections`, 'POST', body);
+
+/** The PostHog copies of the audit rows with this action (AECI-2548). */
+const forwarded = (action: string) =>
+  vi
+    .mocked(logBatchToPosthog)
+    .mock.calls.flatMap((args) => args[3])
+    .filter((event) => event.action === action);
 const FALSE_ON_ITS_FACE = {
   ground: 'reason_plainly_false',
   explanation: 'Procore lists this sync on its own marketplace page.',
@@ -246,6 +258,28 @@ describe('the Sync Service objects to a removal (ruling 66)', () => {
       .from(auditLog)
       .where(eq(auditLog.action, 'integration.veto_objection.filed'));
     expect(audit).toMatchObject({ entityType: 'sync_service_veto_objection', vendorId: RIVETS });
+  });
+
+  it('forwards the objection audit row to PostHog with the objecting vendor (AECI-2548)', async () => {
+    const vetoId = await removal();
+    vi.mocked(logBatchToPosthog).mockClear();
+    const res = await object(vetoId, FALSE_ON_ITS_FACE);
+    expect(res.status).toBe(201);
+    expect(forwarded('integration.veto_objection.filed')).toEqual([
+      expect.objectContaining({
+        entity_id: res.body.objection.id,
+        vendor_id: RIVETS,
+        source: 'vendor-portal',
+      }),
+    ]);
+  });
+
+  it('a refused objection forwards nothing', async () => {
+    const vetoId = await removal();
+    await object(vetoId, FALSE_ON_ITS_FACE);
+    vi.mocked(logBatchToPosthog).mockClear();
+    expect((await object(vetoId, FALSE_ON_ITS_FACE)).status).toBe(409);
+    expect(forwarded('integration.veto_objection.filed')).toEqual([]);
   });
 
   it('refuses any ground outside the three, and "plainly false" without an https link', async () => {
@@ -399,6 +433,41 @@ describe('AECi decides an objection', () => {
     });
     // A new objection may follow a decline.
     expect((await object(vetoId, FALSE_ON_ITS_FACE)).status).toBe(201);
+  });
+
+  it('decline forwards the decision row and the notice row to PostHog (AECI-2559)', async () => {
+    const vetoId = await removal();
+    const filed = await object(vetoId, FALSE_ON_ITS_FACE);
+    vi.mocked(logBatchToPosthog).mockClear();
+    const res = await call(
+      AUTH_ADMIN,
+      `/api/admin/veto-objections/${filed.body.objection.id}`,
+      'PATCH',
+      { decision: 'decline', note: 'The seat was active and held by Procore.' },
+    );
+    expect(res.status).toBe(200);
+    expect(forwarded('integration.veto_objection.declined')).toEqual([
+      expect.objectContaining({
+        entity_id: filed.body.objection.id,
+        vendor_id: RIVETS,
+        source: 'admin-moderation',
+      }),
+    ]);
+    expect(forwarded(NOTIFICATION_SENT_ACTION)).toEqual([
+      expect.objectContaining({ vendor_id: RIVETS, source: 'admin-moderation' }),
+    ]);
+  });
+
+  it('a refused decline forwards nothing', async () => {
+    const vetoId = await removal();
+    const filed = await object(vetoId, FALSE_ON_ITS_FACE);
+    const path = `/api/admin/veto-objections/${filed.body.objection.id}`;
+    await call(AUTH_ADMIN, path, 'PATCH', { decision: 'decline', note: 'First answer.' });
+    vi.mocked(logBatchToPosthog).mockClear();
+    expect((await call(AUTH_ADMIN, path, 'PATCH', { decision: 'decline', note: 'x' })).status).toBe(
+      409,
+    );
+    expect(vi.mocked(logBatchToPosthog)).not.toHaveBeenCalled();
   });
 
   it('a withdraw closes an open objection in the same batch', async () => {

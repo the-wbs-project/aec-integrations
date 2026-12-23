@@ -226,7 +226,6 @@ create table vendors (
   facebook_url text,
   instagram_url text,
   youtube_url text,
-  crunchbase_url text,
   wiki_url text,
   github_org text,
   phone_number text,
@@ -240,9 +239,10 @@ create table vendors (
   -- Operational
   verified boolean not null default false, -- DENORMALIZED MIRROR of licenses (§8.6c). true IFF a live license exists on any of the vendor's billing accounts (reconcileVerifiedMirror in apps/api/src/lib/license.ts; the admin license grant and revoke are the only routes that move it). It mirrored vendor_entitlements (§8.6) until AECI-1375 (2026-10-17) retired the last route that wrote that table; migration 0082 dropped the table (AECI-1358, 2026-10-17). Enforced by an ESLint sole-writer rule + the daily license_mirror_drift check (entitlement_mirror_drift retired 2026-10-17, AECI-1375). No route handler writes it; promote cannot (AECI-520). See STAGE_2_PAID_TIERS_SPEC §2.1.
   promotion_status text not null default 'pending' check (promotion_status in ('pending', 'ready', 'promoted', 'retracted', 'rejected')),
-  -- AECI-533 (0111, no-op): source_url, admin_notes and the five vqs_* score columns are
-  -- no longer declared in schema.ts. They are review-app curation data that nothing here
-  -- read. They stay physically in D1 until AECI-1660 drops them (docs/migrations.md §3.2).
+  -- Dropped: source_url, admin_notes and the five vqs_* score columns, review-app curation
+  -- data that nothing here read (AECI-533 undeclared them in 0111; AECI-1660 dropped them in
+  -- 0156). crunchbase_url likewise (AECI-2513 undeclared it in 0155; AECI-2516 dropped it in
+  -- 0158). docs/migrations.md §3.2.
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -361,11 +361,11 @@ create table products (
   priority_tier text check (priority_tier in ('tier_1', 'tier_2', 'tier_3', 'tier_4', 'tier_5')),
   google_trends_index integer check (google_trends_index between 0 and 100),
 
-  -- AECI-533 (0111, no-op): tool_integration_check_notes, research_notes, priority_score,
+  -- Dropped: tool_integration_check_notes, research_notes, priority_score,
   -- score_computed_at, search_volume_monthly, search_checked_at, reddit_mentions_24mo,
-  -- reddit_checked_at and admin_notes are no longer declared in schema.ts. Promote
-  -- accepts and ignores the matching payload fields. They stay physically in D1 until
-  -- AECI-1660 drops them (docs/migrations.md §3.2).
+  -- reddit_checked_at and admin_notes (AECI-533 undeclared them in 0111; AECI-1660 dropped
+  -- them in 0156). Promote accepts and ignores the matching payload fields
+  -- (docs/migrations.md §3.2).
 
   -- Maintenance marker (AECI-616). `last_reviewed_at` is a PLAIN column — never
   -- `$onUpdate`, never backfilled from created_at/updated_at/promoted_at.
@@ -1607,11 +1607,10 @@ create table reviews (
   withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
   withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
-  -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
-  -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
-  -- (0096 is a no-op). The physical DROP COLUMN (AECI-1533) has NOT shipped: the
-  -- column is still in the live table, `integer DEFAULT false NOT NULL`. The 0109
-  -- recreate carries it verbatim so its drop stays AECI-1533's own change.
+  -- verified_work_email (dropped): no code ever set it, so its "Verified reviewer" label
+  -- never rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
+  -- (0096 is a no-op). The 0109 and 0146 recreates carried it verbatim, and AECI-1533
+  -- dropped it with a plain DROP COLUMN in 0157.
 
   -- Localization
   locale text not null default 'en-US',
@@ -1821,8 +1820,8 @@ create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
   (`lib/ranking-firewall.spec.ts`).
 - **A product can sit in several groups, and once in "no group".** The vendor total (step C)
   counts an account once per product.
-- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden, or
-  not promoted). A retracted product is deleted outright, and its item rows cascade away with it
+- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden,
+  the public product page's own rule, AECI-2551). A retracted product is deleted outright, and its item rows cascade away with it
   (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
 - **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
   subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before
@@ -2429,6 +2428,10 @@ vendor X" one indexed query, and "what plan X was on when it happened" a filter.
     `submitterVendorId` stay in `metadata`. A co-owned product names its primary owner
     (`lib/audit-vendor.ts`);
   - on a `notification.sent` row, the **recipient**. This is the old `metadata.vendorId` meaning.
+  - on the `product.hidden` row of a portal create (a vendor's product create or proposal accept
+    into a hidden company), the **hidden company** the product went in under. On an accept that
+    can be another linked company. `vendorAuditEntry` leaves both this row and `notification.sent`
+    as built, so the PostHog forward carries the same vendor as the row (AECI-2548).
 - **`product_id`** is set when the row is about one product: a product edit or version, a review
   reply, a connector mapping, the tombstones of a product retraction. An integration row is about
   two products and leaves it NULL. One exception: `integration.connector_moved` (AECI-2090) names
@@ -2555,7 +2558,7 @@ is invisible rather than a constraint violation:
 | `notification_preferences.created` | `profile` | AECI-1204 — `lib/notification-preferences.ts` | Actor `system`. The attestation sweep creates a seat's row lazily, only for seats it is about to email, in the same batch. Since AECI-1305 the vendor claim nudge does the same for the accounts it is about to email (`metadata.source` `vendor-claim-nudge`). `metadata` holds no token. |
 | `notification_preferences.updated` | `profile` | AECI-1204 — `routes/notification-preferences.ts` | Every mute or unmute. `entity_id` is the profile id. `before_state` and `after_state` are `{ nudgesMuted }`, or `{ marketingMuted }` for the marketing opt-out (AECI-1305). `metadata.source` is `vendor-portal` or `one-click`. A no-op writes nothing. AECI-1305 also writes it, actor `system` and `metadata.marketingTokenMinted`, when the claim nudge mints a marketing token on an existing row. Marketing rows carry `vendor_id` null: they are about the account, not a listing. No token is ever audited. |
 | `profile.updated` | `profile` | AECI-202, AECI-1296 — `routes/account.ts` | Every `PATCH /api/account`. `entity_id` is the profile id. `before_state` and `after_state` hold the touched keys among `display_name`, `listing_view_preference`, `onboarding` and `found_via` (the channel enum or NULL, AECI-2208 ruling 1), or are NULL when none was touched. The other About-you answers, `found_via_detail` included, are named in `metadata.about_you_fields` and their values are never stored (AECI-1869, `AUTH_AND_RLS.md` §8). Rows the 2026-11 scrub changed carry `metadata.about_you_scrubbed`. Erasure sets `display_name` to `null` and adds `metadata.names_cleared` (AECI-2396). |
-| `stack.item_added` / `.item_removed` / `.item_moved` / `.group_created` / `.group_renamed` / `.group_deleted` / `.groups_reordered` / `.deleted` / `.notice_seen` / `.totals_switch_changed` | `profile` | AECI-2216 — `routes/my-stack.ts` | One row per My stack write (§7.5). `entity_id` is the owner's profile id. It never holds a product id, a group id or a label (`MY_STACK_SPEC.md` §4.3): `product_id` is NULL, and `metadata` is `{ source: 'account' }`, plus `counts` on `stack.deleted`. `stack.totals_switch_changed` holds `{ excluded_from_totals }` before and after. A whole-list deletion carries the account id a Time Travel replay needs (§11.2). |
+| `stack.item_added` / `.item_removed` / `.item_moved` / `.group_created` / `.group_renamed` / `.group_deleted` / `.groups_reordered` / `.deleted` / `.notice_seen` / `.totals_switch_changed` | `profile` | AECI-2216 — `routes/my-stack.ts` | One row per My stack write (§7.5). `entity_id` is the owner's profile id. It never holds a product id, a group id or a label (`MY_STACK_SPEC.md` §4.3): `product_id` is NULL, and `metadata` is `{ source: 'account' }`, plus `counts` on `stack.deleted`. `stack.totals_switch_changed` holds `{ excluded_from_totals }` before and after. A whole-list deletion carries the account id a Time Travel replay needs (§11.2). The three item actions and `stack.notice_seen` are not forwarded to PostHog Logs (AECI-2550, `STACK_UNFORWARDED_ACTIONS`). The D1 row is written as for every other action. |
 | `stack.employer_deleted` / `stack.restore_replayed` | `profile` | AECI-2220 — `scripts/stack-employer-delete.ts` via `lib/stack-employer-deletion.ts` | Actor `system`. One row per account, in the same batch as that account's stack deletes (`MY_STACK_SPEC.md` §11.2). `employer_deleted` is a deletion on an employer's notice. `restore_replayed` re-runs a recorded deletion after a D1 Time Travel restore. `entity_id` is the account id, which a later replay reads back. `metadata` is `{ source, basis, operator, issue?, counts }`: `source` is `employer_notice` or `restore_replay`, `basis` is `ids`, `domain` or `replay`. No product id, group id, label, domain or email. Not forwarded to PostHog (a CLI run has no Worker context). |
 | `audit_log.about_you_scrubbed` | `audit_log` | AECI-1869 — `scripts/ops/2026-11-about-you-audit-scrub/apply.sql` | Actor `system`. One row per environment, written by the one-time scrub that removed About-you values from earlier `profile.updated` rows. `entity_id` is NULL. `metadata.rows` is the number of rows changed. |
 | `notification_settings.updated` | `notification_setting` | AECI-1224 — `routes/admin-email-switches.ts` via `lib/notifications/switches.ts` | Every pause or resume of a sending switch (§9.13). Actor is the admin. `entity_id` is the key: a registry id or `support-copy`. `before_state` and `after_state` are `{ enabled }`. `metadata` is `{ source: 'admin-email-switches', tier, reason? }`. A request naming the current state writes nothing. |
@@ -3542,7 +3545,7 @@ create table legal_versions (
   summary_json text not null,      -- JSON array: 1 to 10 one-line bullets, each up to 300 characters
   material integer not null,       -- 0/1: the change is summarised and noticed; always 1 for a policy (AECI-1969) and, from AECI-1977, for an agreement
   requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy; 1 for 'managed_plan' publishes since AECI-2431
-  expedited_reason text,           -- 'law' | 'error'; Vendor Terms or a policy inside the 30-day window only, else NULL; NO CHECK
+  expedited_reason text,           -- 'law' | 'error'; a later Vendor Terms or policy version inside the 30-day window only, never a first version (AECI-2478), else NULL; NO CHECK
   pdf_key text not null,           -- legal/<slug>/v<version>.pdf in UPLOADS
   pdf_sha256 text not null,        -- of the exact bytes read at publish
   pdf_bytes integer not null,      -- at most 5 MB
@@ -3550,7 +3553,8 @@ create table legal_versions (
   published_at text not null,      -- ISO-8601
   notice_enqueued_at text,         -- ISO-8601: the last fan-out queued every company (AECI-1620)
   notice_vendor_count integer,     -- companies queued by the last fan-out, complete or not (AECI-1620); ACCOUNTS on a terms or privacy row (AECI-1637)
-  first_effective_notice_enqueued_at text -- ISO-8601: the day-of notice for this row's moment was queued (AECI-1870, migration 0139_legal_first_effective_notice); NULL until then, and for good on a later version
+  first_effective_notice_enqueued_at text, -- ISO-8601: the day-of notice for this row's moment was queued (AECI-1870, migration 0139_legal_first_effective_notice); NULL until then, and for good on a later version
+  short_window_reason text         -- 'first_version' (LEGAL_SHORT_WINDOW_REASONS): a document's first version published less than 30 days before its moment (AECI-2478, migration 0154_legal_short_window_reason); else NULL; never set with expedited_reason; NO CHECK
 );
 
 create unique index legal_versions_document_version_key on legal_versions(document, version);
@@ -3583,6 +3587,13 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   again, so a second run sends nothing. A fan-out that did not finish stamps nothing. A later
   version of a document, a draft or a row whose date moved stays NULL for good. Added by a plain
   `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
+- **The short-window reason (AECI-2478, ruling 97).** A document's first version owes no 30-day
+  notice (counsel Q60), so the publish needs only a future moment for it
+  (`legalPublishIsFirstVersion`). When such a version is published less than 30 days before its
+  moment, the insert records `short_window_reason = 'first_version'`. It never records an
+  expedited reason as well, so no notice calls a first version expedited. Every other row, and
+  every row before migration 0154, is NULL. An unknown value reads as null (`shortWindowReasonOf`).
+  Added by a plain `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
 - **Reader rows (AECI-1637).** `notice_vendor_count` keeps its name and holds the number of
   accounts queued when `document` is `terms` or `privacy`. No rename, because it is a D1 column
   rename and the shared response field is the same. The per-account outcome lives in
@@ -4307,7 +4318,7 @@ Two consequences of the queue to know when reading the table:
 - **A late row can miss the day-close jobs.** A retried batch can land up to about 80 minutes after its view, and a dead-letter replay days later. The 00:15 `metrics_daily` snapshot and the 00:45 traffic classification read the previous day once, so a row that lands after them is not in that day's snapshot and is never classified. After a replay, re-run both backfills for each affected day (`docs/runbooks/alerts.md`, "Page-view writes failing").
 - **A lost D1 response can duplicate a bot or privacy row.** The consumer acks as soon as its batch commits, so nothing after the commit can retry it. But if D1 commits and the response is lost, the queue retries the batch. Keyed rows dedupe on `dedupe_key`. Bot, privacy and no-user-agent rows have no key, so they can be inserted twice. This is accepted: a key for them would add back the index write AECI-2261 removed, and the case needs a commit whose answer never arrives.
 
-**Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
+**Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. The admin Insights Performance read (AECI-940, `lib/vendor-performance.ts`) returns counts per day, entity, crawler label, referrer source and country for one vendor, never a row or a hash. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
 
 **Index audit (AECI-2261, 2026-11-28).** Every SQL statement the API test suite runs against `page_views` (391 distinct, 216 of them reads or updates) was planned with `EXPLAIN QUERY PLAN` against a 400,000-row synthetic table after `ANALYZE`. Each index was then dropped in turn and its statements re-planned. An index stays when some statement falls back to a full scan without it, or names it with `INDEXED BY`.
 
@@ -4355,7 +4366,7 @@ All three live together in one predicate in code (`NOT_INTERNAL`, `apps/api/src/
 
 **A vendor looking at its own listing is a fourth, separate exclusion (AECI-934, `ADMIN_PANEL_SPEC.md` §13 **D26**).** `is_owner_visit` is true when a verified `vendor_admin` session viewed a page whose vendor, product or pair endpoint belongs to that vendor. It is **not** part of `NOT_INTERNAL`: platform figures keep counting these rows. Only the vendor performance reader ANDs `NOT_OWNER_VISIT` (`page-view-predicates.ts`) with `NOT_INTERNAL`. A hand-written query for a vendor's numbers adds `and (is_owner_visit is null or is_owner_visit = 0)`. Never write `is_owner_visit = 0` alone, which drops every row from before migration `0068`. The column is `NULL` on those rows, is never backfilled, and signed-out self-visits stay unknowable.
 
-**A DNT/GPC visit is an anonymous counter row (AECI-1386, migration `0089`).** `privacy_signal` is true when the request carried `Sec-GPC: 1` or `DNT: 1` (`hasPrivacySignal` in `@aeci/shared`). The privacy policy promises this. Such a row keeps `path`, `concrete_path`, the entity, pair and taxonomy ids, `navigation`, `writer_provenance`, `locale`, `cf_country`, `referrer_source`, `ref_source`, `is_bot`, `bot_name`, `cf_verified_bot`, `cf_verified_bot_category`, `cf_bot_score`, `client_verdict`, `is_operator` and `is_owner_visit`. It always stores NULL in these columns:
+**A DNT/GPC visit is an anonymous counter row (AECI-1386, migration `0089`).** `privacy_signal` is true when the request carried `Sec-GPC: 1` or `DNT: 1` (`hasPrivacySignal` in `@aeci/shared`). The privacy policy promises this. Such a row keeps `path`, `concrete_path`, the entity, pair and taxonomy ids, `navigation`, `writer_provenance`, `locale`, `cf_country`, `referrer_source`, `ref_source`, `is_bot`, `bot_name`, `bot_purpose`, `cf_verified_bot`, `cf_verified_bot_category`, `cf_bot_score`, `client_verdict`, `is_operator` and `is_owner_visit`. It always stores NULL in these columns:
 
 | Column | Why it goes |
 |---|---|
@@ -4391,7 +4402,7 @@ The guard is `dedupe_key` + its UNIQUE index (see the DDL below) at ingest, plus
 - **Read through one helper.** `lib/product-attributed-views.ts` expands a row into one row per product it names. Home trending, the `/admin` product breakdown and the digest's top products all go through it, so a pair view counts once for each endpoint. The breakdown groups on the attributed id before it joins `products`, so the join runs once per group, not once per view (AECI-1492). The pair columns never feed `integration_count` (`count-lockstep.spec.ts`).
 - **Older rows.** `scripts/ops/2026-10-pair-page-view-backfill/` re-derives the columns from `concrete_path`. It has not run on production. Rows older than AECI-585 have no `concrete_path` and cannot be attributed.
 
-**`path` vs `concrete_path` (AECI-585).** `path` is the route the *writer* named: the pattern (`/products/:slug`) when it knows one, and the concrete path otherwise (the browser tracker, an arrival on any other page). Until AECI-1297 an SSR resolver supplied the pattern. Since then the gateway parses it from the URL (`parseLandingPath`), on a cache hit and a miss alike, and the API resolves the entity id from the concrete path. It has always been that mix. `concrete_path` is new and is *always* the real URL path, locale-stripped and without query or hash. Both are stored because they answer different questions: grouping "top pages" wants the pattern, naming an individual row wants the concrete path. Product and vendor rows could always recover a name through their FK; taxonomy rows could not, which is what made this column necessary.
+**`path` vs `concrete_path` (AECI-585).** `path` is the route the *writer* named: the pattern (`/products/:slug`) when it knows one, and the concrete path otherwise (the browser tracker, an arrival on any other page). Until AECI-1297 an SSR resolver supplied the pattern. Since then the gateway parses it from the URL (`parseLandingPath`), on a cache hit and a miss alike, and the API resolves the entity id from the concrete path. It has always been that mix. Since AECI-940 (ruled 2026-12-16) the API also resolves the product or vendor id of an in-app (`spa`) row from its concrete path, which the tracker sends as `route`. `concrete_path` is new and is *always* the real URL path, locale-stripped and without query or hash. Both are stored because they answer different questions: grouping "top pages" wants the pattern, naming an individual row wants the concrete path. Product and vendor rows could always recover a name through their FK; taxonomy rows could not, which is what made this column necessary.
 
 **Turnstile verdict (AECI-1457, migration `0095`, ADR 0049).** `turnstile_verdict` is Cloudflare Turnstile's per-view answer: `pass`, `fail` or `unknown` (`TURNSTILE_VERDICTS` in `@aeci/shared`). It is classifier evidence, never an exclusion axis. Nothing reads it as "drop this row". `fail` means siteverify rejected the token: an invalid token, or a `cData` that is present and differs from the one expected. `unknown` means the check ran and could not answer: a siteverify timeout, an outage, a spent token, or a success whose expected `cData` is missing. It is never automation evidence. A widget that cannot produce a token (it raises an error, or times out) sends none, so the row stores NULL and the metric says `verdict:absent`. Two writers set it:
 
@@ -4400,7 +4411,7 @@ The guard is `dedupe_key` + its UNIQUE index (see the DDL below) at ingest, plus
 
 NULL means no check: the tier has no `TURNSTILE_SITE_KEY` (every deployed tier requires one), the visitor sent DNT/GPC (the column is privacy-nulled, above), the visitor's region is excluded until the AECI-1458 ruling (AECI-1581), a beacon carried no token, a landing verdict post never arrived, or the row predates `0095`. Never backfilled. No CHECK, for the two reasons `client_verdict` records. No index on it or on `cf_ray`: the `created_at` bound lets the UPDATE ride `page_views_created_at_idx` instead of adding an index row to every insert on the hottest write path.
 
-**Browser evidence (AECI-1713, migration `0127`, epic AECI-1711).** `browser_evidence` is the browser's own report about one page load: `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened the page in a new tab, proved by a trusted input in the opening tab, AECI-1988). `BROWSER_EVIDENCE_VALUES` in `@aeci/shared` holds the two words. `browser_evidence_at` is the ISO server time of the last accepted report, never the browser's clock. Only `interacted` is the planned human floor. **`ran` is not human evidence:** the AECI-1710 Phase 0 run found crawlers and a residential proxy pool that run our bundle. The classifier reads neither column. The `browser_evidence_coverage` data-quality check and the shadow runner (AECI-1716, report-only, `POST_LAUNCH_MONITORING.md` §3c) read `browser_evidence`. Two writers set them, and **both stay off while the API Worker's `BROWSER_EVIDENCE_ENABLED` is not `"true"`**. Production holds it at `"false"` until Privacy Policy 1.1 is in force (counsel Q37 and Q43), so every production row is NULL in both columns until then. Off, the insert writes NULL and the endpoint answers `204` without an UPDATE:
+**Browser evidence (AECI-1713, migration `0127`, epic AECI-1711).** `browser_evidence` is the browser's own report about one page load: `ran` (our page script ran) or `interacted` (a person then touched the page, or clicked or pressed the key that opened an in-app page, AECI-1987, or opened the page in a new tab, proved by a trusted input in the opening tab, AECI-1988). `BROWSER_EVIDENCE_VALUES` in `@aeci/shared` holds the two words. `browser_evidence_at` is the ISO server time of the last accepted report, never the browser's clock. Only `interacted` is the planned human floor. **`ran` is not human evidence:** the AECI-1710 Phase 0 run found crawlers and a residential proxy pool that run our bundle. The classifier reads neither column. The `browser_evidence_coverage` data-quality check and the shadow runner (AECI-1716, report-only, `POST_LAUNCH_MONITORING.md` §3c) read `browser_evidence`. Two writers set them, and **both stay off while the API Worker's `BROWSER_EVIDENCE_ENABLED` is not `"true"`**. Production held it at `"false"` until Privacy Policy 1.2 was in force (counsel Q37 and Q43). AECI-1715 turned it on after that, so a production row written before that deploy is NULL in both columns. Off, the insert writes NULL and the endpoint answers `204` without an UPDATE:
 
 - **`browser-spa` rows, at insert.** The row comes from our tracker's own `POST /api/page-views`, so the insert is itself proof the script ran. `capturePageView` writes `ran` and the insert time, unless the row is a privacy-signal row or a held-region row (below).
 - **Any row, by a later UPDATE.** The browser posts `{ cf_ray, evidence }` to `POST /api/page-views/browser-evidence` (`API_CONTRACTS.md` §6.9). The UPDATE matches `cf_ray`, `writer_provenance IN ('ssr-arrival', 'browser-spa')`, `privacy_signal = 0`, a `cf_country` that is present and outside the held list, and `created_at` within the last 10 minutes. A landing view's ray is its `ssr-arrival` row's. An in-app view's ray is its own beacon POST's, stored on its `browser-spa` row. One ray names one request, so it names at most one of the two. A report of either word that changed nothing retries, once, after 2 s, because its row's write may still be in flight.
@@ -4418,6 +4429,10 @@ create table page_views (
   id bigserial primary key,
   path text not null, -- route PATTERN when the writer knows one, else concrete; public routes only (AECI-575)
   concrete_path text, -- always the real URL path, locale-stripped, no query/hash (AECI-585); null before it shipped
+  -- The product or vendor the page is about: from an explicit entity_type, else by slug from
+  -- concrete_path, for an arrival since AECI-1297 and for an in-app ('spa') view since AECI-940
+  -- (ruled 2026-12-16). Earlier SPA rows hold NULL unless scripts/ops/2026-12-spa-entity-backfill/
+  -- has run. A taxonomy page reached in-app names no term. Unknown or retired slug: NULL.
   product_id uuid references products(id),
   vendor_id uuid references vendors(id),
   -- AECI-929 / §13 D25: the two endpoint products of an integration pair page, lower id
@@ -4503,6 +4518,12 @@ create table page_views (
   -- weekly (POST_LAUNCH_MONITORING.md §3b).
   is_bot integer,  -- 1 = bot/crawler, 0 = human, null = unclassified (treated as human)
   bot_name text,   -- crawler name ("Googlebot") or datacenter org ("Datacenter (AWS)"); null for humans
+  -- AECI-762, migration 0159. What the crawler fetched the page for: index | training |
+  -- assistant_fetch | preview | other. botPurposeOf(bot_name) at ingest; null when
+  -- is_bot = 0. Rows before 0159 are null until the one-time backfill
+  -- (scripts/ops/2026-12-page-view-bot-purpose-backfill/), which leaves the six labels
+  -- that mixed purposes (LEGACY_MERGED_LABELS) null for good. No CHECK, no index.
+  bot_purpose text,
 
   -- Traffic source (AECI-526 follow-up). Coarse label derived at ingest from the
   -- forwarded eyeball Referer (apps/api/src/lib/referrer-classification.ts) so the
@@ -4538,8 +4559,8 @@ create table page_views (
 
   -- AECI-934 (§13 D26, migration 0068). 1 = a verified vendor_admin session viewed an
   -- entity that vendor owns: the row's vendor_id, any product_vendors row (primary or
-  -- not) for product_id or either pair endpoint, or, for an SPA hop that stores no
-  -- entity id, the /products/:slug or /vendors/:slug in the path. Decided once at
+  -- not) for product_id or either pair endpoint, or, for a row that stores no entity id
+  -- (every SPA hop before AECI-940), the /products/:slug or /vendors/:slug in the path. Decided once at
   -- ingest (lib/operator-session.ts + lib/owner-visit.ts), with the same expiry grace
   -- as is_operator (D22). One boolean: the vendor id is never stored.
   -- Null = unknown and reads as NOT an owner visit. Every row written before 0068 is null
@@ -4757,6 +4778,8 @@ create index page_views_crawl_path_idx
 ```
 
 **Migration `0014` is the repo's first table recreate** — every `ALTER` before it is an `ADD`. SQLite refuses `DROP COLUMN` on a column carrying an index **or** a `FOREIGN KEY` clause, and `user_id` had both (`page_views_user_idx` + the FK to `profiles`), so the drop is a `__new_page_views` copy-and-rename; `session_id` and `profile_role` ride along in it for free. Two things about that file are load-bearing: the copy lists `id` explicitly, so the autoincrement PK survives (the Activity feed paginates on `(created_at DESC, id DESC)` and would repeat or skip rows otherwise), and drizzle-kit's emitted `PRAGMA foreign_keys=OFF` was **hand-replaced with `PRAGMA defer_foreign_keys = true`**, which is the lever D1 supports. Regenerating that migration reintroduces the wrong pragma. See `docs/migrations.md`.
+
+**Migration `0159` (AECI-762) is one plain `ADD`**: `bot_purpose`. No CHECK and no index, so drizzle-kit emits no table recreate. The column flows to the R2 archive unchanged, because the archive writer reads `SELECT *`. `page_view_product_daily` (§9.18) does not carry it. `VENDOR_PERFORMANCE_SPEC.md` §3.5 records why. `AhrefsBot` and `SemrushBot` store `other`, not `index` (Chris, 2026-12-15). The traffic classifier still maps them to `purpose_indexing`, so the two may disagree for those labels (`BOT_TRAFFIC_CLASSIFICATION.md` §2.2).
 
 **Migration `0072` (AECI-1301) is three plain `ADD` statements**: `cf_ray`, `cf_verified_bot` and `cf_verified_bot_category`. It has no CHECK and no index, so drizzle-kit emits no table recreate. AECI-1348 retired `cf_verified_bot` without a migration. The column was NULL on every row, because Cloudflare sends `botManagement` only to a Bot Management zone. Dropping it would be a recreate (`docs/migrations.md` §0), so it stays and nothing writes it.
 
@@ -5010,7 +5033,7 @@ for a stock: an uncaptured day would report zero subscribers rather than unknown
 
 ### 9.4 `job_runs`
 
-One row per execution of one of the thirty-three `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
+One row per execution of one of the thirty-four `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane, and the thirty-fourth is `search-console-pages`, AECI-936, which the same Sunday 22:00 tick enqueues beside `search-ingest` and which writes one row per Queue message of its chain, whose `detail` is `{ job, runId, chunk, reason?, results, next, chainEnqueueFailed? }`: `runId` is shared by the weekly message and every chained backfill message, `chunk` counts the chained messages (0 for the weekly one), `results` holds one `SearchConsolePagesChunkResult` per chunk the invocation ran (days and windows asked, ledgered, empty, failed, truncated and deferred, rows per table and the first twenty failures), and `next` is the cursor passed on, null when the chain ended there). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
 
 ```sql
 create table job_runs (
@@ -5138,7 +5161,7 @@ it survives to the next run.
 to the append, and each row binds four values (`url`, `queued_at`, `source`, `priority`), so
 `enqueueIndexNowUrls` emits one `INSERT` per `INDEXNOW_INSERT_ROWS_PER_STATEMENT` (25) URLs
 and counts the inserted rows from `RETURNING`. It was 33 while a row bound three values. The set is genuinely unbounded — `affectedUrlsForPromote`
-emits one URL per integration in the promote payload, and the largest production submission
+emits two URLs per integration in the promote payload (both pair orientations, AECI-340), and the largest production submission
 carried 107 — and an over-cap statement would be rejected by D1 and then swallowed by the
 hook's fail-open catch, buffering nothing at all. The chunks run in sequence rather than in
 a `db.batch`: the inserts are ADR 0022 log-class and idempotent, so there is nothing for
@@ -5623,7 +5646,7 @@ backfilled row is told apart by an `evaluated_at` later than `view_day + 1`, by 
 tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in that day's
 `job_runs.detail`.
 
-**Read by** five readers. The first four go through `apps/api/src/lib/admin-classification.ts`. See
+**Read by** six readers. The first four and the sixth go through `apps/api/src/lib/admin-classification.ts`. See
 `API_CONTRACTS.md` §6.10 for the shapes.
 
 - `GET /api/admin/overview`: the `classification` block for the reported day (AECI-1345).
@@ -5657,6 +5680,15 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   `page_view_classifications_day_idx` once per day and class, and `page_views` is read by id. The
   per-view `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every view in the
   window (419,388 rows read per run on production). Neither added an index.
+- The admin Insights Performance read, `GET /api/admin/vendors/:id/performance` and its
+  `/products`, `/pairs` and `/export` reads (AECI-940, `apps/api/src/lib/vendor-performance.ts`).
+  It filters only, through `automationClassFilterForWindow` over the window and its previous
+  period: one seek of `page_view_classifications_view_version_idx` per counted candidate row, on
+  that row's day's latest version. It returns no class count. It added no index.
+- The operator-only composition, `GET /api/admin/vendors/:id/performance/composition` (AECI-940,
+  kept, ruled 2026-12-16, `apps/api/src/lib/vendor-performance-composition.ts`). It reads each
+  human candidate row's class on its day's latest version, one seek of the same index per row,
+  and returns class counts to the operator only. It added no index.
 
 `GET /api/admin/traffic/breakdown` does not read it. The home's "Most viewed" row is the one public
 surface the table shapes, under D19(g)'s 2026-11-03 amendment. It shows product names only, never a
@@ -5667,12 +5699,96 @@ One vendor-facing reader is planned: `GET /api/vendor/performance` (AECI-940), b
 only as a filter that drops automation-classed views, through a window form of
 `automationClassFilterForDay` in the same module, and shows the classifier version. It never
 exposes class counts, per-row classes or reason codes (`VENDOR_PERFORMANCE_SPEC.md` §2.2).
+Since 2026-12-10 it is built operator-first, as `GET /api/admin/vendors/:id/performance`.
+
+**The window filter is built (AECI-940, 2026-12-15).** `automationClassFilterForWindow(db, fromDay,
+toDay)` in `admin-classification.ts` is the predicate that reader will use, and
+`automationClassFilterForDay` is now a wrapper over it, so the overview and digest tables read the
+same rule. It is a correlated `NOT EXISTS` that looks up each view's own day in one bound
+`{ day: version }` JSON object with `json_extract`. SQLite then seeks
+`page_view_classifications_view_version_idx` on both columns, the same point read as the one-day
+filter. It binds three parameters whatever the window length. A day absent from the object keeps
+its views. It added no index. Every reader above that goes through `latestVersionPerDay` now reads
+each day's versions from the ledger in §9.7a, not from this table.
 
 The series read joins `page_views` and applies `NOT_INTERNAL` over up to 30 days on every overview
 load. `page_view_classifications_day_idx` serves the `(view_day, classifier_version)` pairs.
 
 **Migration `0087`** is one `CREATE TABLE` and two `CREATE INDEX`. It contains no `__new_page_views`
 and cannot cascade. `apps/api/src/test/migration-0087.spec.ts` pins that.
+
+### 9.7a `page_view_classification_days` (AECI-940, migration 0160)
+
+The classification-day ledger. One row per UTC day and classifier version that has
+`page_view_classifications` rows, with the latest `evaluated_at` among them. The Drizzle model is
+`pageViewClassificationDays` in `apps/api/src/db/schema.ts`.
+
+```sql
+-- As built in migration 0160_classification_day_ledger.sql.
+create table page_view_classification_days (
+  view_day text not null,            -- page_view_classifications.view_day
+  classifier_version text not null,  -- opaque to SQL, as in §9.7
+  last_evaluated_at text not null,   -- max(evaluated_at) over the day's rows at this version
+  primary key (view_day, classifier_version)
+);
+```
+
+**Why it exists.** `latestVersionPerDay` (`admin-classification.ts`) grouped every classification
+row of a window to find each day's latest version. A 400-day Performance window and its previous
+period is about 8M rows. The ledger answers the same question in one row per day and version.
+
+**Why per version, not per day.** The latest version of a day is the one evaluated last, so a
+per-day row would do for that. But the D19(c) seam orders versions by each one's last evaluation
+across the window, and that includes days where a version is not the latest
+(`versionSeamFor`). A per-day row would lose those times and could name the wrong `from_version`.
+The table holds a few rows a day.
+
+**Written by** `classifyDay` in `apps/api/src/lib/traffic-classification-writer.ts`, the one writer
+of §9.7. Each chunk of classification rows shares one `db.batch` with an upsert of its ledger row.
+The upsert reads `max(evaluated_at)` from the stored rows of exactly the chunk's views, so a
+same-version re-run that inserted nothing leaves the row as it was. The first batch of a run also
+re-derives every version already stored for the day, which covers a day first classified before
+the ledger existed and now re-classified. The upsert keeps the greater timestamp, so writers in
+any order agree. The nightly run and the AECI-1444 history backfill both go through `classifyDay`.
+
+**Read by** `latestVersionPerDay`, and so by every reader of §9.7 that goes through it: the
+overview summary and series, the digest, the window seam, the three Unresolved lists and the class
+filter for the overview and digest tables. The Performance reader (AECI-940,
+`lib/vendor-performance.ts`) reads it through `automationClassFilterForWindow`, over the window
+and its previous period. No public surface reads it.
+
+**The fallback.** A window day with no ledger row is probed with one seek of
+`page_view_classifications_day_idx`. If the day has classification rows, it is read by the old
+scan, for that day only. So a day classified before migration `0160` is never treated as
+unclassified, which would drop its class filter and count automation as views. The fallback costs
+the old scan until the backfill runs, and one empty index seek per unclassified day after.
+
+**Backfill.** `scripts/ops/2026-12-classification-day-ledger-backfill/` fills days classified before
+`0160`, 7 days per statement, and ends with a parity check. Run it after the Worker that writes
+the ledger is live on the tier. It has been run against the local database only, on 2026-12-15.
+
+**Retention.** No window of its own. The §7.4 prune deletes a ledger row in the same batch as the
+last classification row of its day and version. A truncated run re-derives the surviving rows of a
+part-pruned day, and only of the days its chunks touched. A day the chunks never reached keeps its
+row as it was. The rows ride the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4).
+
+**`audit_log`.** None for the writes: derived, under ADR 0022's 2026-12-15 amendment. The scheduled
+delete is not exempt and rides the prune's summary row.
+
+**No foreign key.** There is no `(view_day, classifier_version)` parent key to reference. The writer
+and the prune keep the two tables in step. A `page_views` table recreate that fired the §9.7
+cascade would leave ledger rows behind. A stale row reads its day as classified with no rows. That
+changes no count, because the class filter then finds nothing to drop, and the row goes when the
+prune reaches its day. `docs/migrations.md` §0 already makes any `page_views` recreate a reviewed
+event.
+
+**D1 read budget.** The ledger read is a few hundred rows for the longest window, under the
+5,000-row budget, so `D1_BUDGET_ALLOWLIST` (`apps/api/src/lib/d1-insights.ts`) has no entry for it.
+The fallback scan and probe read `page_view_classifications`, which is listed already.
+
+**Parity.** `apps/api/src/lib/classification-day-ledger.spec.ts` compares the ledger read with the
+old scan (`scanLatestVersionPerDay`) after each write path and runs the backfill SQL files.
+`retention-prune.spec.ts` covers the prune.
 
 ---
 
@@ -6344,6 +6460,11 @@ ordinary per-write rule reaches it directly and the summary-row allowance never 
 Since AECI-1185 the audit row's `metadata` carries `outcome` (`requested` or `not_requested`),
 and a `requested` clear also writes a `gsc_manual` row to `recrawl_submissions` (§9.6a) in the
 same batch.
+Since AECI-2585 the admin MCP tool `reindex_mark_done` runs the same batch, with
+`metadata.source` `admin-mcp` and an optional `metadata.note`. A Search Console quota stop is
+one `reindex.quota_stopped` audit row, actor the admin, `entity_type='gsc_recrawl_queue'`,
+`entity_id` null, `metadata` `{ source, url, at, accepted_this_run, note? }`. It writes no
+queue row and deletes none, so it needs no table of its own (Chris, 2026-12-19).
 
 The inspection run's DELETE **is** scheduled, so it follows the exception. Each batch of up to
 100 rows is one `db.batch` carrying the guarded `DELETE`s, the tag `UPDATE`s and one summary row,
@@ -7107,7 +7228,10 @@ day only when `classifier_version` is the current `TRAFFIC_CLASSIFIER_VERSION`.
 **Who writes it.** The `traffic-classify` job, right after it classifies yesterday. The nightly run
 rebuilds the 32 closed days ending yesterday. A classification backfill rebuilds each day it classifies.
 One day is one `db.batch`: delete the day's rows, insert them again from `page_views`, upsert the ledger
-row. A build refuses today or a later day.
+row. A build refuses today or a later day. The nightly rebuild waits one second before each day
+(`ROLLUP_DAY_PAUSE_MS`, AECI-2582). Back to back, the 32 batches spent D1's 10-second per-database budget
+on a heavy day and the run died with `D1 DB is overloaded` (2026-12-17 and 2026-12-18). The pause adds
+about 32 seconds to the run.
 
 **Why 32 days.** `NOT_INTERNAL`'s operator-pair rule looks 30 days either way
 (`OPERATOR_PAIR_LOOKBACK_DAYS`). An operator row that lands today can make a visitor row from 29 days ago
@@ -7159,11 +7283,11 @@ checks each URL and upserts the result. Report only: nothing is hidden or change
 | Column | Type | Meaning |
 |---|---|---|
 | `url` | text, PK | The URL as stored on the source row, once however many rows carry it |
-| `last_outcome` | text | `ok`, `dead` or `unverifiable` from the latest check |
+| `last_outcome` | text | `ok`, `blocked`, `dead` or `unverifiable` from the latest check |
 | `last_status` | integer, nullable | The HTTP status of the latest check. NULL when no response came back |
 | `last_error` | text, nullable | The failure kind when the request threw or timed out |
-| `dead_streak` | integer, default 0 | Consecutive weekly runs that found the URL dead |
-| `first_dead_at` | text, nullable | When the current dead streak began. Cleared when the URL recovers |
+| `dead_streak` | integer, default 0 | Consecutive weekly runs that found the URL in the same bad state, `dead` or `unverifiable`. The name predates `unverifiable` streaks (AECI-2515) |
+| `first_dead_at` | text, nullable | When the current bad streak began. Cleared when the URL recovers |
 | `last_checked_at` | text | When the latest check ran |
 | `last_run_id` | text | The cron run that queued the latest check |
 
@@ -7171,24 +7295,30 @@ One index, `outbound_link_checks_outcome_idx` on `(last_outcome, dead_streak)`, 
 data-quality reads. The table has no foreign keys. A row names a URL, not an entity, so no retraction
 or table recreate touches it.
 
-**Outcome.** 2xx and 3xx are `ok`. A 404, a 410, a Cloudflare 530, or a request that throws on connect
-(DNS, refused, TLS) is `dead`. A timeout, 403, 429, 5xx or any other 4xx is `unverifiable`, because
-some vendor sites block automated requests.
+**Outcome** (AECI-2515, ruled 2026-12-11). 2xx and 3xx are `ok`. A 404, a 410, a Cloudflare 530, or a
+request that throws on connect (DNS, refused, TLS) is `dead`. A 401, 403, 405 or 429 is `blocked`: a
+login wall or bot protection answered, so the site is up, and it is never reported. A timeout, a 5xx or
+any other status is `unverifiable`, reported as failing. The known gap: a dead deep page behind bot
+protection reads as `blocked`. Catching it needs a real browser, which was ruled out.
 
-**Streak.** A `dead` result adds one only when the previous check was also `dead` and at most 10 days
-earlier (`MAX_STREAK_GAP_MS`). Runs are 7 days apart, so a missed week starts a new streak at 1. A week
-is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the URL leaves the catalog
-for a while. The same `last_run_id` (a queue retry of the same run) does not count twice. `ok` and
-`unverifiable` reset the streak to 0.
+**Streak.** A `dead` or `unverifiable` result adds one only when the previous check had the same outcome
+and was at most 10 days earlier (`MAX_STREAK_GAP_MS`). Runs are 7 days apart, so a missed week starts a
+new streak at 1. A week is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the
+URL leaves the catalog for a while. A switch between `dead` and `unverifiable` also starts at 1. The
+same `last_run_id` (a queue retry of the same run) does not count twice. `ok` and `blocked` reset the
+streak to 0.
 
-**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube, crunchbase and wiki
+**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube and wiki
 URLs. Products: website, `tool_integrations_url`, `api_docs_url`. Integrations: `listing_url`,
 `docs_url`, `website`, `mechanism_url`, `pricing_url`. Connector evidenced pairs: `listing_url`,
 `docs_url`, `mechanism_url`, `pricing_url`. Only visible vendors and products, live integrations and
-pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped.
+pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped. So are login-walled hosts
+(`instagram.com`, `linkedin.com`, `LOGIN_WALLED_HOST_SUFFIXES`): they answer a logged-out request with
+a 429 or a login wall, so they are never checked (AECI-2513).
 
 **Who reads it.** The data-quality checks `outbound_links_dead` (`warn`, streak of 2 or more and the URL
-still on a public page) and `outbound_links_unverifiable` (`info`). Neither is a seed obligation: no
+still on a public page) and `outbound_links_unverifiable` (`info`, failing on two runs in a row and
+still public, AECI-2515). Neither is a seed obligation: no
 seed writes this table. The digest shows 10 lines per check. `pnpm --filter @aeci/api
 ops:list-dead-links -- --env production` prints every line through the same check functions.
 
@@ -7198,6 +7328,333 @@ ops:list-dead-links -- --env production` prints every line through the same chec
 `retention.pruned` row. A URL that leaves every public page keeps its row, and the checks ignore it.
 
 **Migration `0149`** is one plain `CREATE TABLE` and one `CREATE INDEX`. It recreates nothing.
+
+### 9.20 `search_console_daily` (AECI-936, migration 0161)
+
+What Google Search Console and Bing Webmaster Tools report for one URL on one day: impressions,
+clicks, CTR and position. `VENDOR_PERFORMANCE_SPEC.md` §3.6 is the contract. It never joins
+`metrics_daily`, which stays platform-wide (§9.3). **Written by** the Google per-page pull,
+`apps/api/src/lib/search-console-pages.ts` (AECI-936, the `search-console-pages` job): one row per
+`www.` URL Google reports for a Pacific day, `engine = 'google'`, `period_days` NULL. A pull
+**replaces the day**: the first batch deletes the day's rows for the engine and host and its §9.23
+ledger row, then the new rows follow. So a URL that dropped out of Google's answer is gone, and a day
+re-pulled after Google moved impressions between two forms of a URL does not count them twice. The
+Bing lane (AECI-938) is the planned second writer. Production only, because only
+production has the credentials (`VENDOR_PERFORMANCE_SPEC.md` §6.4).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK part | The engine's reporting day, `YYYY-MM-DD`. Google's day is Pacific time |
+| `engine` | text, PK part | `google` or `bing`. No CHECK |
+| `host` | text, PK part | The host filter the row was pulled under, e.g. `www.aecintegrations.com` |
+| `url` | text, PK part | The absolute URL as the engine reported it |
+| `period_days` | integer, nullable | Days the row covers from `day`. NULL means one day, which is every Google row. For a Bing figure that covers a week |
+| `product_id` | text, nullable, FK `products` SET NULL | A product page's product |
+| `vendor_id` | text, nullable, FK `vendors` SET NULL | A vendor page's vendor |
+| `pair_product_a_id` | text, nullable, FK `products` SET NULL | A pair page's lower endpoint id, BINARY |
+| `pair_product_b_id` | text, nullable, FK `products` SET NULL | A pair page's higher endpoint id |
+| `impressions` | integer | As reported |
+| `clicks` | integer | As reported |
+| `ctr` | real, nullable | As reported. NULL when the engine did not report it |
+| `position` | real, nullable | Average position as reported. NULL when the engine did not report it |
+| `fetched_at` | text | When the pull ran |
+
+**Bing's shape is not verified.** Bing's `GetPageStats` is documented as "top pages, updated weekly"
+with no stated window (`ADMIN_PANEL_SPEC.md` §5.24.10). Whether a Bing row is a day or a week is
+unknown until AECI-938 captures a real response. `period_days` exists so a Bing row can say which.
+
+**Entity columns.** Resolved from the URL at write time by
+`apps/api/src/lib/search-console-url-entity.ts`, not stored by the engine:
+
+- `/products/:slug` sets `product_id`. `/vendors/:slug` sets `vendor_id`.
+- A pair page sets the two pair columns in `canonicalPairIds` order and leaves `product_id` NULL, the
+  `page_views` rule (§9.1, `ADMIN_PANEL_SPEC.md` §13 D25). Both URL orientations give one key. A side
+  that does not resolve is NULL, and a lone resolved id sits in `_a`.
+- Any other `www.` URL is kept with all four NULL. Only `www.aecintegrations.com` resolves.
+- A slug with no live row is walked through `slug_redirects` to its terminal slug, because engines
+  keep reporting an old URL for weeks after a rename. A live slug beats a redirect. A slug that still
+  resolves to nothing stores NULL. `page_views` ingest does not follow redirects. Here it must.
+- The query string, the fragment and trailing slashes are ignored when resolving. The row keeps the
+  URL exactly as reported.
+- All slugs of one call are read in one `db.batch`, chunked under D1's 100-parameter cap.
+
+**Indexes.** Four partial indexes serve the per-vendor read, mirroring `page_views_product_idx` and
+`page_views_pair_a_idx`: `search_console_daily_product_idx (product_id, day)`,
+`search_console_daily_vendor_idx (vendor_id, day)`, `search_console_daily_pair_a_idx
+(pair_product_a_id, day)` and `search_console_daily_pair_b_idx (pair_product_b_id, day)`, each
+`WHERE <column> IS NOT NULL`.
+
+**Retraction.** Every entity FK is `ON DELETE SET NULL`. A product or vendor retraction detaches
+the entity and keeps the row and its URL. This table is the only copy of the data, and the engines
+keep a limited history (`ADMIN_PANEL_SPEC.md` §5.24.10). Both retraction lanes leave it to the FK action
+(`fk-action` in `PRODUCT_FK_HANDLING` and `VENDOR_FK_HANDLING`). A `products` or `vendors` table
+recreate fires the same SET NULL (`docs/migrations.md` §0). The URL survives, so the resolver can
+fill the columns again, but plan that re-resolve with any recreate of either parent. `d1.spec.ts`
+pins the clause on all three tables that carry entity columns.
+
+**No personal data.** A row is an engine's aggregate for a URL. It names no visitor, session, account
+or `page_views` row, so account erasure has no step for it (`AUTH_AND_RLS.md` §8).
+
+**Exempt from `audit_log`** (ADR 0022, 2026-12-15 amendment, the 2026-11-24 route for operator-only
+readings of an external system). **Retention:** none, kept indefinitely
+(`VENDOR_PERFORMANCE_SPEC.md` §3.7). The datatool copy treats it as a log table (`LOG_TABLES`):
+cleared on the destination, reloaded only on request.
+
+### 9.21 `search_console_url_status` (AECI-936, migration 0161)
+
+The latest index state of one URL in one engine. One row per `(engine, url)`, overwritten by each
+check. No history is kept, an unruled default (AECI-936). Google's fields will come from URL
+Inspection (AECI-937), Bing's from its URL info call (AECI-938). A field an engine does not report
+stays NULL.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `url` | text, PK part | The absolute URL checked |
+| `host` | text | The URL's host |
+| `verdict` | text, nullable | The engine's verdict as it words it, e.g. Google's `PASS`, `NEUTRAL` or `FAIL` |
+| `coverage_state` | text, nullable | Google's `coverageState`, e.g. "Submitted and indexed" |
+| `last_crawled_at` | text, nullable | The engine's last crawl time |
+| `discovered_at` | text, nullable | When the engine first discovered the URL, where it says (Bing) |
+| `canonical_url` | text, nullable | The canonical the engine chose |
+| `http_status` | integer, nullable | The HTTP status the engine last saw |
+| entity columns | | As §9.20, with the same resolver and the same SET NULL FKs |
+| `checked_at` | text | When the check ran |
+
+Four partial indexes, one per entity column (`search_console_url_status_product_idx` and siblings),
+because the read is the latest state of each URL, with no day range. Same audit, erasure, retention
+and copy rules as §9.20.
+
+The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.24.10 rule 5 and
+`GSC_INSPECT_RUN_BUDGET` govern it, and AECI-937 decides which URLs spend it.
+
+### 9.22 `search_console_query_windows` (AECI-936, migration 0161)
+
+The query aggregate of one URL over one window: how many distinct queries it showed for, and the
+engine's own top ten query strings (`VENDOR_PERFORMANCE_SPEC.md` §6.1, §2.4). Never joined to a
+visitor, a session or a `page_views` row. Operator-only, an unruled default (AECI-936). It is not in
+the §3.6 text as first written. It holds what §6.1 says is pulled, which `search_console_daily` has
+no column for.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `url` | text, PK part | The absolute URL |
+| `window_end` | text, PK part | Last day of the window, `YYYY-MM-DD`, inclusive |
+| `window_start` | text | First day of the window, inclusive. The plan is 28 days |
+| `distinct_queries` | integer | Query rows the engine returned for the URL |
+| `named_clicks` | integer | Clicks summed over those query rows |
+| `named_impressions` | integer | Impressions summed over those query rows |
+| `top_queries` | text (JSON) | At most 10 `{query, clicks, impressions, position}`, highest clicks first |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer, so `distinct_queries` is a lower bound |
+| entity columns | | As §9.20 |
+| `fetched_at` | text | When the pull ran |
+
+Google leaves anonymized queries out of query rows, so `named_clicks` and `named_impressions` can be
+lower than the page's totals in §9.20. They are named for that reason.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936): one `page` + `query` call per
+window, windows 28 days long ending every 7 days, anchored so the first starts on 2026-07-05. The
+weekly run re-pulls the windows that end in its 14-day range. The backfill pulls a missing window
+back to 2026-07-05. A window counts as done only when it has a §9.24 ledger row, never because some
+of its rows exist. A pull **replaces the window**: the first batch deletes the window's rows for the
+engine and host and its §9.24 row, the new rows follow, and the §9.24 row is the last statement of
+the last batch. A window whose answer named no query gets a §9.24 row with `rows = 0` and is not asked
+again. Four partial indexes, one per entity column on `(column, window_end)`. Same audit, erasure,
+retention and copy rules as §9.20.
+
+### 9.23 `search_console_pulls` (AECI-936, migration 0161)
+
+The pull ledger: one row per engine, host and day a pull completed. It is how a reader tells "zero
+impressions" from "never pulled", which `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. A day with
+a ledger row and no §9.20 rows had no impressions. A day with no ledger row is a gap. The backfill
+pulls every day from 2026-07-05, the launch day, that has no ledger row, oldest first.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936), in the same commit sequence as
+the day's §9.20 rows. The rows go in multi-row upserts under the 100-parameter cap, split into
+batches of 50 statements, and **the ledger row is the last statement of the last batch**. A crash
+between batches leaves rows and no ledger row, so the day reads as a gap and is pulled again, never
+as complete with rows missing. A reader trusts a day only through its ledger row.
+
+**The re-pull crash case.** The first batch of a pull deletes the day's ledger row with its old
+§9.20 rows (§9.20, "replaces the day"). So when a weekly re-pull of a day that was complete fails
+between batches, that day becomes a gap until it is pulled again. It reads as unavailable, never as
+zero and never as a mix of old and new rows. The thrown D1 error makes the Queue retry the message.
+If the retries run out, the next weekly run pulls the day: inside its 14-day range directly, or
+through the backfill once older, because the backfill takes every day with no ledger row.
+`readSearchConsoleFreshness` reads the newest `fetched_at` over all days, so one lost row does not
+make the engine read stale.
+
+**The gap is never silent (AECI-936, Chris's ruling of 2026-12-16).** The daily data-quality check
+`search_console_gaps` names any day from the floor to the newest pulled day with no ledger row, and
+any window ending there with no §9.24 row. `GET /api/admin/seo/search-console-pulls` lists every day
+and window with its ledger state. `ops:search-console-repull` pulls a range again, `source = repull`.
+
+**An empty answer never replaces rows.** When Google answers a final day with no rows but the day
+holds §9.20 rows, the pull keeps them, writes nothing and reports `emptied`. The run then records
+`failed` and sends the alert. Windows follow the same rule.
+
+`rows = 0` is written only for a day Google has finalised: the weekly
+run asks Google which days carry final data first, and every backfill day is at least 17 days old.
+A failed call writes no ledger row. `source` is `weekly` for the newest 14 days, `backfill` for an
+older day the chain filled, and `repull` for an operator re-pull. `readSearchConsoleFreshness` in the same file reads the newest `fetched_at` per engine
+for the `search_console_not_connected` and `search_console_stale` notes
+(`VENDOR_PERFORMANCE_SPEC.md` §4.4).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `day` | text, PK part | The reporting day pulled |
+| `rows` | integer | §9.20 rows the pull returned for the day. 0 is a real answer |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
+| `fetched_at` | text | When the pull ran |
+| `source` | text | `weekly`, `backfill` or `repull` (an operator re-pull, `ops:search-console-repull`). No CHECK, so `repull` needed no migration |
+
+No foreign keys and no secondary index: the PK serves both the reader and the backfill cursor. Same
+audit, retention and copy rules as §9.20. The ledger travels with §9.20 in the datatool copy.
+
+**Migration `0161`** is four plain `CREATE TABLE`s and their indexes. It recreates nothing. A local
+fixture, `apps/api/seed/search-console-fixtures.sql`, writes invented rows for each table.
+
+### 9.24 `search_console_window_pulls` (AECI-936, migration 0162)
+
+The window ledger, §9.23's twin for §9.22: one row per engine, host and 28-day window whose pull
+completed. A window with no row was never pulled, or its write stopped between batches. The backfill
+pulls it again, whole. Without it, "done" would be "some §9.22 rows exist", and a window whose middle
+batch failed would never be pulled again.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936), as the **last statement of the
+window's last batch**, after the delete of the window's old rows and every new row (§9.22). `rows = 0`
+means Google named no query for any `www.` URL in the window, for example because every query was
+anonymised. It is written only when the window is final: always in the backfill, and in the weekly
+run only once Google's final-days answer is in. A failed call writes no row.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `window_end` | text, PK part | Last day of the window, `YYYY-MM-DD`, inclusive |
+| `window_start` | text | First day of the window, inclusive |
+| `rows` | integer | §9.22 rows the pull wrote. 0 is a real answer |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
+| `fetched_at` | text | When the pull ran |
+| `source` | text | `weekly`, `backfill` or `repull` (an operator re-pull, `ops:search-console-repull`). No CHECK, so `repull` needed no migration |
+
+No foreign keys and no secondary index: the PK serves the backfill's read. **No personal data**: a
+row names a window, never a URL, visitor or account, so account erasure has no step for it
+(`AUTH_AND_RLS.md` §8). Same audit, retention and copy rules as §9.20. It travels with §9.22 in the
+datatool copy (`LOG_TABLES`).
+
+**Migration `0162`** is one plain `CREATE TABLE`. It recreates nothing and touches no other table. The
+local fixture adds two rows: one window with rows, one with `rows = 0`.
+
+### 9.25 `outbound_click_daily` (AECI-940, migration 0163)
+
+The clicks on outbound links, as daily totals. One row per UTC day, source page, link owner, link
+origin and link purpose. `VENDOR_PERFORMANCE_SPEC.md` §3.8 is the contract. The clicks exist only as
+the consented PostHog event `external_link_clicked` (`ANALYTICS.md` §4). ADR 0024 keeps every PostHog
+key out of the Workers, so a GitHub Actions job asks PostHog for the totals and posts one day at a time
+to `POST /api/internal/outbound-clicks/day` (`API_CONTRACTS.md` §6.12b). Production only.
+
+**Written by** `writeOutboundClickDay` in `apps/api/src/lib/outbound-clicks.ts`. A post **replaces the
+day**. The first batch prunes past retention, then deletes the day's rows and its §9.26 ledger row. The
+rows follow in multi-row inserts, 7 rows a statement under D1's 100-parameter cap, in batches of 50
+statements. **The ledger row is the last statement of the last batch**, as in §9.23. A write that stops
+between batches leaves no ledger row, so the day reads as unavailable, never as a partial figure and
+never as zero. The export re-posts the trailing 7 days every day, so a late event lands and the last
+post wins.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK part | The UTC day of the click, `YYYY-MM-DD` |
+| `source_entity_type` | text, PK part | `product`, `vendor` or `pair`: the kind of page the click came from. No CHECK |
+| `source_key` | text, PK part | The event's `source_entity_id`, lowercased: a uuid, or `a:b` for a pair (`VENDOR_PERFORMANCE_SPEC.md` §3.2) |
+| `owner_key` | text, PK part | The event's `owner_vendor_id`, lowercased. `''` means the owner was unknown |
+| `link_origin` | text, PK part | `vendor` or `aeci` |
+| `link_purpose` | text, PK part | `website`, `docs`, `listing`, `social`, `pricing`, `connector` or `source` |
+| `product_id` | text, nullable, FK `products` SET NULL | The source product page, when it still exists |
+| `vendor_id` | text, nullable, FK `vendors` SET NULL | The source vendor profile page |
+| `pair_product_a_id` | text, nullable, FK `products` SET NULL | A source pair page's lower endpoint id |
+| `pair_product_b_id` | text, nullable, FK `products` SET NULL | A source pair page's higher endpoint id |
+| `owner_vendor_id` | text, nullable, FK `vendors` SET NULL | The vendor whose site the link leads to, when known and it still exists |
+| `clicks` | integer | At least 1. A day with none for a key has no row |
+| `pulled_at` | text | When the day was stored |
+
+**Raw keys beside entity columns.** The primary key is the raw event keys, so a day replaces whole and
+a retraction never collides two rows. The entity columns are resolved at write time and
+existence-checked, as in §9.20. **A row whose source id (product, vendor, or either pair side) or
+non-empty owner id is not in the catalog is dropped, not stored.** Its clicks are added to the ledger's
+`unresolved` (§9.26) and returned as the response's `unresolved`, a click count. The PostHog project key is
+public, so an unknown id is forged or stale. A row that resolved when written keeps its row if the catalog row
+is deleted later, and the FK sets that entity column to NULL (Retraction, below). A reader credits a click only
+through the entity columns.
+
+**Indexes.** Four partial indexes serve the per-vendor read, as in §9.20: `outbound_click_daily_product_idx
+(product_id, day)`, `outbound_click_daily_vendor_idx (vendor_id, day)`, `outbound_click_daily_pair_a_idx
+(pair_product_a_id, day)` and `outbound_click_daily_pair_b_idx (pair_product_b_id, day)`, each
+`WHERE <column> IS NOT NULL`. The owner column has no index: the report reads clicks by the page they
+came from, then splits by owner.
+
+**Retention: 730 days** (`OUTBOUND_CLICKS_RETENTION_DAYS`). That is the privacy policy's two years for
+product analytics events, so a total never outlives the events it counts. The prune runs on every
+ingest write, in that write's first batch: ledger rows older than the floor, then click rows. Ledger
+first, so a prune that stops half way leaves rows with no ledger row, which read as unavailable, never a
+ledger row over missing rows. It is **not** in `retention-prune.ts` and writes no `retention.pruned`
+row. If the export stops, `outbound_clicks_stale` fires long before a row passes two years.
+
+**Retraction.** Every entity FK is `ON DELETE SET NULL`. A retraction detaches the entity and keeps the
+row and its raw keys, because this table is the only copy of the totals. Both lanes leave it to the FK
+action: `product_id`, `pair_product_a_id` and `pair_product_b_id` in `PRODUCT_FK_HANDLING`, `vendor_id`
+and `owner_vendor_id` in `VENDOR_FK_HANDLING` (`fk-action`). A `products` or `vendors` table recreate
+fires the same SET NULL (`docs/migrations.md` §0). The raw keys survive, so the columns can be filled
+again, but plan that with any recreate of either parent.
+
+**No personal data.** A row is a daily total for a catalog page. The query groups inside PostHog, and no
+person, session, IP address or event row leaves it. Account erasure has no step for it
+(`AUTH_AND_RLS.md` §8).
+
+**Exempt from `audit_log`** (ADR 0022, 2026-12-16 amendment, the 2026-11-24 route for operator-only
+readings of an external system). It is a reading of an external system, rebuilt by re-running the
+export, and only the admin Insights tab reads it. The vendor handoff (AECI-2499) re-runs that test.
+The datatool copy treats it as a log table (`LOG_TABLES`): cleared on the destination, reloaded only on
+request.
+
+### 9.26 `outbound_click_pulls` (AECI-940, migration 0163)
+
+The day ledger for §9.25, §9.23's twin: one row per UTC day whose totals are stored. A day with a row
+and no §9.25 rows had no clicks, a real zero (`rows = 0`). **A day with no row is unavailable, never
+zero** (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7). A reader trusts a day only through its ledger row.
+
+**Written by** `writeOutboundClickDay` as the last statement of the day's last batch (§9.25). The first
+batch of a re-post deletes the day's old ledger row with its old rows, so a re-post that fails between
+batches turns that day into a gap until the next run posts it again. It reads as unavailable, never as a
+mix of old and new rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK | The UTC day stored |
+| `rows` | integer | §9.25 rows stored for the day. 0 is a real answer |
+| `clicks` | integer | The sum of the day's `clicks` |
+| `unattributed` | integer | The day's events with no usable ownership properties: counted here, never in a row (`VENDOR_PERFORMANCE_SPEC.md` §3.2, no backfill). It also holds the clicks of malformed groups and of rows the runner folded in at the row cap |
+| `unresolved` | integer, default 0 | Clicks in rows the Worker dropped at write time because a source page or owner id is not in the catalog (§9.25). Never stored as rows. A high figure means forged or stale ids |
+| `truncated` | boolean, default false | True when the runner cut the day at `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` (5,000) rows or at PostHog's 50,000 row limit and folded the rest into `unattributed`. The report adds the `outbound_clicks_truncated` note |
+| `pulled_at` | text | When the day was stored |
+| `source` | text | `daily` for the 02:20 UTC run, `manual` for a dispatched re-run or the backfill. No CHECK |
+
+No foreign keys and no secondary index: the PK serves the reader and the data-quality checks.
+`outbound_clicks_stale` reads the newest ledgered day, and `outbound_clicks_gaps` finds a day between
+the oldest and the newest with no row. Both are `error` and both are skipped on a tier with no
+`OUTBOUND_CLICKS_INGEST_TOKEN`. An empty ledger raises neither (a fresh install). The liveness entry's `activeFrom`
+covers a job that never ran. The gaps walk skips a stored day that is not a real calendar day or is after today. Same audit, erasure, retention and copy rules as §9.25. It travels with
+§9.25 in the datatool copy.
+
+**Migration `0163`** is two plain `CREATE TABLE`s and the four indexes. It was regenerated on 2026-12-16 (AECI-940)
+to carry `unresolved` and `truncated`. It had not shipped, so no later migration adds them. It recreates nothing and touches
+no other table. A local fixture, `apps/api/seed/outbound-clicks-fixtures.sql`, writes invented rows with
+days relative to today. It is opt-in (`pnpm --filter @aeci/api db:seed:outbound-clicks:local`, listed in
+`OPT_IN_SEED_FILES`). Five days ago is a gap and nine days ago is a ledgered zero.
 
 ---
 

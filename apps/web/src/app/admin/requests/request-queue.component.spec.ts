@@ -5,9 +5,9 @@
  * repo's component-level a11y convention — cf. `review-queue.component.spec.ts`).
  * Here we assert the moderation logic (load, the Open / Accepted / Declined tabs and
  * their API statuses, target link + fallback, duplicate flag, the AECI-1950 confirm
- * panel on Resolve and Reject, the required reject reason, the decided row that
- * stays with its outcome, the badge decrement, the 422 race reload, the retryable
- * error) and the
+ * on Resolve and Reject, in the section's dialog since AECI-2483, the required reject
+ * reason, the decided row that stays with its outcome once the dialog has closed, the
+ * badge decrement, the 422 race reload, the retryable error) and the
  * structural invariants axe relies on (heading order, the filter group's accessible
  * name, the polite live region).
  *
@@ -31,6 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminVendorRequest, ListVendorRequestsResponse } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { RequestQueue } from './request-queue';
@@ -102,6 +103,13 @@ function makeApiMock(rows: AdminVendorRequest[], total = rows.length): ApiMock {
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+
+/** AECI-2483: the decision dialog renders into the CDK overlay on `document.body`. */
+function dialog(): HTMLElement | null {
+  return document.querySelector('[data-testid="request-decision-dialog"]');
+}
 
 async function setup(api: ApiMock) {
   TestBed.resetTestingModule();
@@ -139,16 +147,43 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
 }
 
 async function render(fixture: { detectChanges(): void }): Promise<void> {
-  fixture.detectChanges();
-  await settle();
-  fixture.detectChanges();
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await settle();
+  }
 }
 
-/** Submit a row's open decision panel. */
-async function submitPanel(fixture: { detectChanges(): void }, card: HTMLElement): Promise<void> {
-  card.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+/** Click a row's decision opener, as a pointer would (focus first), and return the dialog. */
+async function openDecision(
+  fixture: { detectChanges(): void },
+  card: HTMLElement,
+  label: string,
+): Promise<HTMLElement> {
+  const opener = buttonByText(card, label);
+  opener.focus();
+  opener.click();
+  await render(fixture);
+  return dialog()!;
+}
+
+/** Submit the open decision dialog. */
+async function submitPanel(fixture: { detectChanges(): void }): Promise<void> {
+  dialog()!
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { cancelable: true }));
   await render(fixture);
 }
+
+/** Wait out the dialog's close, then let `(closed)` and the refocus land. */
+async function afterClose(fixture: { detectChanges(): void }): Promise<void> {
+  await closeDelay();
+  await render(fixture);
+}
+
+const escape = (target: EventTarget) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+  );
 
 function filterButton(el: HTMLElement, labelId: string, text: string): HTMLButtonElement {
   const group = el.querySelector(`[aria-labelledby="${labelId}"]`) as HTMLElement;
@@ -157,7 +192,10 @@ function filterButton(el: HTMLElement, labelId: string, text: string): HTMLButto
 
 describe('RequestQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   it('loads the open CORRECTIONS queue and renders each request in full', async () => {
     const { el, api } = await setup(
@@ -353,7 +391,7 @@ describe('RequestQueue', () => {
     });
   });
 
-  it('resolves only after the confirm panel, keeps the row with its outcome, and decrements', async () => {
+  it('resolves only after the confirm dialog, then keeps the row with its outcome', async () => {
     const api = makeApiMock([
       makeRequest({ id: 'r1' }),
       makeRequest({ id: 'r2', target: { id: 't2', name: 'Bluebeam', slug: 'bluebeam' } }),
@@ -361,17 +399,23 @@ describe('RequestQueue', () => {
     const { el, fixture, store } = await setup(api);
     document.body.appendChild(el);
     store.seed({ requests: 3 });
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    // AECI-1950: nothing acts on one click. The panel says what Resolve does, first.
+    const d = await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    // AECI-1950: nothing acts on one click. AECI-2483: the decision opens a dialog,
+    // never a form under the row, on its title, and says what Resolve does.
     expect(api.moderate).not.toHaveBeenCalled();
-    const summary = cardFor(el, 'Procore').querySelector<HTMLElement>(
-      '[data-testid="request-decision-summary"]',
-    )!;
-    expect(summary.textContent).toContain('marked Resolved');
-    expect(document.activeElement).toBe(summary);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    expect(cardFor(el, 'Procore').querySelector('form')).toBeNull();
+    const title = d.querySelector('h2')!;
+    expect(title.textContent?.trim()).toBe('Resolve the correction on Procore');
+    expect(document.activeElement).toBe(title);
+    expect(d.textContent).toContain('marked Resolved');
+    await submitPanel(fixture);
     expect(api.moderate).toHaveBeenCalledWith('r1', { action: 'resolve' });
+    // AECI-922: the nav badge ticks down without a round-trip, as soon as it commits.
+    expect(store.pendingRequests()).toBe(2);
+    // The page announces only once the dialog has closed (AECI-2126).
+    expect(el.querySelector('[role="status"]')?.textContent).not.toContain('Request resolved.');
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     // The decided row stays, with its exact outcome as a chip and a line.
     expect(el.querySelectorAll(RECORD)).toHaveLength(2);
     const card = cardFor(el, 'Procore');
@@ -381,28 +425,24 @@ describe('RequestQueue', () => {
     expect(document.activeElement).toBe(outcome);
     expect(card.querySelector('[data-decision]')).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Request resolved.');
-    // AECI-922: the nav badge ticks down without a round-trip.
-    expect(store.pendingRequests()).toBe(2);
     el.remove();
   });
 
   it('sends the optional Resolve note, trimmed, and says it is emailed (AECI-1948)', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     const { el, fixture } = await setup(api);
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    const card = cardFor(el, 'Procore');
-    const note = card.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!;
+    const d = await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    const note = d.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!;
     expect(note).not.toBeNull();
     expect(note.hasAttribute('aria-required')).toBe(false);
-    expect(card.querySelector(`label[for="${note.id}"]`)?.textContent).toContain(
+    expect(d.querySelector(`label[for="${note.id}"]`)?.textContent).toContain(
       'Note to the sender (optional)',
     );
-    expect(card.textContent).toContain('The sender is emailed the outcome, with your note');
+    expect(d.textContent).toContain('The sender is emailed the outcome, with your note');
     note.value = '  We updated the file formats.  ';
     note.dispatchEvent(new Event('input'));
     await render(fixture);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    await submitPanel(fixture);
     expect(api.moderate).toHaveBeenCalledWith('r1', {
       action: 'resolve',
       reason: 'We updated the file formats.',
@@ -413,31 +453,30 @@ describe('RequestQueue', () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     const { el, fixture } = await setup(api);
     document.body.appendChild(el);
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    await render(fixture);
-    const textarea = cardFor(el, 'Procore').querySelector('textarea') as HTMLTextAreaElement;
-    expect(document.activeElement).toBe(textarea);
-    // AECI-1948: the reason is emailed to the sender, and the panel says so.
-    expect(cardFor(el, 'Procore').textContent).toContain(
+    const d = await openDecision(fixture, cardFor(el, 'Procore'), 'Reject');
+    const textarea = d.querySelector('textarea') as HTMLTextAreaElement;
+    // Title first, as on every decision: the consequence is read before the field.
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    // AECI-1948: the reason is emailed to the sender, and the dialog says so.
+    expect(d.textContent).toContain(
       'Emailed to the sender with the outcome, and recorded in the audit log.',
     );
-    expect(cardFor(el, 'Procore').textContent).toContain('emailed the outcome with your reason');
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    expect(d.textContent).toContain('emailed the outcome with your reason');
+    await submitPanel(fixture);
     expect(api.moderate).not.toHaveBeenCalled();
-    expect(cardFor(el, 'Procore').querySelector('[role="alert"]')?.textContent).toContain(
-      'Enter a reason',
-    );
+    expect(d.querySelector('[role="alert"]')?.textContent).toContain('Enter a reason');
     expect(textarea.getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(textarea);
 
     textarea.value = '  Not a real error.  ';
     textarea.dispatchEvent(new Event('input'));
     await render(fixture);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    await submitPanel(fixture);
     expect(api.moderate).toHaveBeenCalledWith('r1', {
       action: 'reject',
       reason: 'Not a real error.',
     });
+    await afterClose(fixture);
     const card = cardFor(el, 'Procore');
     expect(card.querySelector('aec-chip')?.textContent?.trim()).toBe('Rejected');
     expect(card.querySelector('[data-testid="request-outcome"]')?.textContent?.trim()).toBe(
@@ -446,40 +485,60 @@ describe('RequestQueue', () => {
     el.remove();
   });
 
-  it('Cancel and Escape close the panel and return focus to its opener', async () => {
+  it('Cancel and Escape close the dialog and return focus to its opener', async () => {
     const { el, fixture, api } = await setup(makeApiMock([makeRequest({ id: 'r1' })]));
     document.body.appendChild(el);
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    cardFor(el, 'Procore')
-      .querySelector('form')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await render(fixture);
-    expect(cardFor(el, 'Procore').querySelector('form')).toBeNull();
+    let d = await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    escape(d.querySelector('h2')!);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(document.activeElement?.id).toBe('request-r1-resolve');
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    await render(fixture);
-    buttonByText(cardFor(el, 'Procore'), 'Cancel').click();
-    await render(fixture);
+    d = await openDecision(fixture, cardFor(el, 'Procore'), 'Reject');
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(document.activeElement?.id).toBe('request-r1-reject');
     expect(api.moderate).not.toHaveBeenCalled();
+    expect(el.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
     el.remove();
   });
 
-  it('keeps one panel open at a time: opening another row closes the first', async () => {
+  it('keeps one dialog for the section, outside the rows, showing the row that opened it', async () => {
     const api = makeApiMock([
       makeRequest({ id: 'r1' }),
       makeRequest({ id: 'r2', target: { id: 't2', name: 'Bluebeam', slug: 'bluebeam' } }),
     ]);
     const { el, fixture } = await setup(api);
-    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
+    let d = await openDecision(fixture, cardFor(el, 'Procore'), 'Reject');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Reject the correction on Procore');
+    expect(el.querySelectorAll('form')).toHaveLength(0);
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    d = await openDecision(fixture, cardFor(el, 'Bluebeam'), 'Resolve');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Resolve the correction on Bluebeam');
+    expect(document.querySelectorAll('[data-testid="request-decision-panel"]')).toHaveLength(1);
+  });
+
+  it('cannot be dismissed while the decision runs', async () => {
+    const api = makeApiMock([makeRequest({ id: 'r1' })]);
+    let resolveCall: (value: AdminVendorRequest) => void = () => undefined;
+    api.moderate.mockImplementationOnce(
+      () => new Promise<AdminVendorRequest>((resolve) => (resolveCall = resolve)),
+    );
+    const { el, fixture } = await setup(api);
+    const d = await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    await submitPanel(fixture);
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(buttonByText(d, 'Resolving…').disabled).toBe(true);
+    expect(buttonByText(d, 'Cancel').disabled).toBe(true);
+    escape(d.querySelector('textarea')!);
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+    resolveCall(makeRequest({ id: 'r1', status: 'resolved' }));
     await render(fixture);
-    expect(cardFor(el, 'Procore').querySelector('form')).not.toBeNull();
-    buttonByText(cardFor(el, 'Bluebeam'), 'Resolve').click();
-    await render(fixture);
-    expect(cardFor(el, 'Procore').querySelector('form')).toBeNull();
-    expect(cardFor(el, 'Bluebeam').querySelector('form')).not.toBeNull();
-    expect(el.querySelectorAll('form')).toHaveLength(1);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(cardFor(el, 'Procore').querySelector('[data-testid="request-outcome"]')).not.toBeNull();
   });
 
   it('shows the outcome on decided (resolved/rejected) rows, with no actions', async () => {
@@ -494,14 +553,15 @@ describe('RequestQueue', () => {
     ).toBe('Resolved.');
   });
 
-  it('handles a 422 (already decided) by reloading without decrementing', async () => {
+  it('handles a 422 (already decided) by closing, reloading, and not decrementing', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 422 }));
     const { el, fixture, store } = await setup(api);
     store.seed({ requests: 3 });
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    await submitPanel(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(api.listRequests).toHaveBeenCalledTimes(2);
     expect(el.querySelector('[role="status"]')?.textContent).toContain(
       'Already decided. The list has been reloaded.',
@@ -518,24 +578,24 @@ describe('RequestQueue', () => {
     const api = makeApiMock([makeRequest({ id: 'r1', status: 'in_review' })]);
     const { el, fixture, store } = await setup(api);
     store.seed({ requests: 3 });
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
+    await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    await submitPanel(fixture);
     expect(api.moderate).toHaveBeenCalledWith('r1', { action: 'resolve' });
     expect(store.pendingRequests()).toBe(3);
   });
 
-  it('keeps the row and the panel, with a retryable alert, on a generic failure', async () => {
+  it('keeps the dialog open, with a retryable alert, on a generic failure', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
     const { el, fixture } = await setup(api);
     document.body.appendChild(el);
-    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await render(fixture);
-    await submitPanel(fixture, cardFor(el, 'Procore'));
-    const card = cardFor(el, 'Procore');
-    expect(card.querySelector('form')).not.toBeNull();
-    const alert = card.querySelector<HTMLElement>('[role="alert"]')!;
+    await openDecision(fixture, cardFor(el, 'Procore'), 'Resolve');
+    await submitPanel(fixture);
+    await afterClose(fixture);
+    const d = dialog()!;
+    expect(d).not.toBeNull();
+    expect(d.querySelector('form')).not.toBeNull();
+    const alert = d.querySelector<HTMLElement>('[role="alert"]')!;
     expect(alert.textContent).toContain('Something went wrong');
     expect(document.activeElement).toBe(alert);
     el.remove();
@@ -551,7 +611,10 @@ describe('RequestQueue', () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.listRequests.mockRejectedValueOnce(new Error('boom'));
     const { el, fixture } = await setup(api);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load the requests queue. Your session may have expired.",
+    );
     buttonByText(el, 'Try again').click();
     await settle();
     fixture.detectChanges();
@@ -566,16 +629,16 @@ describe('RequestQueue', () => {
         el.querySelector(`[id="${b.getAttribute('aria-describedby')}"]`)?.textContent?.trim();
       expect(described(buttonByText(card, 'Resolve'))).toBe('Procore');
       expect(described(buttonByText(card, 'Reject'))).toBe('Procore');
-      buttonByText(card, 'Reject').click();
-      await render(fixture);
-      expect(described(buttonByText(card, 'Confirm rejection'))).toBe('Procore');
-      // The reason is described by what Reject does and who sees the reason.
-      const reason = card.querySelector('textarea')!;
+      expect(buttonByText(card, 'Reject').getAttribute('aria-haspopup')).toBe('dialog');
+      const d = await openDecision(fixture, card, 'Reject');
+      // AECI-2483: the dialog's title names the decision and the listing.
+      expect(d.querySelector('h2')?.textContent?.trim()).toBe('Reject the correction on Procore');
+      expect(buttonByText(d, 'Confirm rejection')).toBeTruthy();
+      // The reason is described by who sees it. What Reject does is the dialog's own
+      // description, read with its title.
+      const reason = d.querySelector('textarea')!;
       const ids = (reason.getAttribute('aria-describedby') ?? '').split(' ');
-      expect(ids).toEqual(['request-r1-summary', 'request-r1-reason-hint']);
-      expect(card.querySelector('form')?.getAttribute('aria-label')).toBe(
-        'Reject the correction on Procore',
-      );
+      expect(ids).toEqual(['request-r1-reason-hint']);
     });
 
     it('uses one h2 per section and a console table row per request (AECI-2111)', async () => {

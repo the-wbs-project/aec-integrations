@@ -11,6 +11,8 @@ import { RouterLink } from '@angular/router';
 
 import { AccountApi } from '../account/account-api';
 import { AuthService } from '../auth/auth.service';
+import { signInHref } from '../auth/return-path';
+import { SignInDialogTrigger } from '../auth/sign-in-dialog/sign-in-dialog-trigger';
 import { AecButton } from '../shared/button/button';
 
 type CtaState = 'neutral' | 'anon' | 'authed' | 'reviewed';
@@ -27,7 +29,9 @@ type CtaState = 'neutral' | 'anon' | 'authed' | 'reviewed';
  * label.
  *
  * Three personalized states resolve client-side:
- *   - `anon`     → "Sign in to review"            → `/auth/login?return=…/review`
+ *   - `anon`     → "Sign in to review"            → the sign-in dialog, returning to
+ *                  `…/review` (AECI-2477); the href `/auth/login?return=…/review` is
+ *                  the no-JS fallback
  *   - `authed`   → "Submit a review"              → `/products/:slug/review`
  *   - `reviewed` → "You've already reviewed this" → link to `/account`
  *
@@ -43,43 +47,45 @@ type CtaState = 'neutral' | 'anon' | 'authed' | 'reviewed';
 @Component({
   selector: 'aec-review-cta',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecButton, RouterLink],
+  imports: [AecButton, RouterLink, SignInDialogTrigger],
   host: { class: 'inline-flex' },
   template: `
     @if (state() === 'reviewed') {
       <span
-        class="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
-        [class]="onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)'"
+        [class]="
+          'inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-sm ' +
+          (onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)')
+        "
       >
         <span i18n="@@products.detail.reviews.cta.reviewed">You've already reviewed this</span>
         <a
           routerLink="/account"
-          class="font-semibold underline-offset-2"
-          [class]="reviewedLinkClass()"
+          [class]="'font-semibold underline-offset-2 ' + reviewedLinkClass()"
           i18n="@@products.detail.reviews.cta.viewYourReview"
           >View your review</a
         >
       </span>
+    } @else if (state() === 'anon') {
+      <!-- AECI-2477: "Sign in to review" opens the sign-in dialog. The plain href is
+           the fallback (no JS, a modified click), and the dialog reads its ?return=. -->
+      <a
+        aecButton
+        [class]="'grow'"
+        [variant]="variant()"
+        [attr.href]="signInHref()"
+        aecSignInDialogTrigger="review"
+        rel="nofollow"
+      >
+        <span i18n="@@products.detail.reviews.cta.signIn">Sign in to review</span>
+      </a>
     } @else {
       <!-- grow: the button fills the host when a parent stretches it (the hero band's
            equal columns below md, AECI-1778). With a content-sized host it changes nothing. -->
-      <a
-        aecButton
-        class="grow"
-        [variant]="variant()"
-        [routerLink]="linkCommands()"
-        [queryParams]="queryParams()"
-      >
-        @switch (state()) {
-          @case ('anon') {
-            <span i18n="@@products.detail.reviews.cta.signIn">Sign in to review</span>
-          }
-          @case ('authed') {
-            <span i18n="@@products.detail.reviews.cta.submit">Submit a review</span>
-          }
-          @default {
-            <span i18n="@@products.detail.reviews.cta.neutral">Write a review</span>
-          }
+      <a aecButton [class]="'grow'" [variant]="variant()" [routerLink]="reviewPath()">
+        @if (state() === 'authed') {
+          <span i18n="@@products.detail.reviews.cta.submit">Submit a review</span>
+        } @else {
+          <span i18n="@@products.detail.reviews.cta.neutral">Write a review</span>
         }
       </a>
     }
@@ -118,13 +124,8 @@ export class ReviewCta {
   /** Absolute path to the (auth-gated) review form for this product. */
   protected readonly reviewPath = computed(() => `/products/${this.slug()}/review`);
 
-  protected readonly linkCommands = computed(() =>
-    this.state() === 'anon' ? ['/auth/login'] : ['/products', this.slug(), 'review'],
-  );
-
-  protected readonly queryParams = computed(() =>
-    this.state() === 'anon' ? { return: this.reviewPath() } : {},
-  );
+  /** The sign-in link for the `anon` state, returning to the review form. */
+  protected readonly signInHref = computed(() => signInHref(this.reviewPath()));
 
   constructor() {
     // `afterNextRender` runs only in the browser, never during SSR — so the

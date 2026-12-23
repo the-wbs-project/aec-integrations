@@ -62,18 +62,24 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
  * equal at `lg` and the form takes a 32rem column from `xl`: a 32rem form at 1024px left
  * the words a 240px column and a three-line headline. Below `lg` they stack as before.
  * The Subscribe button is enabled until a submit is in flight or done.
+ *
+ * **Extension-safe field (AECI-2583).** The email input sits alone in a wrapper. Hydration
+ * finds each server node by walking siblings, so a node a browser extension adds after the
+ * input made it take that node for the Subscribe button and throw. The wrapper keeps such a
+ * node out of that walk.
  */
 @Component({
   selector: 'aec-mailing-list-signup',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block' },
+  // A signup form, not page content: out of the Markdown copy (AECI-1433).
+  host: { class: 'block', 'data-md-skip': '' },
   imports: [AecButton, AecCard, AecIcon, FormField, AecEarlyInput, FoundViaField],
   template: `
     <section [class]="groundClass()">
       <div [class]="wrap">
         <div
           aecCard
-          class="p-8 lg:grid lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-center lg:gap-x-12 lg:p-12"
+          [class]="'p-8 lg:grid lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-center lg:gap-x-12 lg:p-12'"
           data-testid="mailing-list-card"
         >
           <div class="min-w-0">
@@ -102,7 +108,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
             novalidate
             (submit)="onSubmit($event)"
           >
-            <!-- The input keeps a 14rem basis, so on a narrow card the button wraps
+            <!-- The input's wrapper keeps a 14rem basis, so on a narrow card the button wraps
                  under it instead of squeezing it to a few characters (AECI-1720
                  layout pass: it was 65px wide at 320px). -->
             <div class="flex flex-wrap gap-3">
@@ -112,18 +118,25 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
                 i18n="@@mailing-list-signup.email.label"
                 >Email address</label
               >
-              <input
-                id="mailing-list-email"
-                type="email"
-                autocomplete="email"
-                [formField]="form.email"
-                (input)="onEmailEdit()"
-                i18n-placeholder="@@mailing-list-signup.email.placeholder"
-                placeholder="you@yourfirm.com"
-                [attr.aria-invalid]="emailErrorShown() ? 'true' : null"
-                [attr.aria-describedby]="emailErrorShown() ? 'mailing-list-email-error' : null"
-                class="aec-field-control min-w-0 flex-[1_1_14rem] rounded-control border bg-(--surface-base) px-4 py-2 text-t-16 text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-              />
+              <!-- The input sits alone in this wrapper (AECI-2583). An extension that adds a
+                   node after the field, such as an autofill icon, adds it in here. Without
+                   the wrapper, hydration took that node for the Subscribe button and threw.
+                   Known gap: a node added before the input still lands where hydration
+                   expects the input, and Signal Forms throws NG01914. -->
+              <div class="min-w-0 flex-[1_1_14rem]">
+                <input
+                  id="mailing-list-email"
+                  type="email"
+                  autocomplete="email"
+                  [formField]="form.email"
+                  (input)="onEmailEdit()"
+                  i18n-placeholder="@@mailing-list-signup.email.placeholder"
+                  placeholder="you@yourfirm.com"
+                  [attr.aria-invalid]="emailErrorShown() ? 'true' : null"
+                  [attr.aria-describedby]="emailErrorShown() ? 'mailing-list-email-error' : null"
+                  class="aec-field-control w-full rounded-control border bg-(--surface-base) px-4 py-2 text-t-16 text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+                />
+              </div>
               <button
                 aecButton
                 type="submit"

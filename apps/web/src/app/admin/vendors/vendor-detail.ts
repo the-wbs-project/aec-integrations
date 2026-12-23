@@ -5,7 +5,6 @@ import { AdminLogoEditor } from './admin-logo-editor/admin-logo-editor';
 import { DOCUMENT, DatePipe } from '@angular/common';
 import {
   Component,
-  ElementRef,
   Injector,
   afterNextRender,
   computed,
@@ -54,22 +53,16 @@ import { ProvisionSeatControl } from './provision-seat-control';
 import { ReturnRecordsControl } from './return-records-control';
 import { ClaimOffersPanel } from './claim-offers-panel';
 import { VendorIntegrationsPanel } from './vendor-integrations-panel';
+import { AdminVendorInsights } from './admin-vendor-insights';
 import { VendorListingVisibility } from './vendor-listing-visibility';
 import { VendorProductsTable } from './vendor-products-table';
 import { VendorSuspensionSection } from './vendor-suspension-section';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { seatEmailText, seatLabel } from '../seat-label';
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
-import { AecFormSubmit } from '../../shared/form-field/form-submit';
 import { AecButton } from '../../shared/button/button';
 import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
 import { AecIcon } from '../../shared/icon/icon';
-import {
-  FIELD_ERROR_CLASS,
-  FIELD_HINT_CLASS,
-  FIELD_INPUT_CLASS,
-  FIELD_LABEL_CLASS,
-} from '../../shared/form-field/form-field-classes';
 import { CONSOLE_FILTER } from '../console/console-filter';
 import {
   CONSOLE_CAPTION_CLASS,
@@ -77,12 +70,15 @@ import {
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
-import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
+import { AdminDangerAction } from '../console/danger-action';
 import { queueFocusAfterRemoval } from '../reviews/queue-focus';
 import {
-  VENDOR_ACTIONS_CLASS,
-  VENDOR_FIELD_CLASS,
-  VENDOR_FORM_CLASS,
   VENDOR_INLINE_LINK_CLASS,
   VENDOR_PANEL_CLASS,
   VENDOR_PANEL_STACK_CLASS,
@@ -93,23 +89,29 @@ import {
   CONSOLE_FACT_VALUE_CLASS,
   CONSOLE_FAILED_TEXT_CLASS,
   CONSOLE_LOAD_FAILED_CLASS,
-  CONSOLE_NOTICE_CLASS,
   CONSOLE_STATUS_LINE_CLASS,
 } from '../console/console-detail';
 
 const AUDIT_PAGE_SIZE = 25;
 const PRODUCTS_PAGE_SIZE = 25;
 
-/** The five tabs, and the `?tab=` values that address them. `vendor` is the
+/** The six tabs, and the `?tab=` values that address them. `vendor` is the
  *  default and is written as the ABSENT value, so `/admin/vendors/:id` and
  *  `/admin/vendors/:id?tab=vendor` are the same page with one canonical URL. */
-export type AdminVendorTab = 'vendor' | 'billing' | 'products' | 'integrations' | 'audit';
+export type AdminVendorTab =
+  | 'vendor'
+  | 'billing'
+  | 'products'
+  | 'integrations'
+  | 'insights'
+  | 'audit';
 
 const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
   'vendor',
   'billing',
   'products',
   'integrations',
+  'insights',
   'audit',
 ];
 
@@ -117,10 +119,12 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
  * `/admin/vendors/:id` — the operator's vendor page (AECI-652 /
  * `STAGE_2_PAID_TIERS_SPEC.md` §5.6), rendered in the `AdminShell` layout outlet.
  *
- * ── FIVE TABS, ONE COMPONENT, ONE ROUTE ─────────────────────────────────────
+ * ── SIX TABS, ONE COMPONENT, ONE ROUTE ──────────────────────────────────────
  * The screen is a horizontal tab row — **Vendor** (basics, field corrections,
  * seats), **Billing** (AECI-1372: the account, its licenses, the grant),
- * **Products**, **Integrations**, **Audit trail** — over one panel. Licenses are
+ * **Products**, **Integrations**, **Insights** (AECI-941: the vendor's Performance
+ * page in operator mode, `AdminVendorInsights`, lazy-loaded with `@defer`),
+ * **Audit trail** — over one panel. Licenses are
  * the plan (AECI-1375 retired the entitlement set/renew/clear screen and the
  * plan price override), so the Vendor tab carries one line pointing at Billing.
  * Products and the trail are the two blocks that are long, separately paginated,
@@ -176,8 +180,10 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
 @Component({
   selector: 'aec-vendor-detail',
   imports: [
+    AdminDangerAction,
+    AdminDialogBody,
+    AdminFormDialog,
     AecButton,
-    AecFormSubmit,
     AecIcon,
     Chip,
     AdminLogoEditor,
@@ -199,6 +205,7 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
     ClaimOffersPanel,
     VendorProductsTable,
     VendorIntegrationsPanel,
+    AdminVendorInsights,
     VendorListingVisibility,
     VendorSuspensionSection,
     NewTabIcon,
@@ -231,15 +238,6 @@ export class VendorDetail {
   protected readonly statusLineClass = CONSOLE_STATUS_LINE_CLASS;
   protected readonly loadFailedClass = CONSOLE_LOAD_FAILED_CLASS;
   protected readonly failedTextClass = CONSOLE_FAILED_TEXT_CLASS;
-  protected readonly formClass = VENDOR_FORM_CLASS;
-  protected readonly fieldClass = VENDOR_FIELD_CLASS;
-  protected readonly fieldLabelClass = FIELD_LABEL_CLASS;
-  protected readonly hintClass = FIELD_HINT_CLASS;
-  protected readonly inputClass = FIELD_INPUT_CLASS;
-  protected readonly errorClass = FIELD_ERROR_CLASS;
-  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
-  protected readonly failedClass = QUEUE_FAILED_CLASS;
-  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
 
   /** A console chip tone, by the console's word for the status. */
   protected tone(key: AdminStatusKey): ConsoleChipTone {
@@ -322,6 +320,7 @@ export class VendorDetail {
     { key: 'products', label: $localize`:@@admin.vendors.tab.products:Products` },
     // AECI-1046: the vendor-held integrations it owns, and the admin retire/restore.
     { key: 'integrations', label: $localize`:@@admin.vendors.tab.integrations:Integrations` },
+    { key: 'insights', label: $localize`:@@admin.vendors.tab.insights:Insights` },
     { key: 'audit', label: $localize`:@@admin.vendors.tab.audit:Audit trail` },
   ];
 
@@ -344,22 +343,44 @@ export class VendorDetail {
   protected readonly notFound = signal(false);
   protected readonly liveMessage = signal('');
 
-  /** Id of the seat whose revoke is in flight, and the seat awaiting confirmation.
-   *  Two signals rather than one: a revoke is irreversible from this screen (only
-   *  a fresh grant restores it), so it asks first. */
+  /** Id of the seat whose revoke is in flight. A revoke is irreversible from this
+   *  screen (only a fresh grant restores it), so it asks first, in a dialog. */
   protected readonly revokePendingId = signal<string | null>(null);
-  protected readonly revokeConfirmId = signal<string | null>(null);
+  /** The seat the Remove seat dialog shows. Kept until `(closed)`, so the dialog's body
+   *  does not vanish while it closes (AECI-2549). */
+  protected readonly revokeSeat = signal<AdminVendorSeatRow | null>(null);
   protected readonly revokeFailedMessage = signal('');
-  /** AECI-1191: the revoke's required reason, recorded in its audit row. */
-  protected readonly revokeReason = signal('');
-  protected readonly revokeReasonError = signal(false);
   /** AECI-1159: AECi's own note on the revoke. Never shown to a vendor. */
   protected readonly revokeInternalNote = signal('');
   protected readonly reasonMax = ADMIN_REASON_MAX;
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
-  private readonly revokeReasonInput =
-    viewChild<ElementRef<HTMLTextAreaElement>>('revokeReasonInput');
+  private readonly refocus = injectRefocus();
+  private readonly seatDialog = viewChild(AdminFormDialog);
+  /** Where focus goes once the seat dialog has closed: the removed row's opener is gone. */
+  private seatRefocusIds: readonly string[] = [];
+
+  protected readonly seatDialogTitle = $localize`:@@admin.vendors.detail.seats.dialogTitle:Remove this seat`;
+  protected readonly seatDialogSubtitle = computed(() => {
+    const seat = this.revokeSeat();
+    return seat ? this.seatName(seat) : null;
+  });
+  protected readonly seatDialogDetail = computed(() => {
+    const seat = this.revokeSeat();
+    return seat && this.seatHasName(seat) ? this.seatEmail(seat) : null;
+  });
+  /** The danger form's words. Each keeps the message id the inline form had. */
+  protected readonly seatRevokeText = {
+    opener: $localize`:@@admin.vendors.detail.seats.remove:Remove seat`,
+    confirm: $localize`:@@admin.vendors.detail.seats.confirm:Confirm removal`,
+    busy: $localize`:@@admin.vendors.detail.seats.working:Working…`,
+    warning: $localize`:@@admin.vendors.detail.seats.confirmCopy:Remove this seat? They lose portal access immediately and keep their AECi account. Only a fresh grant restores it. There is no undo on this screen.`,
+    reasonLabel: $localize`:@@admin.vendors.detail.seats.reason.vendorLabel:Reason shown to the vendor (required)`,
+    reasonHelp: $localize`:@@admin.vendors.detail.seats.reason.vendorHelp:The vendor's other seats read this in their portal messages. If this is the last seat, nobody is told. It is recorded in the audit trail with your name.`,
+    reasonRequired: $localize`:@@admin.vendors.detail.seats.reason.vendorRequired:Enter a reason for the vendor. Its other seats read it in their portal messages.`,
+    noteLabel: $localize`:@@admin.vendors.detail.seats.note.label:Internal note (optional, never shown to the vendor)`,
+    cancel: $localize`:@@admin.vendors.detail.seats.cancel:Cancel`,
+  };
 
   // ── Products ───────────────────────────────────────────────────────────────
   protected readonly productRows = signal<readonly AdminVendorProductRow[]>([]);
@@ -379,6 +400,11 @@ export class VendorDetail {
   protected readonly billingFailed = signal(false);
   /** Whether the Billing tab has ever fetched. The same lazy guard as Products. */
   private billingRequested = false;
+
+  // ── Insights (AECI-941) ────────────────────────────────────────────────────
+  /** Whether the Insights tab has ever opened. Once it has, the report stays mounted
+   *  (hidden on other tabs), so a tab switch does not refetch it. */
+  protected readonly insightsOpened = signal(false);
 
   // ── Audit ──────────────────────────────────────────────────────────────────
   protected readonly auditRows = signal<readonly AdminAuditRow[]>([]);
@@ -461,6 +487,9 @@ export class VendorDetail {
         void this.loadBilling();
       }
     });
+    effect(() => {
+      if (this.tab() === 'insights') this.insightsOpened.set(true);
+    });
 
     // AECI-1948: `/admin/requests` links a correction here at
     // `#admin-vendor-field-corrections`. The sections render only once the vendor
@@ -511,11 +540,10 @@ export class VendorDetail {
     this.liveMessage.set('');
 
     this.revokePendingId.set(null);
-    this.revokeConfirmId.set(null);
+    this.revokeSeat.set(null);
     this.revokeFailedMessage.set('');
-    this.revokeReason.set('');
-    this.revokeReasonError.set(false);
     this.revokeInternalNote.set('');
+    this.seatRefocusIds = [];
 
     this.logoSavedPending = false;
     this.logoDialog()?.close();
@@ -623,37 +651,34 @@ export class VendorDetail {
 
   // ── Seats ──────────────────────────────────────────────────────────────────
 
-  protected askRevoke(userId: string): void {
+  /** A seat's Remove seat. From the click, never an effect (NG0602). The dialog opens
+   *  on its title (the Title-First Dialog Rule). */
+  protected askRevoke(seat: AdminVendorSeatRow): void {
     this.revokeFailedMessage.set('');
-    this.revokeReason.set('');
     this.revokeInternalNote.set('');
-    this.revokeReasonError.set(false);
-    this.revokeConfirmId.set(userId);
-    // The confirm row renders on the next pass; the reason is its first field.
-    afterNextRender(() => this.revokeReasonInput()?.nativeElement.focus(), {
-      injector: this.injector,
-    });
+    this.seatRefocusIds = [];
+    this.revokeSeat.set(seat);
+    this.seatDialog()?.open();
   }
 
-  /** A seat's Remove seat button, the confirm's opener. */
+  /** A seat's Remove seat button, the dialog's opener. */
   protected seatRevokeTriggerId(userId: string): string {
     return 'seat-revoke-open-' + userId;
   }
 
-  /** Cancel and Escape close the confirm and give focus back to Remove seat. */
-  protected cancelRevoke(): void {
-    const id = this.revokeConfirmId();
-    this.revokeConfirmId.set(null);
-    if (id) this.focusAfterRender(this.seatRevokeTriggerId(id));
-  }
-
-  /** Escape cancels, except while the revoke is in flight. */
-  protected onRevokeEscape(): void {
-    if (!this.revokePendingId()) this.cancelRevoke();
-  }
-
-  private focusAfterRender(id: string): void {
-    afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
+  /**
+   * The seat dialog has closed and the page is visible again: announce, then put focus
+   * back. On a cancel the CDK returns it to Remove seat. After a removal that button is
+   * gone, so the queues' rule picks the seat that took its place, else the Seats heading.
+   */
+  protected onRevokeClosed(result: AdminFormDialogResult): void {
+    const ids = this.seatRefocusIds;
+    this.seatRefocusIds = [];
+    this.revokeSeat.set(null);
+    this.revokeFailedMessage.set('');
+    this.revokeInternalNote.set('');
+    if (result.message) this.liveMessage.set(result.message);
+    this.refocus(ids);
   }
 
   /**
@@ -672,59 +697,48 @@ export class VendorDetail {
     );
   }
 
-  protected onRevokeNoteInput(event: Event): void {
-    this.revokeInternalNote.set((event.target as HTMLTextAreaElement).value);
-  }
-
-  protected onRevokeReasonInput(event: Event): void {
-    this.revokeReason.set((event.target as HTMLTextAreaElement).value);
-    if (this.revokeReasonError()) this.revokeReasonError.set(false);
-  }
-
   /**
-   * Remove one seat.
+   * Remove one seat: the danger form's `(confirmed)`, with the trimmed reason.
    *
    * The row is dropped from the roster on success rather than refetched — the
    * server returns 204 with no body, and the seat is gone by definition. The
-   * audit trail IS reloaded, because the revoke wrote a row to it.
+   * audit trail IS reloaded, because the revoke wrote a row to it. A refusal stays in
+   * the dialog, where the danger form focuses it.
    */
-  protected async confirmRevoke(seat: AdminVendorSeatRow): Promise<void> {
+  protected async confirmRevoke(seat: AdminVendorSeatRow, reason: string): Promise<void> {
     const id = this.vendorId();
     if (!id || this.revokePendingId()) return;
-    const reason = this.revokeReason().trim();
-    if (!reason) {
-      this.revokeReasonError.set(true);
-      this.revokeReasonInput()?.nativeElement.focus();
-      return;
-    }
-    this.revokePendingId.set(seat.user_id);
+    // §5.0d parent contract: clear the error and go busy, both synchronously.
     this.revokeFailedMessage.set('');
+    this.revokePendingId.set(seat.user_id);
     try {
-      await this.api.revokeSeat(id, seat.user_id, reason, this.revokeInternalNote());
+      await this.api.revokeSeat(id, seat.user_id, reason, this.revokeInternalNote().trim());
       // The route moved to another vendor while the revoke ran: its roster is not this one.
       if (this.vendorId() !== id) return;
       const index = this.seats().findIndex((s) => s.user_id === seat.user_id);
       this.vendor.update((v) =>
         v && v.seats ? { ...v, seats: v.seats.filter((s) => s.user_id !== seat.user_id) } : v,
       );
-      this.revokeConfirmId.set(null);
-      this.liveMessage.set(
-        $localize`:@@admin.vendors.seats.announce.revoked2:Seat removed for ${this.seatName(seat)}:NAME:. The vendor's subscriptions are unchanged.`,
-      );
       // The row is gone: the queues' focus rule picks the seat that took its place,
       // or the Seats heading when none is left (AECI-2112).
       const next = queueFocusAfterRemoval(index, 1, 1, this.seats());
-      if (next.kind === 'row') this.focusAfterRender(this.seatRevokeTriggerId(next.row.user_id));
-      else if (next.kind === 'heading') this.focusAfterRender('admin-vendor-seats');
+      this.seatRefocusIds =
+        next.kind === 'row'
+          ? [this.seatRevokeTriggerId(next.row.user_id), 'admin-vendor-seats']
+          : ['admin-vendor-seats'];
+      this.revokePendingId.set(null);
+      this.seatDialog()?.finish(
+        $localize`:@@admin.vendors.seats.announce.revoked2:Seat removed for ${this.seatName(seat)}:NAME:. The vendor's subscriptions are unchanged.`,
+      );
       void this.loadAudit();
     } catch (err) {
+      if (this.vendorId() !== id) return;
+      this.revokePendingId.set(null);
       this.revokeFailedMessage.set(
         isStatus(err, 404)
           ? $localize`:@@admin.vendors.seats.error.gone:That seat is already gone. Reload to see the current roster.`
           : $localize`:@@admin.vendors.seats.error.failed:Something went wrong. Please try again.`,
       );
-      // The disabled confirm drops focus: move it to the refusal (AECI-1994).
-      this.focusAfterRender('seat-revoke-failed-' + seat.user_id);
     } finally {
       this.revokePendingId.set(null);
     }

@@ -32,7 +32,11 @@ import { LEGAL_DOCUMENT_SLUGS } from './legal-moment';
 export const LEGAL_SUMMARY_MAX_BULLETS = 10;
 /** Characters per bullet. */
 export const LEGAL_SUMMARY_BULLET_MAX = 300;
-/** The notice window: a version takes effect at least this many days after its publish. */
+/**
+ * The notice window: a version takes effect at least this many days after its publish. Not
+ * a document's first version (AECI-2478, ruling 97, `legalPublishIsFirstVersion`): that one
+ * needs only a future moment.
+ */
 export const LEGAL_NOTICE_WINDOW_DAYS = 30;
 /** The largest PDF a publish accepts. */
 export const LEGAL_PDF_MAX_BYTES = 5 * 1024 * 1024;
@@ -78,7 +82,8 @@ export function compareLegalVersions(a: string, b: string): number {
 /**
  * `details.reason` on a `422 LEGAL_NOTICE_WINDOW`. `passed`: the effective moment is not in
  * the future, so only moving the date helps. `too_soon`: it is less than 30 days away, so
- * move the date or, for the Vendor Terms, give an expedited reason.
+ * move the date or, for the Vendor Terms, give an expedited reason. A document's first version
+ * is never `too_soon` (AECI-2478): it only has to be in the future.
  */
 export const LEGAL_NOTICE_WINDOW_REASONS = ['passed', 'too_soon'] as const;
 export type LegalNoticeWindowReason = (typeof LEGAL_NOTICE_WINDOW_REASONS)[number];
@@ -119,6 +124,17 @@ export function legalDocumentMayBeExpedited(document: string): boolean {
 
 export const LegalExpeditedReasonSchema = z.enum(LEGAL_EXPEDITED_REASONS);
 export type LegalExpeditedReason = z.infer<typeof LegalExpeditedReasonSchema>;
+
+/**
+ * Why a version took effect less than 30 days after its publish WITHOUT being expedited
+ * (AECI-2478, ruling 97), `legal_versions.short_window_reason`. `first_version`: no version
+ * of the document had been published or dated before it (`legalPublishIsFirstVersion`), so
+ * it owes no 30-day notice (counsel Q60). Its own column, never `expedited_reason`: a first
+ * version is never called expedited. Set by the publish, only when the window was short.
+ */
+export const LEGAL_SHORT_WINDOW_REASONS = ['first_version'] as const;
+export const LegalShortWindowReasonSchema = z.enum(LEGAL_SHORT_WINDOW_REASONS);
+export type LegalShortWindowReason = z.infer<typeof LegalShortWindowReasonSchema>;
 
 /**
  * Characters a bullet may not hold: every control character (`\p{Cc}`, which includes CR,
@@ -228,6 +244,12 @@ export const LegalVersionSchema = z.object({
   requires_acceptance: z.boolean(),
   summary: z.array(z.string()),
   expedited_reason: LegalExpeditedReasonSchema.nullable(),
+  /**
+   * AECI-2478: `first_version` when a document's first version was published less than 30
+   * days before its moment. Null when the full 30 days were given, or when the version was
+   * expedited (`expedited_reason`). Never set together with `expedited_reason`.
+   */
+  short_window_reason: LegalShortWindowReasonSchema.nullable(),
   pdf_key: z.string(),
   pdf_sha256: z.string(),
   pdf_bytes: z.number().int().nonnegative(),
@@ -379,6 +401,13 @@ export const AdminLegalUpcomingEntrySchema = z.object({
   effective_at: z.string(),
   /** The current version it replaces. */
   current_version: z.string(),
+  /**
+   * AECI-2478: publishing this version would publish the document's first version
+   * (`legalPublishIsFirstVersion`), so it needs only a future effective moment, not 30 days.
+   * Once the entry is published this stays as it was decided for the row: it is read with
+   * the row's own version excluded.
+   */
+  first_version: z.boolean(),
   published: LegalVersionSchema.nullable(),
   /** The notice's addresses by their latest outcome. Null when nothing is published. */
   notice_sends: LegalNoticeSendCountsSchema.nullable(),

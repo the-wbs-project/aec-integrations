@@ -39,9 +39,20 @@ import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
 import { adminStatusTone } from '../console/status-tones';
 import { queueFocusAfterRemoval } from '../reviews/queue-focus';
 import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
+import {
+  AdminDialogBody,
+  AdminFormDialog,
+  type AdminFormDialogResult,
+  injectRefocus,
+} from '../console/admin-form-dialog';
 
-/** Which inline action is open on one hide. */
-type HideAction = { readonly id: string; readonly kind: 'restore' | 'reply' };
+/** A row's action: Restore (or "Record the decision") and "Record status reply". */
+type HideActionKind = 'restore' | 'reply';
+
+/** What the dialog shows: the section's "Hide a value" form, or one row's action. */
+type DialogFor =
+  | { readonly kind: 'hide' }
+  | { readonly kind: HideActionKind; readonly hide: AdminFieldHide };
 
 /**
  * "Values under review" on `/admin/vendors/:id` (AECI-1238, `ADMIN_PANEL_SPEC.md` §5.7,
@@ -57,17 +68,21 @@ type HideAction = { readonly id: string; readonly kind: 'restore' | 'reply' };
  *   - **The list.** Every active hide on the vendor's records, with the received date, the
  *     hide-by and decide-by dates (server-computed business days), the last status reply,
  *     and an overdue marker once decide-by has passed with no status reply. Restore (the
- *     value stands) and "Record status reply" (audit only) each open an inline form.
+ *     value stands) and "Record status reply" (audit only) each open a form.
  *   - **"Hide a value".** Record, field, source link, received date, the reason shown to
  *     the vendor and an internal note, then an explicit confirm step that says what the
- *     public page will show. No browser dialog.
+ *     public page will show.
+ *
+ * AECI-2483: every one of these forms opens in the console's form dialog
+ * (`DESIGN.md` "The Detached-Form Rule"), one instance at the section root, never
+ * under a row. The outcome reaches {@link announce} once the dialog has closed.
  *
  * Correcting the value instead is Field corrections: a correction on a hidden field ends
  * the hide in the same write. So does the vendor's own edit of the field.
  */
 @Component({
   selector: 'aec-admin-field-hides',
-  imports: [AecButton, AecFormSubmit, Chip, DatePipe, NewTabIcon],
+  imports: [AecButton, AecFormSubmit, AdminDialogBody, AdminFormDialog, Chip, DatePipe, NewTabIcon],
   templateUrl: './admin-field-hides.html',
 })
 export class AdminFieldHides {
@@ -87,6 +102,7 @@ export class AdminFieldHides {
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly locale = inject(LOCALE_ID);
+  private readonly refocus = injectRefocus();
 
   protected readonly hides = signal<readonly AdminFieldHide[]>([]);
   protected readonly loading = signal(true);
@@ -95,7 +111,9 @@ export class AdminFieldHides {
   protected readonly readAt = signal(0);
 
   protected readonly records = signal<readonly CorrectableRecord[]>([]);
-  protected readonly formOpen = signal(false);
+  /** What the dialog shows. Kept until `(closed)`, so the form does not vanish while
+   *  the dialog closes. */
+  protected readonly dialogFor = signal<DialogFor | null>(null);
   /** The second step: the admin reviews what will happen, then confirms. */
   protected readonly confirming = signal(false);
   protected readonly recordKey = signal('');
@@ -114,7 +132,6 @@ export class AdminFieldHides {
   protected readonly today = signal(todayLocal());
   protected readonly reasonError = signal(false);
 
-  protected readonly action = signal<HideAction | null>(null);
   protected readonly actionText = signal('');
   protected readonly actionError = signal<string | null>(null);
 
@@ -126,6 +143,39 @@ export class AdminFieldHides {
   private readonly reasonEl = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
   private readonly confirmEl = viewChild<ElementRef<HTMLButtonElement>>('confirmButton');
   private readonly actionEl = viewChild<ElementRef<HTMLTextAreaElement>>('actionInput');
+  private readonly dlg = viewChild.required(AdminFormDialog);
+  /** Where focus goes once the dialog has closed, when its opener is gone. */
+  private refocusIds: readonly string[] = [];
+  /** A lost race: the row's index before the reload, for the queues' focus rule. */
+  private reloadIndex = -1;
+
+  /** The dialog's title, by what it shows. */
+  protected readonly dialogTitle = computed(() => {
+    const open = this.dialogFor();
+    if (!open || open.kind === 'hide') {
+      return $localize`:@@admin.fieldHides.form.title:Hide a value while you check it`;
+    }
+    if (open.kind === 'reply') {
+      return $localize`:@@admin.fieldHides.dialog.replyTitle:Record a status reply`;
+    }
+    return open.hide.ended_by_new_value
+      ? $localize`:@@admin.fieldHides.dialog.decisionTitle:Record the decision`
+      : $localize`:@@admin.fieldHides.dialog.restoreTitle:Restore this value`;
+  });
+
+  /** The row's record, under the title. */
+  protected readonly dialogSubtitle = computed(() => {
+    const open = this.dialogFor();
+    return open && open.kind !== 'hide' ? (open.hide.entity_name ?? open.hide.entity_id) : null;
+  });
+
+  /** The row's record type and field, under the record. */
+  protected readonly dialogSubtitleDetail = computed(() => {
+    const open = this.dialogFor();
+    return open && open.kind !== 'hide'
+      ? `${this.entityLabel(open.hide.entity_type)} · ${this.fieldLabel(open.hide.field)}`
+      : null;
+  });
 
   protected readonly record = computed(
     () => this.records().find((r) => r.key === this.recordKey()) ?? null,
@@ -160,10 +210,13 @@ export class AdminFieldHides {
     return !hide.last_status_reply && !Number.isNaN(due) && due < this.readAt();
   }
 
+  /** "Hide a value". From the opener's click, never an effect (NG0602). The dialog
+   *  opens on its title (the Title-First Dialog Rule). */
   protected async openForm(): Promise<void> {
-    this.formOpen.set(true);
-    this.confirming.set(false);
-    this.formError.set(null);
+    this.resetForm();
+    this.refocusIds = [];
+    this.dialogFor.set({ kind: 'hide' });
+    this.dlg().open();
     this.today.set(todayLocal());
     this.receivedAt.set(this.today());
     if (this.records().length === 0) {
@@ -181,15 +234,47 @@ export class AdminFieldHides {
         );
       }
     }
-    afterNextRender(() => this.recordEl()?.nativeElement.focus(), { injector: this.injector });
   }
 
-  protected closeForm(): void {
-    this.formOpen.set(false);
+  /** Cancel. The dialog ignores it while a write is in flight. */
+  protected closeDialog(): void {
+    this.dlg().close();
+  }
+
+  /**
+   * The dialog has closed and the page is visible again: announce, reload after a lost
+   * race, and put focus back. The CDK returns focus to the opener; when a restore took
+   * the row away, the queues' rule picks the next row's button, else the section intro.
+   */
+  protected async onDialogClosed(result: AdminFormDialogResult): Promise<void> {
+    const open = this.dialogFor();
+    const ids = this.refocusIds;
+    const index = this.reloadIndex;
+    this.refocusIds = [];
+    this.reloadIndex = -1;
+    this.dialogFor.set(null);
     this.resetForm();
-    afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-      injector: this.injector,
-    });
+    this.actionText.set('');
+    this.actionError.set(null);
+    if (result.message) this.announce.emit(result.message);
+    if (!result.reload) {
+      this.refocus(ids);
+      return;
+    }
+    await this.loadHides();
+    if (open && open.kind !== 'hide' && !this.hides().some((h) => h.id === open.hide.id)) {
+      this.refocus(this.afterRemoval(index));
+    } else {
+      this.refocus(ids);
+    }
+  }
+
+  /** The queues' focus rule after a row left the list (AECI-2112). */
+  private afterRemoval(index: number): string[] {
+    const next = queueFocusAfterRemoval(index, 1, 1, this.hides());
+    if (next.kind === 'row') return [this.triggerId(next.row, 'reply')];
+    if (next.kind === 'heading') return [this.id('heading')];
+    return [];
   }
 
   private resetForm(): void {
@@ -289,17 +374,13 @@ export class AdminFieldHides {
       });
       this.hides.update((list) => [res.hide, ...list]);
       this.readAt.set(Date.now());
-      this.formOpen.set(false);
-      this.resetForm();
+      this.refocusIds = [this.id('open')];
       // AECI-2315: no vendor is told when AEC Integrations holds the record.
-      this.announce.emit(
+      this.dlg().finish(
         res.hide.vendor_id
           ? $localize`:@@admin.fieldHides.announce.hidden:Value hidden. The public page shows it as under review, and the vendor was told, with your reason.`
           : $localize`:@@admin.fieldHides.announce.hiddenAeciHeld:Value hidden. The public page shows it as under review. No vendor holds this record, so no vendor was told.`,
       );
-      afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
-        injector: this.injector,
-      });
     } catch (err) {
       this.confirming.set(false);
       this.formError.set(fieldHideErrorMessage(err));
@@ -310,46 +391,28 @@ export class AdminFieldHides {
     }
   }
 
-  /** Escape closes the hide form, as Cancel does, except while it sends. */
-  protected onFormEscape(): void {
-    if (!this.pending()) this.closeForm();
-  }
-
-  /** Escape closes a restore or status reply form, as Cancel does, except while it sends. */
-  protected onActionEscape(hide: AdminFieldHide): void {
-    if (!this.pending()) this.closeAction(hide);
-  }
-
   private focusAfterRender(id: string): void {
     afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
   }
 
-  protected openAction(hide: AdminFieldHide, kind: HideAction['kind']): void {
-    this.action.set({ id: hide.id, kind });
+  /** A row's Restore or "Record status reply". From the click, never an effect (NG0602). */
+  protected openAction(hide: AdminFieldHide, kind: HideActionKind): void {
     this.actionText.set('');
     this.actionError.set(null);
-    afterNextRender(() => this.actionEl()?.nativeElement.focus(), { injector: this.injector });
-  }
-
-  protected closeAction(hide: AdminFieldHide): void {
-    const kind = this.action()?.kind ?? 'restore';
-    this.action.set(null);
-    this.actionError.set(null);
-    afterNextRender(() => this.document.getElementById(this.triggerId(hide, kind))?.focus(), {
-      injector: this.injector,
-    });
+    this.refocusIds = [this.triggerId(hide, kind)];
+    this.dialogFor.set({ kind, hide });
+    this.dlg().open();
   }
 
   protected onActionText(event: Event): void {
     this.actionText.set((event.target as HTMLTextAreaElement).value);
   }
 
-  protected async runAction(hide: AdminFieldHide): Promise<void> {
-    const action = this.action();
-    if (this.pending() || !action) return;
+  protected async runAction(hide: AdminFieldHide, kind: HideActionKind): Promise<void> {
+    if (this.pending()) return;
     if (!AdminReasonSchema.safeParse(this.actionText()).success) {
       this.actionError.set(
-        action.kind === 'reply'
+        kind === 'reply'
           ? $localize`:@@admin.fieldHides.reply.noteRequired:Enter what you told the requester.`
           : hide.ended_by_new_value
             ? $localize`:@@admin.fieldHides.decision.required:Enter what we decided about the request.`
@@ -363,32 +426,32 @@ export class AdminFieldHides {
     const index = this.hides().findIndex((h) => h.id === hide.id);
     try {
       const text = this.actionText().trim();
-      if (action.kind === 'restore') {
+      if (kind === 'restore') {
         await this.api.restoreFieldHide(hide.id, text);
         this.hides.update((list) => list.filter((h) => h.id !== hide.id));
-        this.announce.emit(restoreAnnouncement(hide));
+        // The row is gone: the queues' focus rule picks the row that took its place,
+        // or the section's intro when none is left (AECI-2112).
+        this.refocusIds = [this.triggerId(hide, 'restore'), ...this.afterRemoval(index)];
+        this.dlg().finish(restoreAnnouncement(hide));
       } else {
         const res = await this.api.recordFieldHideStatusReply(hide.id, text);
         this.hides.update((list) => list.map((h) => (h.id === hide.id ? res.hide : h)));
-        this.announce.emit(
+        // The row stays: focus goes back to the button that opened the form.
+        this.refocusIds = [this.triggerId(hide, 'reply')];
+        this.dlg().finish(
           $localize`:@@admin.fieldHides.announce.reply:Status reply recorded in the audit trail.`,
         );
       }
-      this.action.set(null);
-      if (action.kind === 'reply') {
-        // The row stays: focus goes back to the button that opened the form.
-        this.focusAfterRender(this.triggerId(hide, 'reply'));
-      } else {
-        // The row is gone: the queues' focus rule picks the row that took its place,
-        // or the section's intro when none is left (AECI-2112).
-        const next = queueFocusAfterRemoval(index, 1, 1, this.hides());
-        if (next.kind === 'row') this.focusAfterRender(this.triggerId(next.row, 'reply'));
-        else if (next.kind === 'heading') this.focusAfterRender(this.id('heading'));
-      }
     } catch (err) {
-      this.actionError.set(fieldHideErrorMessage(err));
-      if (errorBody(err).code === 'FIELD_HIDE_CLEARED') void this.loadHides();
-      else this.focusAfterRender(this.actionFormId(hide, 'error'));
+      const message = fieldHideErrorMessage(err);
+      if (errorBody(err).code === 'FIELD_HIDE_CLEARED') {
+        // The hide ended under the operator: close, announce, and reload the list.
+        this.reloadIndex = index;
+        this.dlg().finish(message, { reload: true });
+      } else {
+        this.actionError.set(message);
+        this.focusAfterRender(this.actionFormId(hide, 'error'));
+      }
     } finally {
       this.pending.set(false);
     }
@@ -441,16 +504,17 @@ export class AdminFieldHides {
     }
   }
 
-  protected isOpen(hide: AdminFieldHide, kind: HideAction['kind']): boolean {
-    const action = this.action();
-    return action?.id === hide.id && action.kind === kind;
+  /** The row the dialog acts on keeps its highlight while the dialog is open. */
+  protected isRowOpen(hide: AdminFieldHide): boolean {
+    const open = this.dialogFor();
+    return open !== null && open.kind !== 'hide' && open.hide.id === hide.id;
   }
 
   protected id(part: string): string {
     return `admin-field-hides-${this.vendorId()}-${part}`;
   }
 
-  protected triggerId(hide: AdminFieldHide, kind: HideAction['kind']): string {
+  protected triggerId(hide: AdminFieldHide, kind: HideActionKind): string {
     return `admin-field-hide-${kind}-${hide.id}`;
   }
 

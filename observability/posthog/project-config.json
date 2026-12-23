@@ -202,6 +202,13 @@
       "aeci.legal_first_effective.run fires on EVERY run, outcome ok or failed. It carries",
       "activeFrom until its first production heartbeat.",
       "",
+      "AECI-936 added search-console-pages, the thirty-fourth job. It has no trigger of its own:",
+      "the Sunday 22:00 search-ingest tick enqueues it beside that job. It pulls Google's per-page",
+      "Search Analytics and backfills the history in chained messages. Its heartbeat",
+      "aeci.search_console_pages.run fires on EVERY message, outcome ok, partial, skipped or failed,",
+      "tagged phase:weekly, phase:backfill or phase:repull. maxAgeMinutes is 20520, the search-ingest value. It",
+      "carries activeFrom until its first production heartbeat.",
+      "",
       "AECI-1476 added indexnow-send, the first entry that is NOT a Cloudflare cron. It is the",
       "GitHub Actions workflow that sends the daily IndexNow request from a runner IP, because",
       "IndexNow refuses the shared Worker egress IPs. It carries `scheduler: github-actions`, not",
@@ -251,7 +258,7 @@
         "activeFrom": "2026-12-15T00:00:00Z",
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
-        "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
+        "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. An operator re-pull (ops:search-console-repull, AECI-936) is trigger:manual and phase:repull. The sweep catches a stop at 14.25 days; the error data-quality check search_console_pull_missed catches one missed Sunday on the Monday 04:00 UTC run. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
       },
       {
         "job": "link-check",
@@ -385,6 +392,17 @@
         "_note": "AECI-1476. NOT a Cloudflare cron: the GitHub Actions workflow .github/workflows/indexnow-send.yml, which sends the day's IndexNow request from a runner IP. Its heartbeat aeci.indexnow.batch is emitted by POST /api/internal/indexnow/batch on every AUTHENTICATED call (outcome ok, empty or skipped), so a stopped schedule, a missing INDEXNOW_RUNNER_TOKEN (401) and a dead API Worker all read as MISSING here. Without it a stopped runner is silent: the refusal alert needs at least three submissions in 72 h. maxAgeMinutes is 1680 (28 h), two hours more than a daily cron, because GitHub delays scheduled workflows under load. Because of `scheduler`, the sweep's MISSING and STALE text names the workflow runs, not a Cloudflare cron trigger (AECI-1568; docs/runbooks/alerts.md 'IndexNow submissions refused'). activeFrom was removed by AECI-1568: the first production heartbeat came from the 2026-11-02 05:16 UTC hand dispatch. Its placeholder (2026-11-03T02:00Z) had covered the whole outage of 2026-10-28..11-02, when every run 401ed because INDEXNOW_RUNNER_TOKEN never reached the Worker, so the sweep printed PENDING instead of MISSING."
       },
       {
+        "job": "outbound-clicks-export",
+        "scheduler": "github-actions",
+        "cron": "20 2 * * *",
+        "metric": "aeci.outbound_clicks.ingest",
+        "maxAgeMinutes": 1680,
+        "activeFrom": "2026-12-23T00:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-940. NOT a Cloudflare cron: the GitHub Actions workflow .github/workflows/outbound-clicks-export.yml, which copies daily outbound click totals from PostHog and posts each day to POST /api/internal/outbound-clicks/day. The route emits aeci.outbound_clicks.ingest on every day it stores, and a daily run stores seven, so a stopped schedule, a refused PostHog key, a missing OUTBOUND_CLICKS_INGEST_TOKEN (401) and a dead API Worker all read as MISSING here. maxAgeMinutes is 1680 (28 h), the indexnow-send value, because GitHub delays scheduled workflows. The error data-quality checks outbound_clicks_stale and outbound_clicks_gaps watch the stored days themselves. activeFrom is a placeholder past the expected production promote and the first dispatch; move it to the day after the first production run, and delete it once the first production heartbeat is in (docs/runbooks/alerts.md 'Outbound click export failed or stale')."
+      },
+      {
         "job": "claim-stale-check",
         "cron": "25 */6 * * *",
         "metric": "aeci.linear.claim_stale.job",
@@ -500,6 +518,17 @@
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
         "_note": "AECI-820. Never had a Datadog monitor: the cron did not exist. WEEKLY, Sundays 22:00 UTC (Cloudflare day-of-week 1 = Sunday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, once per engine (engine:google, and engine:bing since AECI-821), outcome ok, partial, skipped (no GSC_SA_KEY_JSON or not a public env for Google; no BWT_API_KEY or BWT_SITE_URL for Bing), throttled (Bing only) or failed (the engine refused the credential), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote of epic AECI-816; move it to the first Sunday run after the real promote plus one day, and delete it once the first production heartbeat is in."
+      },
+      {
+        "job": "search-console-pages",
+        "cron": "0 22 * * 1",
+        "metric": "aeci.search_console_pages.run",
+        "maxAgeMinutes": 20520,
+        "trigger": "cron",
+        "activeFrom": "2026-12-28T00:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-936. Never had a Datadog monitor: the job did not exist. No trigger of its own: the Sunday 22:00 UTC search-ingest tick enqueues it in the same sendBatch, so it shares that cron and that maxAgeMinutes (20520, 14.25 days). The heartbeat fires on every message, the weekly one and each chained backfill one, outcome ok, partial (a Google call failed), skipped (no GSC_SA_KEY_JSON, or not a public env) or failed (key refused, chain enqueue failed, or D1 threw). trigger:cron, and a chained backfill message keeps its run's trigger, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote of the batch/insights-operator-first branch; move it to the first Sunday run after the real promote plus one day, and delete it once the first production heartbeat is in."
       },
       {
         "job": "stripe-reconcile",

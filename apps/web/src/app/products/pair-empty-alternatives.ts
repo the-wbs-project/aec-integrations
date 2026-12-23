@@ -148,8 +148,10 @@ function objectIcon(slug: string): AecIconName | null {
           </svg>
           @for (group of groups(); track group.key) {
             <div
-              class="relative flex min-w-0 flex-col items-center gap-3 rounded-card px-4 py-6 text-center md:rounded-none md:bg-transparent md:px-8 md:py-14"
-              [class]="group.tint"
+              [class]="
+                'relative flex min-w-0 flex-col items-center gap-3 rounded-card px-4 py-6 text-center md:rounded-none md:bg-transparent md:px-8 md:py-14 ' +
+                group.tint
+              "
               [attr.data-testid]="'pair-moving-' + group.key"
             >
               <h3 class="m-0 flex items-center gap-2">

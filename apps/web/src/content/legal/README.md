@@ -43,6 +43,12 @@ The mapping lives in `LEGAL_SOURCE_FILES` (`app/legal/legal-slugs.ts`, re-export
 | `/legal/listing-accuracy/v1.0` (archive) | `versions/listing-accuracy/v1.0.md` | Listing Accuracy Policy |
 | `/legal/vendor-terms/v1.3` (archive) | `versions/vendor-terms/v1.3.md` | Vendor Terms |
 | `/legal/review-guidelines/v1.0` (archive) | `versions/review-guidelines/v1.0.md` | Review Guidelines |
+| `/legal/terms/v1.1` (archive) | `versions/terms/v1.1.md` | Terms of Service |
+| `/legal/privacy/v1.1` (archive) | `versions/privacy/v1.1.md` | Privacy Policy |
+| `/legal/review-guidelines/v1.1` (archive) | `versions/review-guidelines/v1.1.md` | Review Guidelines |
+| `/legal/listing-accuracy/v1.1` (archive) | `versions/listing-accuracy/v1.1.md` | Listing Accuracy Policy |
+| `/legal/vendor-terms/v1.4` (archive) | `versions/vendor-terms/v1.4.md` | Vendor Terms |
+| `/legal/managed-plan-agreement/v1.1` (archive) | `versions/managed-plan-agreement/v1.1.md` | Managed Plan Agreement |
 
 ## Frontmatter
 
@@ -67,9 +73,9 @@ at render time (that would be an SSR/CSR hydration and edge-cache trap). Write t
 "Month D, YYYY" (for example `October 10, 2026`), the same as `methodology.md` (AECI-1262). Copy is
 US English throughout.
 
-## Status: pre-launch drafts
+## Status: in force, sign-off waived
 
-These remain **drafts** until their first effective date. **No attorney sign-off is needed before launch (ruling 95, AECI-2461).** On December 9, 2026 Chris and Bill waived it for all six documents. The documents go live as they are, and the owners accept the risk. Sign-off is revisited once the product has revenue. Rulings 73 and 78 did the same for the Listing Accuracy Policy and the Review Guidelines first. They are now the general rule. The `counsel_approved_by` and `counsel_approved_on` fields say the read was waived and claim no approval. On the Terms of Service, the Privacy Policy, the Vendor Terms and the Managed Plan Agreement they read "not approved; final attorney read waived by Chris Walton and Bill (ruling 95)" and "not approved; waived December 9, 2026". The two policies keep their ruling 73 and 78 values. No code or page renders the fields. Five pages open with "Draft. This document is a draft and is not yet in force. It takes effect on its published effective date." **The Privacy Policy has no notice (Chris, December 9, 2026, AECI-2461).** Google's OAuth brand review read "not yet in force" as no policy at all (September 17, 2026). The version Google then reviewed carried no "not in force" wording: it opened with only "Pending Legal Review", which ruling 95 removes. LinkedIn's sign-in app also links this page as its privacy policy (`docs/environments.md` "LinkedIn app"). A notice saying the policy is not in force could fail either check. The Change history line still says "draft, not yet in force", unchanged. Do not add a notice back without Chris's ruling. The page also carries the "Signing in with Google" disclosure that review requires. `effective_date` stays blank until launch. All six documents take it on one day (ruling 74).
+**All six documents are in force since December 16, 2026 (AECI-2479, ruling 74).** The earlier versions were drafts and are archived, superseded that day. The paragraph below records the state before then. **No attorney sign-off is needed before launch (ruling 95, AECI-2461).** On December 9, 2026 Chris and Bill waived it for all six documents. The documents go live as they are, and the owners accept the risk. Sign-off is revisited once the product has revenue. Rulings 73 and 78 did the same for the Listing Accuracy Policy and the Review Guidelines first. They are now the general rule. The `counsel_approved_by` and `counsel_approved_on` fields say the read was waived and claim no approval. On the Terms of Service, the Privacy Policy, the Vendor Terms and the Managed Plan Agreement they read "not approved; final attorney read waived by Chris Walton and Bill (ruling 95)" and "not approved; waived December 9, 2026". The two policies keep their ruling 73 and 78 values. No code or page renders the fields. Until December 16, 2026 five pages opened with "Draft. This document is a draft and is not yet in force. It takes effect on its published effective date." The in-force versions carry no draft notice. **The Privacy Policy has no notice (Chris, December 9, 2026, AECI-2461).** Google's OAuth brand review read "not yet in force" as no policy at all (September 17, 2026). The version Google then reviewed carried no "not in force" wording: it opened with only "Pending Legal Review", which ruling 95 removes. LinkedIn's sign-in app also links this page as its privacy policy (`docs/environments.md` "LinkedIn app"). A notice saying the policy is not in force could fail either check. The archived 1.1 draft's Change history line still says "draft, not yet in force", unchanged. Do not add a notice back without Chris's ruling. The page also carries the "Signing in with Google" disclosure that review requires. All six took their `effective_date`, December 16, 2026, on one day (ruling 74).
 
 The governing law and venue in `terms-of-service.md` are filled with the **AECI-306** values
 (State of Florida; state courts of Martin County, Florida, plus the U.S. District Court for the
@@ -121,7 +127,7 @@ On November 11, 2026 **AECI-1619** rewrote one sentence of the Managed Plan Agre
 
 On November 12, 2026 **AECI-1363** applied legal branch 5 (change list section 13: counsel's Q38, Q39 and Q42 answers and Chris's rulings 17, 18, 20 and 25). Production held two Vendor Terms 1.2 acceptances, both claims from November 11, 2026, so the rule in `docs/LEGAL_IMPACT_REVIEW.md` §2 bumped the Vendor Terms to **1.3** and archived 1.2 unchanged at `/legal/vendor-terms/v1.2`. The server now stamps 1.3 (`LEGAL_AGREEMENT_CURRENT_VERSIONS`). The Terms, the Privacy Policy, the Managed Plan Agreement and the Listing Accuracy Policy changed in place, without a bump, because none has an acceptance at its current version. The Managed Plan Agreement's text hash in `LEGAL_AGREEMENT_TEXT_SHA256` is regenerated for the same reason. The items: the Terms' copyright section promises to notify the poster, takes the counter-notice consent to the sender's own district, restores content between 10 and 14 business days after a counter-notice, and keeps a log of every notice. A copyright notice about a logo is accepted. An acceptance record holds the signer's name and title and the company's legal name, and keeps them after account deletion. Every liability clause says it limits only what we can owe. The jury waiver is labelled. A refund deduction is credited against what the vendor owes for the same breach. The Managed Plan Agreement's own refund and suspension sections govern claims under it. A rights-reducing Vendor Terms change applies to a company only after an owner seat accepts it in the portal. Two items were ahead of the code. Item 13.3 promises the notice log, which **AECI-1665** built on November 17, 2026 (see below). Item 13.12 promises the portal acceptance of a rights-reducing change, which **AECI-1677** built on November 12, 2026. Both are off the gate list.
 
-On November 13, 2026 **AECI-1712** added two sentences to the Privacy Policy's "Our own visit count" paragraph, after the tally sentences: "If your browser sends neither signal, our record of your visit also notes whether our page script ran and whether the page was scrolled, clicked or typed in, as a yes or no only, never which key or what was clicked. We do not collect this for visitors in the European Economic Area, the United Kingdom or Switzerland." It went into the v1.1 draft in place, without a bump, because that draft has never taken effect. Chris approved the wording the same day on AECI-1659. Counsel answered the design as Q37 and Q43 (`docs/LEGAL_COUNSEL_RECORD.md`). The final wording differs from the Q43 wording in two places. It attaches to "our record of your visit", not to "the tally", and it adds the regional hold of ruling 21. Counsel should check it with AECI-308. The capture code, AECI-1713 and AECI-1714, stays off in production until 1.1 is in force.
+On November 13, 2026 **AECI-1712** added two sentences to the Privacy Policy's "Our own visit count" paragraph, after the tally sentences: "If your browser sends neither signal, our record of your visit also notes whether our page script ran and whether the page was scrolled, clicked or typed in, as a yes or no only, never which key or what was clicked. We do not collect this for visitors in the European Economic Area, the United Kingdom or Switzerland." It went into the v1.1 draft in place, without a bump, because that draft has never taken effect. Chris approved the wording the same day on AECI-1659. Counsel answered the design as Q37 and Q43 (`docs/LEGAL_COUNSEL_RECORD.md`). The final wording differs from the Q43 wording in two places. It attaches to "our record of your visit", not to "the tally", and it adds the regional hold of ruling 21. Counsel should check it with AECI-308. The capture code, AECI-1713 and AECI-1714, stays off in production until 1.1 is in force. Version 1.2, the first version in force, took effect at 12:00 UTC on December 16, 2026. On December 17, 2026 at 05:56 UTC, **AECI-1715** turned production capture on (`fcaab679`). No text changed.
 
 **The copyright notice log is built (AECI-1665, November 17, 2026), with a Privacy Policy text change, so it is off the gate list.** It makes text item 13.3 true: the Terms' "Copyright complaints" says "we keep a log of every notice and counter-notice we receive". The log is the `dmca_notices` table (`docs/DATABASE_SCHEMA.md` §8.14), worked on `/admin/dmca`. It computes the restore window from the counter-notice's received date, business day 10 to business day 14. It counts each account's takedowns for the repeat-infringer review on `/admin/users/:id`. The operator steps are in `docs/runbooks/legal.md` "Copyright notice or counter-notice". The log is new personal data, kept after account deletion, so the Privacy Policy changed in the v1.1 draft, in place and without a bump, because that draft has never taken effect. "What we collect" gains a "Copyright notices" bullet. "Retention" keeps notices and counter-notices for three years after the matter closes, even after account deletion. "Deletion" lists them as kept. The account deletion screen names them too. Counsel confirmed the three years on 2026-11-19 and the wording was revised to the answer (`docs/LEGAL_COUNSEL_RECORD.md` Q64 and Q65). The deletion that ends the three years is built (**AECI-1905**): the legal retention prune deletes a notice and its counter-notices together three years after the last of them closed, unless a litigation hold covers them. No record can fall due before late 2029.
 
@@ -350,8 +356,8 @@ On December 9, 2026 **AECI-2435** bumped the Plans page to 1.10. Version 1.9 (AE
 On December 9, 2026 **AECI-2461** removed the attorney sign-off wording from the Terms of Service 1.1, the Privacy Policy 1.1, the Vendor Terms 1.4 and the Managed Plan Agreement 1.1, in place and without a bump. Chris and Bill ruled the same day that no attorney signs off before launch (ruling 95, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `text`. No promise to a user changed. A read-only query of production D1 that day found no `terms_acceptances` row, no `agreement_acceptances` row for the Vendor Terms at 1.4 (twelve rows at 1.0 to 1.3) and none for the Managed Plan Agreement, no `license_grants` row, no `legal_versions` row, and both `licenses` rows with a null `terms_version`. No table records a Privacy Policy version. So all four changed in place and nobody re-accepts. `LEGAL_AGREEMENT_TEXT_SHA256.vendor_terms['1.4']` and `.managed_plan['1.1']` are regenerated, because the notice sits inside the hashed text. `last_updated` is December 9, 2026 on all four, and no effective date is set. The Change histories are unchanged.
 
 - **The notice.** "Draft, pending legal review. This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date." now reads "Draft. This document is a draft and is not yet in force. It takes effect on its published effective date.", as on the two policies.
-- **The Privacy Policy notice.** "Pending Legal Review" is deleted, with no replacement (Chris, December 9, 2026). Why is under "Status: pre-launch drafts".
-- **The sign-off fields.** `pending sign-off` is replaced on all four, as described under "Status: pre-launch drafts".
+- **The Privacy Policy notice.** "Pending Legal Review" is deleted, with no replacement (Chris, December 9, 2026). Why is under "Status: in force, sign-off waived".
+- **The sign-off fields.** `pending sign-off` is replaced on all four, as described under "Status: in force, sign-off waived".
 - **The gates.** Counsel sign-off is off the gate list above and off launch gate F1. The change workflow's step 4 no longer requires a counsel review.
 - **The check.** `legal-signoff-waived.spec.ts` fails a page whose body names legal review, a lawyer or an attorney, or whose fields still read `pending sign-off`. It checks that the Privacy Policy opens with no notice.
 
@@ -369,6 +375,50 @@ On December 10, 2026 **AECI-2473** edited the Privacy Policy 1.1 draft in place,
 - **Privacy Policy, "What we collect", "Saved software list".** "Our team does not read it, and we disclose it only where the law compels us to." now reads "Our team does not look at it unless you ask us to help with it, we need to fix a fault or protect the service, or the law requires it. We disclose it to others only where the law compels us to." The old sentence was absolute, and nothing technical backed it: anyone with a database token can query the two tables. The new one is no access by default, with three named exceptions. The bullet stays conditional (ruling 94). "Only you see your list" is unchanged.
 - **What keeps it true.** No admin page, admin endpoint, export or ops script displays a list. The exceptions cover direct database access only. Nobody, human or agent, queries the stack tables on a deployed tier outside them, and each use is recorded on a Linear issue (`docs/MY_STACK_SPEC.md` §4 rule 9, `docs/AUTH_AND_RLS.md` §4.5a).
 - **Not changed.** The Terms of Service, the first-save notice and the page copy. None repeats the old sentence.
+
+On December 10, 2026 **AECI-2478** let a document's first in-force version be published on `/admin/legal` with any effective moment in the future. Chris ruled it the same day (ruling 97, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `none`, with no new counsel question. No text changed. Counsel's Q60 answer says text in a first version is not a change, so the change clause's 30 days are not owed for it. Q42 says a vendor who accepted a draft is bound by the acceptance screen, not by an email. The Managed Plan Agreement's monthly sentence, "at least 30 days before a new version binds", was the one open point, and Chris closed it the same day. It protects an existing monthly subscriber from a newer version. A first version binds nobody by email, because a customer accepts it at checkout or in the portal. So that document takes the same rule, with no text change.
+
+- **Which version is first.** No `legal_versions` row of the document names another version, whatever its moment, and no committed version of it has an effective day (`legalPublishIsFirstVersion`). The first version published is the first. A second version published before the first takes effect still needs 30 days.
+- **What is recorded.** A first version published less than 30 days before its moment records `short_window_reason` `first_version`. It never records an expedited reason, so no notice calls it expedited.
+- **Not changed.** Every later version keeps the 30-day window and the expedite rules. The change email still goes for a first version (ruling 62), and the day-of email is unchanged. A first version takes no `notices.json` change entry. The in-force band covers it.
+
+On December 10, 2026 **AECI-2500** edited the Privacy Policy 1.1 draft in place, without a bump, so that its two sentences on leaving the vendor totals name no kind of control. Chris set the wording on the issue the same day (ruling 98, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `text`, with no new counsel question. He had ruled on AECI-2476 that the control is a sentence and a button, not a switch. The policy is still not in force: `effective_date` is empty, `LEGAL_READER_EFFECTIVE_ON` lists every version as `null`, and `LEGAL_READER_UPCOMING_VERSIONS` is empty. So nobody re-accepts and no notice is owed. `last_updated` stays December 10, 2026. The Change history is unchanged. The AECI-2215 entry above describes "the switch" as the text read before this edit.
+
+- **Privacy Policy, "What we collect", "Saved software list".** "If you save a list, your account page has a switch that leaves it out of those totals from the next monthly total." now reads "If you save a list, you can leave it out of those totals on your account page, from the next monthly total."
+- **Privacy Policy, "Why we are allowed to use it", "Legitimate interests".** "…which you can switch off on your account page." now reads "…which you can opt out of on your account page." The issue proposed "which you can leave", which reads as if the reader leaves the account page. "Opt out of" is used instead.
+- **Not changed.** The promise: a reader can leave a saved list out of the vendor totals on the account page, from the next monthly total. Both sentences stay conditional (ruling 94), so they are true while `MY_STACK_ENABLED` is off. The first-save notice and the page copy are UI, rewritten under AECI-2476.
+
+On December 10, 2026 **AECI-2512** edited the Privacy Policy 1.1 draft in place, without a bump, to name the two local-storage entries My stack sets (AECI-2508). The wording is proposed. Chris has not ruled on it, and merging the PR is his approval. No ruling number is recorded for it. Verdict `text`, with no new counsel question. The policy is still not in force: `effective_date` is empty, `LEGAL_READER_EFFECTIVE_ON` lists every version as `null`, and `LEGAL_READER_UPCOMING_VERSIONS` is empty. So nobody re-accepts and no notice is owed. `last_updated` stays December 10, 2026. The Change history is unchanged.
+
+- **Privacy Policy, "Cookies and similar technologies".** A new paragraph after the "Last used" paragraph. It describes `aeci.myStack.saveIntent` without naming the key. It holds the product a signed-out reader pressed "Add to my stack" on, and the time. The code saves it only when a signed-in page for that product reads it within 30 minutes. It is removed by the first signed-in product page that reads it, whichever product that page shows (`stack-save-intent.ts`). It also describes `aeci.myStack.noticeOpen` (`'1'`), which keeps the first-save notice open across a reload until "Got it" removes it (`my-stack-store.ts`).
+- **What the text does not claim.** It does not say the entries hold no personal data, unlike its neighbours. The intent records which product a reader wanted, and it becomes part of their list. It says neither entry is sent to us, which is true of the stored values. The product id does reach us in the save request, so the paragraph says so. It does not say an entry is removed after 30 minutes. The code stops using it then, but leaves it in storage until a signed-in product page reads it.
+- **Not changed.** Both sentences that set an entry are conditional ("If you press…", "If you save a list…"), so they are true while `MY_STACK_ENABLED` is off. The code is on `batch/my-stack-ui`, not yet on `main`.
+
+On December 11, 2026 **AECI-2520** edited the Privacy Policy 1.1 and Vendor Terms 1.4 drafts in place, without a bump, to add the text My stack epics C and D need. Chris approved the three sentences in conversation the same day (ruling 100, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `text`, with no new counsel question. He had ruled that each epic would carry its own text later, and the December 16 effective date changed that. Neither document is in force: both have an empty `effective_date`, `LEGAL_READER_EFFECTIVE_ON` and `LEGAL_AGREEMENT_EFFECTIVE_ON` list every version as `null`, and no upcoming map has an entry. A read-only query of production D1 that day found 12 `agreement_acceptances` rows for the Vendor Terms (five at 1.0, one at 1.1, three at 1.2, three at 1.3), none at 1.4, and no `legal_versions` row. So by `docs/LEGAL_IMPACT_REVIEW.md` §2 both changed in place, and nobody re-accepts. `LEGAL_AGREEMENT_TEXT_SHA256.vendor_terms['1.4']` is regenerated. `last_updated` is December 11, 2026 on both. The draft notices, the sign-off fields and the Change histories are unchanged. Every new sentence is conditional (ruling 94), so each is true while `MY_STACK_ENABLED` is off. Five changes:
+
+- **Privacy Policy, "What we collect", "Saved software list".** After "That total is shown only as a range, never when fewer than 5 accounts list the product, and never with who they are." a new sentence: "We do not try to work out which accounts are behind a total, and vendors who see a total agree not to try." It is about the totals, not the list, so "Our team does not look at it unless…" (ruling 96) still holds.
+- **Privacy Policy, "What we collect", a new "Emails about your list" bullet** after "Saved software list": "**Emails about your list**: if you ask us to email you when something changes for software on your list, we send those emails to your account's email address. We keep a record of your request, including the words you agreed to and when you agreed, confirmed or withdrew, for as long as your account exists. We may ask you to confirm by email before the first one. You can stop these emails at any time, from a link in any of them or on your account page."
+- **Privacy Policy, "Why we are allowed to use it", "Consent".** "…for example for non-essential analytics cookies and the optional About you answers; you can withdraw consent…" now reads "…for example for non-essential analytics cookies, the optional About you answers, and emails about your saved list if you ask for them; you can withdraw consent…".
+- **Privacy Policy, "Retention", a new "Emails about your list" bullet** after "Saved software list": "**Emails about your list**: if you ask for them, the record of your request is kept for as long as your account exists, including after you stop the emails. It is deleted when you delete your account." This matches `docs/MY_STACK_SPEC.md` §8: a withdrawal never deletes the row, and the erasure batch does.
+- **Vendor Terms, "Personal data", last paragraph.** After "Do not publish it or pass it to anyone outside your company without our written permission." a new sentence: "If we show you a total of how many accounts list one of your products, you agree not to try to identify the accounts or firms behind it, alone or by combining it with other information." It uses the document's own "you" and "we".
+- **Not changed.** "Deletion" names what is kept after an account is deleted. The consent record is deleted with the account, so it is not added there. The "Email send record" bullet already covers every email we send, these included. The confirmation link is one of the "confirmation" links the edge request log and debugging record bullets name, with the same 7-day lifetime (`docs/MY_STACK_SPEC.md` §9.1). The text names no band above 49, no email schedule and no rule on who gets a confirmation email, because none is decided.
+- **The dated copies.** AECI-2479 (PR #1811) was open on this day. It copies each draft into a dated upcoming file. Those copies were cut before this edit, so they must be re-cut from these drafts, with the Vendor Terms 1.5 hash regenerated, before it merges.
+
+On December 11, 2026 **AECI-2479** committed the first in-force version of all six documents as upcoming versions, on one effective day (ruling 74). The legal agent ruled the details that day (ruling 101, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `text`. Chris ruled the Terms acceptance answer the same day: No. The six files are Vendor Terms 1.5, Managed Plan Agreement 1.2, Terms of Service 1.2, Privacy Policy 1.2, Listing Accuracy Policy 1.2 and Review Guidelines 1.2, under `versions/`. Each is the current draft copied byte for byte with four changes only. The frontmatter has the new version, the effective date and `last_updated` December 11, 2026. The draft notice is removed; the Privacy Policy had none. The Change history names the new version as "this version", effective on its date, and the draft it replaces as "draft, never in force", superseded on that date. Vendor Terms 1.5 also gains the item 14.13 paragraph, word for word, as the last paragraph of "Accepting these terms". `counsel_approved_by` and `counsel_approved_on` are unchanged. The current draft files are unchanged, as "Announcing a new version" requires.
+
+- **The date in the files is a rehearsal date, December 15, 2026.** Staging publishes and switches on it first (AECI-2480). One later change moves all six to December 16, 2026, the date Chris set, and turns publishing on for demo and production. That change regenerates the two agreement hashes and leaves `last_updated` alone. No build with December 15 is promoted to demo or production. `docs/runbooks/legal.md` "The first effective date: launch-day order" has the steps, the publish answers and the summaries.
+- **The date moved to December 16, 2026 in the follow-up change (AECI-2479), after the staging rehearsal.** All six files, the upcoming maps and the two agreement hashes changed together. `last_updated` did not. The same change turned `LEGAL_PUBLISH_ENABLED` on for demo and production.
+- **The Privacy Policy 1.2 includes the AECI-2512 paragraph** (December 10, 2026, above), because 1.2 was cut after it merged.
+- **Privacy Policy 1.2 and Vendor Terms 1.5 include the AECI-2520 text** (ruling 100, December 11, 2026, above). Both were re-cut from the drafts on December 13, 2026, and the Vendor Terms 1.5 hash was regenerated.
+- **The in-force band is not in this change.** `notices.json` accepts an in-force entry only for a version that is current and dated that day (`legal-notices.ts`). So the entry lands in the bump-day cleanup change on the effective day, as step 7 below says.
+- **The digest lists `legal_agreement_unpublished` on a tier from the day this build reaches it until that tier publishes**, because each first version is under 30 days from its moment. On staging that is Monday December 14 until the rehearsal publish the same day. On demo and production it is Tuesday afternoon December 15, when the build is first promoted, until the Tuesday evening publish. That is expected.
+
+On December 16, 2026 **AECI-2479** landed the bump-day cleanup, after all six versions were published on production with their notices delivered. No text changed. Each file moved byte for byte, and its sha256 matched before and after.
+
+- **The six first versions are current.** Vendor Terms 1.5, Managed Plan Agreement 1.2, Terms of Service 1.2, Privacy Policy 1.2, Listing Accuracy Policy 1.2 and Review Guidelines 1.2 are now the current `<name>.md` files.
+- **The six drafts are archived.** Vendor Terms 1.4 and the five 1.1 drafts moved to `versions/`, each with `supersededOn` December 16, 2026 in `LEGAL_ARCHIVES`. `LEGAL_UPCOMING` and the three upcoming maps are empty. `LEGAL_AGREEMENT_EFFECTIVE_ON` and `LEGAL_READER_EFFECTIVE_ON` date the new versions December 16, 2026. `LEGAL_AGREEMENT_TEXT_SHA256` is unchanged.
+- **The in-force band is not in this change.** It broke three E2E specs after the moment, so Chris shipped the cleanup without it (option A). `notices.json` stayed `[]`. **AECI-2571 fixed the band and added the in-force entry back**, naming all six (step 7), for the rest of its window. It fixed the missing space before "Read them", kept the date and the link each on one line so the band keeps its line count when the web font arrives, gave the header nav its full width from the first paint, and made the card click test scroll the card into view. The window ends at 00:00 UTC on December 30, 2026. **Remove the entry after that day.**
+- **API specs written for the pre-launch world pin it.** They mock the shared maps with `PRE_LAUNCH_LEGAL_MAPS` (`apps/api/src/test/pre-launch-legal-maps.ts`), so they keep testing the draft-only and upcoming paths. The shared specs pin the real maps.
 
 On November 24, 2026 **AECI-1913** added the workflow tables (`workflow_instances`, `workflow_transitions`) to the legal retention prune, four years after the action, under ruling 51. No text changed. They record who moved a request and when, so the "Audit record for abuse prevention" bullet already covers them: "kept for four years after the action". A vendor hold keeps that company's workflow rows by the same categories the hold sentence names. No acceptance record depends on a workflow row, so the kept-longer sentence is unaffected.
 
@@ -395,13 +445,13 @@ Built rules that match the current text, for the legal stream to know:
 - **A new subscription's first period is never a renewal.** A checkout that straddles an effective moment keeps the version it was sold under, and so does a subscription added mid-period. That keeps "A purchase you make inside those 30 days stays on the version you accepted" true, and so does the checkout stamp: the version in force at request time, which before an upcoming version's moment is the current one.
 - **Each subscription moves only as far as its own version allows.** A subscription is never carried past an unaccepted version because another subscription of the same plan is on a later one.
 
-**Publishing is gated too (AECI-1688, AECI-1677).** The API var `LEGAL_PUBLISH_ENABLED` is `"true"` on local and staging and `"false"` on demo and production, and the publish answers `409 LEGAL_PUBLISH_DISABLED` while it is off (`docs/environments.md` "Legal publish per tier"). **Demo and production stay off until every issue on the gate list above has shipped. The release that sets the first effective date turns them on.** The reason: once a published version's effective moment passes, the acceptance screen blocks every claimed vendor's writes until an owner seat accepts. The change-notice email (AECI-1620) has shipped, so a publish tells vendors before that moment.
+**Publishing is gated too (AECI-1688, AECI-1677).** The API var `LEGAL_PUBLISH_ENABLED` is `"true"` on every tier, and the publish answers `409 LEGAL_PUBLISH_DISABLED` wherever it is off (`docs/environments.md` "Legal publish per tier"). **Demo and production were off until the gate list above had shipped. The release that sets the first effective date turned them on (AECI-2479, after the AECI-2480 rehearsal).** The reason: once a published version's effective moment passes, the acceptance screen blocks every claimed vendor's writes until an owner seat accepts. The change-notice email (AECI-1620) has shipped, so a publish tells vendors before that moment.
 
 **Decided, no change (ruling 49, November 18, 2026): the IP address and browser on a portal acceptance.** The acceptance screen records no IP address or browser, and it stays that way. The owner seat is signed in, so the record already names the account, and an IP address deleted after 90 days would be gone before most disputes. The Privacy Policy's "Agreement acceptance records" names them only "for a claim or an in-portal acceptance of a granted subscription", which stays true. `PORTAL_RECORDS_EVIDENCE` stays `false` in `apps/api/src/lib/agreement-acceptances.ts`. This is no longer an open item before the first effective date.
 
 **Open item for the legal stream (AECI-1363): does a policy change need the Vendor Terms email?** Since AECI-1689 the Listing Accuracy Policy and the Review Guidelines switch to an upcoming version on its date alone, with the site-wide notice band as their notice. The Vendor Terms make both policies "part of these terms" and promise an email 30 days before "we change these terms". Whether a policy change is therefore a change to the Vendor Terms, and needs that email, is a legal question that predates AECI-1689. Answer it before the first policy change after an effective date goes out. **Answered by counsel on November 19, 2026 (Q68): yes.** A policy change is a change to what the vendor agreed to, the site band is not the promised email, and a vendor stays on the policy version it accepted until the change process is followed. Either the publish flow sends the 30-day email for the two policies, or the change clause is amended. **Ruled the same day (ruling 54): the publish flow sends the email. Built by AECI-1969 (November 19, 2026), so this item is closed.** A policy version now publishes on `/admin/legal` like the Vendor Terms, and switches in only once published ("The effective date switches by itself" below). Which version a company is on is in "Which policy version a company is on" below.
 
-**Open item for the legal stream (AECI-1363): the first in-force version is a new version number.** The code requires it (the draft versions are pinned undated). It stands pending the legal stream's confirmation. The change notice of that first version knows it is first (AECI-2234): its lead says it is the first version to take effect, and no line of the email names a current or earlier version (`docs/email.md`). The upcoming page it links opens the same way, with no link to the draft (`STAGE_1_SPEC.md` §27.3). Neither says anything about the drafts.
+**Closed (AECI-2479, ruling 101, December 11, 2026): the first in-force version is a new version number.** The code requires it (the draft versions are pinned undated), and the legal agent confirmed it for all six documents. The change notice of that first version knows it is first (AECI-2234): its lead says it is the first version to take effect, and no line of the email names a current or earlier version (`docs/email.md`). The upcoming page it links opens the same way, with no link to the draft (`STAGE_1_SPEC.md` §27.3). Neither says anything about the drafts.
 
 **Counsel's batch 4 answers, November 15 and 16, 2026: applied in legal branch 6 (AECI-1363, November 18, 2026).** Counsel answered Q44 to Q60 on two planned features. Most of it waits for those features. The items that touch the documents that exist today are applied, all in place, because production held no acceptance of Vendor Terms 1.3, no acceptance recording a Review Guidelines version and no acceptance of Managed Plan Agreement 1.1 on November 18, 2026. The answers and rulings 26 to 45 are in `docs/LEGAL_COUNSEL_RECORD.md`.
 
@@ -434,7 +484,7 @@ Built rules that match the current text, for the legal stream to know:
 
 **Not applied, and each gates the first effective date:**
 
-- **Item 14.13, the first in-force Vendor Terms (Q69, ruling 58).** It takes a new version number, says it replaces every earlier draft, says it covers the listing and content already submitted, and says a company that has not accepted sees only the acceptance screen and keeps its claimed listing. It lands in the change that creates that version. **Drafted December 7, 2026 (AECI-2404, ruling 90), not yet applied.** The wording below is ready for the Vendor Terms version that takes the first effective date. It goes there as the last paragraph of "Accepting these terms", because that section says how a company accepts. It stays out of the 1.4 draft, because "This version replaces every earlier draft" is untrue while the page is itself a draft. It is recorded here and not in an upcoming file, because an upcoming file under `versions/` creates the version, and the effective date does not exist yet. The wording:
+- **Item 14.13, the first in-force Vendor Terms (Q69, ruling 58).** It takes a new version number, says it replaces every earlier draft, says it covers the listing and content already submitted, and says a company that has not accepted sees only the acceptance screen and keeps its claimed listing. It lands in the change that creates that version. **Drafted December 7, 2026 (AECI-2404, ruling 90). Applied December 11, 2026 in Vendor Terms 1.5 (AECI-2479), so it is off the gate list.** The rest of this item is the record of the draft. The wording below is ready for the Vendor Terms version that takes the first effective date. It goes there as the last paragraph of "Accepting these terms", because that section says how a company accepts. It stays out of the 1.4 draft, because "This version replaces every earlier draft" is untrue while the page is itself a draft. It is recorded here and not in an upcoming file, because an upcoming file under `versions/` creates the version, and the effective date does not exist yet. The wording:
 
   > This version replaces every earlier draft of these terms. Those drafts were never in force. It applies to your company's listing and to the content you submitted before it took effect, as it does to anything you submit later. If your company has not accepted this version, the portal shows only the screen where an owner seat accepts it. Your listing stays claimed while you wait, and no deadline ends your claim.
 
@@ -457,7 +507,7 @@ Built rules that match the current text, for the legal stream to know:
 - **AECI-1894, ranking page 1.1, "A product page".** The order of every list `main`'s product page renders, taken from the code. The redesign's lists (Similar products, the long-list groups, the hero category list, the empty-pair closest matches) and its Browse menu section go into the redesign branch's ranking bump, which becomes 1.2.
 - **AECI-1915, `/account` delete text.** The sentence saying published reviews are anonymized now reads "Reviews you've published stay online, but they are no longer linked to your account." That wording is ruling 3 of 2026-11-18. The confirmation dialog says the same ("Your published reviews stay online, but are no longer linked to your account."). The missing space before "Read the Retention section" is back. Both the page and the dialog gained one line for the rest of the Privacy Policy's "Deletion" list, which the screen did not name before (the audit record, an agreement accepted for a company, and the new legal-preservation copy), so "The deletion screen tells you what is kept" holds. The em dash guard for `.html` templates is still open on that issue. **Superseded on November 19, 2026 by ruling 59 (AECI-1972):** both now read "Reviews you've published stay online. They never showed your name or profile, and they are no longer linked to your account. The text stays as written, so anything in it that identifies you will remain visible."
 
-**The gate list after legal branch 6.** Every counsel text item for the documents as they stand today is applied. The Q53 screening disclosure waits for the screening build (ruling 29). Every build issue named on the November 5 list, AECI-1677, AECI-1638, AECI-1665 and AECI-1690 is Done in Linear. AECI-1621 reads On Hold in Linear, though this README records it built on November 16, 2026. Before the first effective date, these remain: AECI-2431, which makes every Managed Plan Agreement version need acceptance at publish (merged December 8, 2026; it must be in the production release), the first in-force Vendor Terms (item 14.13, above), and production card checkout staying off until the effective date (`STRIPE_CHECKOUT_ENABLED` is `"false"` on production). Counsel's sign-off is off the gate list since ruling 95 (AECI-2461, December 9, 2026). The sentences counsel has not seen stay listed on AECI-1363 for the review after revenue. Item 14.13's wording is drafted (AECI-2404, December 7, 2026) and not yet applied: it goes into the version that takes the first effective date, so it gates that date until that change lands. The AECI-1870 notice for the day the first versions take effect is built (November 26, 2026), and its band waits for the `/legal` page (AECI-2237).
+**The gate list after legal branch 6.** Every counsel text item for the documents as they stand today is applied. The Q53 screening disclosure waits for the screening build (ruling 29). Every build issue named on the November 5 list, AECI-1677, AECI-1638, AECI-1665 and AECI-1690 is Done in Linear. AECI-1621 reads On Hold in Linear, though this README records it built on November 16, 2026. Before the first effective date, these remain: AECI-2431, which makes every Managed Plan Agreement version need acceptance at publish (merged December 8, 2026; it must be in the production release), and production card checkout staying off until the effective date (`STRIPE_CHECKOUT_ENABLED` is `"false"` on production). Counsel's sign-off is off the gate list since ruling 95 (AECI-2461, December 9, 2026). The sentences counsel has not seen stay listed on AECI-1363 for the review after revenue. Item 14.13's wording is applied in Vendor Terms 1.5 (AECI-2479, December 11, 2026). The AECI-1870 notice for the day the first versions take effect is built (November 26, 2026), and its band waits for the `/legal` page (AECI-2237). The first effective date needs no 30-day lead since AECI-2478 (ruling 97, December 10, 2026): each document's first version needs only a future date at publish.
 
 On November 6, 2026 **AECI-1625** added one clause to the Privacy Policy's "Vendor claims and seats" bullet: a buyer of Managed subscriptions is asked for their title, and we use the company's legal name on record. An owner seat invited by a colleague has no claim, so checkout asks its title. It went into the v1.1 draft in place, without a bump, because that draft has never taken effect. The "Agreement acceptance records" bullet is left as counsel batch 2 (AECI-1363) wrote it, which says the signer fields go to Stripe with the checkout. Counsel should check the clause with AECI-308.
 
@@ -626,7 +676,8 @@ with no deploy. One rule decides it everywhere: `legalAgreementVersionInForce`,
 - **A daily warning.** The data-quality digest lists `legal_agreement_unpublished` when an upcoming
   version of any publishable document (the two policies included since AECI-1969) is 30 days or
   less from its moment, or past it, with no publish. Publish it or
-  move the date.
+  move the date. A document's first version may still be published up to its moment, because it
+  needs only a future date (AECI-2478, ruling 97).
 
 ### Which policy version a company is on (AECI-1969, counsel Q68, ruling 54)
 
@@ -649,6 +700,8 @@ Billing tab of each company shows the answer, with any version it missed and the
 (`GET /api/admin/vendors/:id/billing`, `policy_versions`). The public page and a new claim follow
 the version in force (`legalPolicyVersionInForce`), which is the same for everyone.
 
+**The first in-force version is a new number (AECI-2479, ruling 101).** The first in-force version of every legal document takes a new version number. A draft's number is pinned as undated for good, and a publish accepts only an upcoming version later than the current one.
+
 **When to bump.** Once a version is in force (`effective_date` set), any text change is a new
 version: bump and archive. While a document is still a draft that never took effect, a wording
 fix may be made in place without a bump; update `last_updated`. AECI-1361 did this for the four
@@ -660,7 +713,8 @@ the hashed text of a version in force.
 
 **When the change materially affects how we use personal data, add the notice first.** Add the entry to
 `notices.json` and deploy it at least 31 days before the effective date. If that date is missed, move
-the effective date. See "Site-wide notice of a material change" below.
+the effective date. See "Site-wide notice of a material change" below. A document's first version is
+not a change, so it takes no change-band entry (AECI-2478, ruling 97). The in-force band covers it.
 
 ### The Plans page is versioned too (AECI-1619)
 
@@ -754,7 +808,9 @@ steps in this order.
 1. **Prepare the text on a branch.** Copy the current `<name>.md` to `versions/<slug>/v<new>.md` and
    make the change there. Set `version` to the new version, `effective_date` to the effective day
    written out ("March 31, 2027"), and `last_updated`. Pick an effective date at least 31 days after
-   the day you expect to deploy. Write its `## Change history` as it will read once it is current:
+   the day you expect to deploy. A document's first in-force version needs only a date after the
+   day you expect to publish it (AECI-2478, ruling 97). Leave a day for the deploy and the PDF run.
+   Write its `## Change history` as it will read once it is current:
    the new version is "this version", and the old one links `/legal/<slug>/v<old>` with the
    effective date as its superseded date. The file then moves unchanged on bump day, so the text
    published ahead is the text that takes effect. **For an agreement, the date is fixed once the
@@ -773,9 +829,11 @@ steps in this order.
      `LEGAL_AGREEMENT_TEXT_SHA256` under the new version (`agreement-text-hash.spec.ts` prints it
      when it is missing). For the Listing Accuracy Policy or the Review Guidelines, add the same
      `{ version, effectiveOn }` to `LEGAL_POLICY_UPCOMING_VERSIONS`.
-   - If the change is material, add the `notices.json` entry (next section).
-3. **Merge and deploy to production** at least 31 days before the effective date. The page goes
-   live at `/legal/<slug>/v<new>`. Publish it next ("Publishing an upcoming agreement version"
+   - If the change is material, add the `notices.json` entry (next section). A document's first
+     version is not a change, so it takes no change-band entry. The in-force band in step 7 covers
+     it.
+3. **Merge and deploy to production** at least 31 days before the effective date, or for a first
+   version before the day you publish it. The page goes live at `/legal/<slug>/v<new>`. Publish it next ("Publishing an upcoming agreement version"
    below): without a publish no document switches, the two policies included since AECI-1969.
 4. **On the effective moment, nothing to do.** At 12:00 UTC of the effective day the site switches
    to the new version by itself ("The effective date switches by itself" above). Check
@@ -855,7 +913,8 @@ the decision. Run the steps in this order, once per tier.
    filled, the `LEGAL_UPCOMING` entry, and the same `{ version, effectiveOn }` in
    `LEGAL_AGREEMENT_UPCOMING_VERSIONS`. The publish reads the version and the day from that map,
    never from the form. Pick an effective date at least 31 days after the day you expect to
-   publish.
+   publish. A document's first version needs only a future date (AECI-2478, ruling 97). The card
+   on `/admin/legal` says which kind each upcoming version is.
 2. **Deploy** to the tier: staging from `main`, production through `promote-to-prod`. The page
    lists only versions in the deployed map.
 3. **Run the PDF workflow** for that tier, dispatched from `main`: `.github/workflows/legal-pdf.yml`
@@ -907,13 +966,18 @@ the decision. Run the steps in this order, once per tier.
    ruling 91, 2026-12-07):** every version needs acceptance from customers who pay monthly, so
    the card says so, sends it, and the API refuses a version without it. Write one summary line
    per change (1 to 10 lines, each up to 300 characters, plain text with
-   no tabs or hidden characters), and give an expedited reason only for a Vendor Terms version
-   inside 30 days. **Every agreement version is a material change and is emailed (AECI-1977,
+   no tabs or hidden characters), and give an expedited reason only for a later Vendor Terms or
+   policy version inside 30 days. **A document's first version is never expedited (AECI-2478,
+   ruling 97, 2026-12-10).** Its card hides the expedited question and says it needs only a
+   future date. When it takes effect inside 30 days, the row records `short_window_reason`
+   `first_version`, and the published card shows "Less than 30 days because: It is the first
+   version of this document". The change email still goes out (ruling 62), and it states no
+   notice period. **Every agreement version is a material change and is emailed (AECI-1977,
    ruling 62, 2026-11-20):** both agreements promise the email for every new version, so the
    card does not ask, and the API refuses "not material". A version that only fixes an error
    still gets the email; say so in the summary ("This version fixes a typo. Nothing else
-   changed."), and give the "fixes an error" reason only if it must take effect sooner than 30
-   days. The Terms of Service and the Privacy Policy still ask "Is this a material change?". The
+   changed."), and give the "fixes an error" reason only if a later version must take effect
+   sooner than 30 days. The Terms of Service and the Privacy Policy still ask "Is this a material change?". The
    confirmation says what each answer causes. A publish cannot be undone. The summary lines go
    into the email word for word.
 6. **Check the change notice on the card** (every agreement version), after a minute and a
@@ -928,18 +992,24 @@ the decision. Run the steps in this order, once per tier.
    twice for one company. `docs/runbooks/legal.md` "A legal change notice did not go out" has
    the checks. Staging delivers every notice to the support inbox, so a staging publish is the
    rehearsal. A notice can only go before the effective moment: after it, the re-send is
-   refused and a queued retry sends nothing.
+   refused and a queued retry sends nothing. A first version published a day ahead leaves little
+   time, so finish the checks and any re-send before 12:00 UTC of the effective day.
 
 The publish refuses, in this order: publishing off on the tier (`LEGAL_PUBLISH_ENABLED`), a
 version that is not the upcoming one, a version already published, an effective moment that has
 already passed (move the date; an expedited reason does not help) or is less than 30 days away
-(move the date, or expedite a Vendor Terms change), and a missing, non-PDF or over-5 MB file.
+(move the date, or expedite a Vendor Terms or policy change), and a missing, non-PDF or over-5 MB
+file. "Less than 30 days away" applies only to a later version. A document's first version needs
+only a future moment (AECI-2478, ruling 97). It is first when no `legal_versions` row of the
+document names another version, whatever its moment, and no committed version of it has an
+effective day. So once any version of a document is published, every later one needs 30 days,
+even before the first takes effect.
 
 **The effective moment is 12:00 UTC on the `effectiveOn` day.** Not midnight: 00:00 UTC is the
 evening before in the Americas, which would start a version early there and shorten the 30-day
 notice. Noon UTC falls on the named day from UTC-12 to UTC+11. `legalEffectiveAtMs`
 (`packages/shared/src/api/legal-moment.ts`) is the one conversion. It sets
-`legal_versions.effective_at` and measures the 30-day window. Anything else that has to know when
+`legal_versions.effective_at` and measures the 30-day window a later version needs. Anything else that has to know when
 a version takes effect should call it rather than build its own date.
 
 ### Publishing a Terms or Privacy version (AECI-1637)
@@ -954,16 +1024,18 @@ The steps are the ones above, with these differences.
   account holder (`legal-account-change`, no unsubscribe link: it is a legal notice), with the
   summary, the version link and the PDF. The card says "accounts". `docs/runbooks/legal.md`
   "A legal change notice did not go out" has the checks.
-- **Window and expedite.** The 30-day window applies, because the Terms promise 30 days. No
-  reader document can be expedited, so a date inside 30 days means moving the date.
+- **Window and expedite.** The 30-day window applies to every later version, because the Terms
+  promise 30 days for a change. No reader document can be expedited, so a later version dated
+  inside 30 days means moving the date. The first in-force version is not a change and needs
+  only a future date (AECI-2478, ruling 97, counsel Q60).
 - **Set `material` to Yes** when the change materially affects users: new data collection,
   wider use of personal data, a new restriction, or a change to how they may use the service. A
   wording fix or a correction that changes nothing for them is No, and sends nothing. When in
   doubt, ask counsel before publishing: a publish cannot be undone, and the 30-day banner
   (`notices.json`) is separate.
 - **Set `requires_acceptance` to Yes only for a Terms change that reduces a reader's rights.**
-  Signing in is the acceptance (ruling of 2026-11-13): the login page always says "By signing
-  in, you agree to our Terms of Service and Privacy Policy." A version with Yes needs more
+  Signing in is the acceptance (ruling of 2026-11-13): the login page and the sign-in dialog
+  always say "By signing in, you agree to our Terms of Service and Privacy Policy." A version with Yes needs more
   (counsel Q63, ruling 53, built 2026-11-19). At each account holder's first sign-in after it
   takes effect, `/auth/terms` shows one unticked box, "I have read and accept the updated Terms
   of Service." The version applies to that account only once they tick it, never on continued
@@ -1000,8 +1072,11 @@ The steps are the agreement steps above, with these differences.
 - **No questions.** Every policy version is material, because the Vendor Terms promise the email
   for every change, and none needs acceptance. The card asks neither, and the API refuses
   `material: false` and `requires_acceptance: true` for a policy.
-- **Window and expedite.** The 30-day window applies. Like the Vendor Terms, a policy version
-  may take effect sooner when the law requires the change or it corrects an error.
+- **Window and expedite.** The 30-day window applies to every later version. Like the Vendor
+  Terms, a later policy version may take effect sooner when the law requires the change or it
+  corrects an error. A policy's first version needs only a future date and is never expedited
+  (AECI-2478, ruling 97). The policies have no effective-day map, so only their
+  `legal_versions` rows decide which version is first.
 - **Check the card** for "Companies queued", "Delivered" and "Companies not reached". A company
   not reached stays on the version it accepted ("Which policy version a company is on"). Send
   the notice again before the effective moment to reach it.
@@ -1060,6 +1135,8 @@ Each entry:
 - The band opens at 00:00 UTC, 30 days before `effectiveDate`, and closes when that date has passed.
 - Merging is publishing. Deploy to production at least 31 days before the effective date. A late deploy
   shortens the 30 days, so move the effective date instead.
+- A change notice is for a change. A document's first version takes no entry, whatever its date
+  (AECI-2478, ruling 97). The in-force notice below covers it.
 - Nothing has to happen on either boundary. Every page's cache TTL ends at the boundary
   (`docs/CACHE_STRATEGY.md` §4).
 - Remove the entry once the effective day is over (step 6 above). The band runs through that day,

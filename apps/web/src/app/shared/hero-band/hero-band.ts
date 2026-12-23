@@ -37,12 +37,15 @@ import { BAND_WRAP_CLASS } from '../band-wrap';
  *
  * Spacing is mock-up 6's (`.namerow`, `.hacts`): 24px above the name row, 16px
  * under it (12px below `md`), 24px above the actions and a 12px gap. From `md` the
- * actions are a wrapping row at their own widths. From 480px to `md` they are equal
- * columns of one row (`grid-flow-col auto-cols-fr`), so one, two or three actions always
- * share the width evenly, whatever their padding or label length (AECI-1778). Below 480px
- * they stack in one full-width column, so a longer label such as "Sign in to review" stays
- * on one line and every action keeps the 44px height. A projected wrapper, such as
- * `aec-review-cta`, must let its button fill it.
+ * actions are a wrapping row at their own widths. From 480px to `md` each action is a
+ * flex item that starts at 11rem and grows (`flex: 1 1 11rem`): the actions on one row
+ * share it in equal widths, and an action with no room for 11rem wraps to its own row
+ * and fills it (AECI-1778, AECI-2476). Two actions always share one row there. Three
+ * share one row from about 560px, and below that the third fills the row under the
+ * first two. 11rem keeps "Sign in to review" on one line, so every action keeps the
+ * 44px height. Below 480px they stack in one full-width column. A projected wrapper,
+ * such as `aec-review-cta`, must let its button fill it, and one that renders nothing
+ * must hide itself (`empty:hidden`) so it takes no slot.
  *
  * The ground is `--accent-primary`, the same token the header paints, so the
  * seam between them is one ground with no edge. The glow is the one gradient the
@@ -89,7 +92,7 @@ import { BAND_WRAP_CLASS } from '../band-wrap';
             </div>
             <ng-content />
             <div
-              class="mt-6 flex flex-wrap gap-3 empty:hidden max-md:grid min-[480px]:max-md:auto-cols-fr min-[480px]:max-md:grid-flow-col"
+              class="mt-6 flex flex-wrap gap-3 empty:hidden max-[480px]:flex-col min-[480px]:max-md:*:flex-[1_1_11rem]"
               data-testid="hero-band-actions"
             >
               <ng-content select="[heroActions]" />

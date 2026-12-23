@@ -80,7 +80,11 @@ export interface MirrorField<C extends string = string> {
   readonly inputs?: readonly string[];
 }
 
-const VENDOR_FIELDS: readonly MirrorField<VendorCol>[] = [
+/** Values the vendor builder supplies that are not `vendors` columns. `crunchbaseUrl`
+ *  is the retired column (AECI-2513), sent as `null`. */
+type VendorSupplied = 'crunchbaseUrl';
+
+const VENDOR_FIELDS: readonly MirrorField<VendorCol | VendorSupplied>[] = [
   { column: 'companyName', wire: 'companyName' },
   { column: 'description', wire: 'description' },
   { column: 'website', wire: 'website' },
@@ -95,7 +99,10 @@ const VENDOR_FIELDS: readonly MirrorField<VendorCol>[] = [
   { column: 'facebookUrl', wire: 'facebookUrl' },
   { column: 'instagramUrl', wire: 'instagramUrl' },
   { column: 'youtubeUrl', wire: 'youtubeUrl' },
-  { column: 'crunchbaseUrl', wire: 'crunchbaseUrl' },
+  // AECI-2513 retired the column. The key still goes out, always `null`, because v2
+  // vendor content is whole state and a receiver may require every key. The builder
+  // supplies the `null`. Remove this entry once the review app no longer expects it.
+  { column: 'crunchbaseUrl', wire: 'crunchbaseUrl', joined: 'none: retired, always null' },
   { column: 'wikiUrl', wire: 'wikiUrl' },
   { column: 'githubOrg', wire: 'githubOrg' },
   { column: 'phoneNumber', wire: 'phoneNumber' },

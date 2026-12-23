@@ -636,7 +636,7 @@ interface ClaimDialogModel {
               variant="secondary"
               type="button"
               (click)="back()"
-              class="me-auto"
+              [class]="'me-auto'"
               data-testid="claim-dialog-back"
               i18n="@@claimDialog.back"
             >

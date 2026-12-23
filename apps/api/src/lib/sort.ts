@@ -61,6 +61,7 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 import { integrations, products, profiles, vendors } from '../db/schema';
 import { blankLast, textAsc, textDir } from './collation';
+import { likeStartsWith } from './sql-like';
 
 type Direction = 'asc' | 'desc';
 
@@ -71,7 +72,7 @@ type Direction = 'asc' | 'desc';
 // below is retained only for the AECI-99 tiebreaker test; no route uses it.)
 // ---------------------------------------------------------------------------
 
-export function resolveProductOrderBy(sort: ProductSort): SQL[] {
+export function resolveProductOrderBy(sort: ProductSort, search?: string): SQL[] {
   switch (sort) {
     case 'created':
       return [desc(products.createdAt), asc(products.id)];
@@ -80,6 +81,19 @@ export function resolveProductOrderBy(sort: ProductSort): SQL[] {
       // capital ahead of every lowercase letter (AECI-825). The `id` tiebreaker
       // below is now load-bearing: NOCASE ties `ADP` with `adp`.
       return [textAsc(products.name), asc(products.id)];
+    case 'name_prefix': {
+      // AECI-2501, the My stack add box: "rev" lists Revit above pyRevit. Names that
+      // start with the text rank first, then the rest of the `search` matches, each
+      // A to Z. SQLite's LIKE folds ASCII case, as `textAsc` does, and the text is
+      // escaped so a typed `%` or `_` is literal. The text is the same string the
+      // `search` filter matched. With no text it is plain `name`.
+      if (!search) return [textAsc(products.name), asc(products.id)];
+      return [
+        asc(sql`case when ${likeStartsWith(products.name, search)} then 0 else 1 end`),
+        textAsc(products.name),
+        asc(products.id),
+      ];
+    }
     case 'updated':
       return [desc(products.updatedAt), asc(products.id)];
     case 'rating':
@@ -279,6 +293,7 @@ export function resolveProductSort(sort: ProductSort): Array<{
     case 'created':
       return withTiebreaker(CREATED_DESC);
     case 'name':
+    case 'name_prefix': // The object form has no search text, so it is `name`.
       return withTiebreaker({ name: 'asc' as Direction });
     case 'updated':
       return withTiebreaker(UPDATED_DESC);

@@ -1492,6 +1492,11 @@ describe('connector lane (AECI-714)', () => {
       ['integrations', 'source_product_id', 'CASCADE'],
       ['integrations', 'target_product_id', 'CASCADE'],
       ['licenses', 'assigned_product_id', 'SET NULL'],
+      // AECI-940 (0163): outbound click totals. A recreate NULLs the entity columns and
+      // keeps every row. The raw source key stays, so a re-post fills them again.
+      ['outbound_click_daily', 'pair_product_a_id', 'SET NULL'],
+      ['outbound_click_daily', 'pair_product_b_id', 'SET NULL'],
+      ['outbound_click_daily', 'product_id', 'SET NULL'],
       // AECI-2262 (0148): the derived daily rollup. A recreate empties it; the nightly
       // run and the classification backfill rebuild it from `page_views`.
       ['page_view_product_daily', 'product_id', 'CASCADE'],
@@ -1509,6 +1514,17 @@ describe('connector lane (AECI-714)', () => {
       ['product_vendors', 'product_id', 'CASCADE'],
       ['product_versions', 'product_id', 'CASCADE'],
       ['reviews', 'product_id', 'CASCADE'],
+      // AECI-936 (0161): search-console per-URL rows. A recreate NULLs the entity
+      // columns and keeps every row. The URL stays, so the resolver can fill them again.
+      ['search_console_daily', 'pair_product_a_id', 'SET NULL'],
+      ['search_console_daily', 'pair_product_b_id', 'SET NULL'],
+      ['search_console_daily', 'product_id', 'SET NULL'],
+      ['search_console_query_windows', 'pair_product_a_id', 'SET NULL'],
+      ['search_console_query_windows', 'pair_product_b_id', 'SET NULL'],
+      ['search_console_query_windows', 'product_id', 'SET NULL'],
+      ['search_console_url_status', 'pair_product_a_id', 'SET NULL'],
+      ['search_console_url_status', 'pair_product_b_id', 'SET NULL'],
+      ['search_console_url_status', 'product_id', 'SET NULL'],
       // AECI-2216 (0152): a saved product goes with a product deleted outright
       // (`MY_STACK_SPEC.md` §3). A `products` recreate would wipe every reader's list.
       ['stack_items', 'product_id', 'CASCADE'],
@@ -1998,6 +2014,141 @@ describe('seed/connector-lists-fixtures.sql (AECI-1788)', () => {
       expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
       expect(count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs`)).toBe(60);
       expect(await findProductCountDrift(t.db)).toEqual([]);
+    } finally {
+      t.dispose();
+    }
+  });
+});
+
+// AECI-936 (0161): the search-console per-URL tables. Every entity column is
+// `ON DELETE SET NULL`, so a retraction detaches the entity and keeps the row: the
+// tables are the only copy of what the engines reported. drizzle-kit has dropped an
+// `ON DELETE` clause before (AECI-607), so the clause is pinned on the real migration.
+describe('search-console tables (AECI-936)', () => {
+  const TABLES = [
+    'search_console_daily',
+    'search_console_query_windows',
+    'search_console_url_status',
+  ] as const;
+
+  it('declares every entity FK ON DELETE SET NULL, and the ledger has none', async () => {
+    const t = await makeTestDb();
+    try {
+      for (const table of TABLES) {
+        const fks = t.raw
+          .prepare(
+            `SELECT f."from" AS col, f."table" AS parent, f.on_delete AS onDelete
+               FROM pragma_foreign_key_list(?) f ORDER BY f."from"`,
+          )
+          .all(table);
+        expect(fks, table).toEqual([
+          { col: 'pair_product_a_id', parent: 'products', onDelete: 'SET NULL' },
+          { col: 'pair_product_b_id', parent: 'products', onDelete: 'SET NULL' },
+          { col: 'product_id', parent: 'products', onDelete: 'SET NULL' },
+          { col: 'vendor_id', parent: 'vendors', onDelete: 'SET NULL' },
+        ]);
+      }
+      expect(
+        t.raw
+          .prepare(`SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_pulls')`)
+          .get(),
+      ).toEqual({ n: 0 });
+      expect(
+        t.raw
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_window_pulls')`,
+          )
+          .get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('keeps the rows and their URLs when the product and vendor are deleted', async () => {
+    const t = await makeTestDb();
+    try {
+      await t.db.insert(products).values([
+        { id: 'p-a', slug: 'alpha', name: 'Alpha', promotionStatus: 'promoted' },
+        { id: 'p-b', slug: 'beta', name: 'Beta', promotionStatus: 'promoted' },
+      ]);
+      await t.db.insert(vendors).values({ id: 'v-1', slug: 'acme', companyName: 'Acme' });
+      const W = 'https://www.aecintegrations.com';
+      const insert = (table: string, cols: string, values: string) =>
+        t.raw.exec(`INSERT INTO ${table} (${cols}) VALUES ${values}`);
+      insert(
+        'search_console_daily',
+        'day, engine, host, url, product_id, vendor_id, pair_product_a_id, pair_product_b_id, impressions, clicks, fetched_at',
+        `('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/products/alpha', 'p-a', NULL, NULL, NULL, 10, 1, 'x'),
+         ('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/vendors/acme', NULL, 'v-1', NULL, NULL, 5, 0, 'x'),
+         ('2026-11-01', 'google', 'www.aecintegrations.com', '${W}/products/alpha/integrations/beta', NULL, NULL, 'p-a', 'p-b', 3, 0, 'x')`,
+      );
+      insert(
+        'search_console_url_status',
+        'engine, url, host, product_id, checked_at',
+        `('google', '${W}/products/alpha', 'www.aecintegrations.com', 'p-a', 'x')`,
+      );
+      insert(
+        'search_console_query_windows',
+        'engine, host, url, window_end, window_start, distinct_queries, named_clicks, named_impressions, top_queries, vendor_id, fetched_at',
+        `('google', 'www.aecintegrations.com', '${W}/vendors/acme', '2026-11-03', '2026-10-07', 1, 0, 5, '[]', 'v-1', 'x')`,
+      );
+
+      t.raw.exec(`DELETE FROM products WHERE id = 'p-a'; DELETE FROM vendors WHERE id = 'v-1';`);
+
+      const rows = t.raw
+        .prepare(
+          `SELECT url, product_id, vendor_id, pair_product_a_id, pair_product_b_id
+             FROM search_console_daily ORDER BY url`,
+        )
+        .all();
+      expect(rows).toEqual([
+        {
+          url: `${W}/products/alpha`,
+          product_id: null,
+          vendor_id: null,
+          pair_product_a_id: null,
+          pair_product_b_id: null,
+        },
+        // The pair row loses only the deleted side.
+        {
+          url: `${W}/products/alpha/integrations/beta`,
+          product_id: null,
+          vendor_id: null,
+          pair_product_a_id: null,
+          pair_product_b_id: 'p-b',
+        },
+        {
+          url: `${W}/vendors/acme`,
+          product_id: null,
+          vendor_id: null,
+          pair_product_a_id: null,
+          pair_product_b_id: null,
+        },
+      ]);
+      expect(t.raw.prepare(`SELECT product_id FROM search_console_url_status`).get()).toEqual({
+        product_id: null,
+      });
+      expect(t.raw.prepare(`SELECT vendor_id FROM search_console_query_windows`).get()).toEqual({
+        vendor_id: null,
+      });
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it('applies the seed twice without growing', async () => {
+    const t = await makeTestDb();
+    try {
+      applySeedFile(t, 'search-console-fixtures.sql');
+      applySeedFile(t, 'search-console-fixtures.sql');
+      const n = (table: string) =>
+        (t.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+      expect(n('search_console_daily')).toBe(9);
+      expect(n('search_console_pulls')).toBe(5);
+      expect(n('search_console_url_status')).toBe(3);
+      expect(n('search_console_query_windows')).toBe(2);
+      expect(n('search_console_window_pulls')).toBe(2);
     } finally {
       t.dispose();
     }

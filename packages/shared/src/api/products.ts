@@ -9,6 +9,7 @@ import {
   MaintenanceSchema,
   paginatedResponseSchema,
   PageQuerySchema,
+  termSlugList,
   uuidList,
   VendorLinkSchema,
 } from './common';
@@ -48,13 +49,19 @@ export type ProductRole = z.infer<typeof ProductRoleSchema>;
  * warn buyers about. A bookmarked `?sort=integrations` must never become a 400,
  * so the retired value is mapped to the default before the enum sees it. Any
  * OTHER unknown value still fails validation, as before.
+ *
+ * `name_prefix` (AECI-2501) is for a type-ahead picker, never a browse page: with a
+ * `search`, names that START with the text come first, then names that only contain
+ * it, each A to Z by `name` (case-insensitive) then `id`. Without a `search` it is
+ * `name`. The browse pages do not offer it (`PRODUCT_SORT_KEYS`), and no other picker
+ * asks for it, so their order is unchanged.
  */
 export const RETIRED_PRODUCT_SORTS: readonly string[] = ['integrations'];
 
 export const ProductSortSchema = z.preprocess(
   (value) =>
     typeof value === 'string' && RETIRED_PRODUCT_SORTS.includes(value) ? undefined : value,
-  z.enum(['created', 'name', 'updated', 'rating', 'reviews']).default('created'),
+  z.enum(['created', 'name', 'updated', 'rating', 'reviews', 'name_prefix']).default('created'),
 );
 
 export type ProductSort = z.infer<typeof ProductSortSchema>;
@@ -296,6 +303,12 @@ export type ProductDetail = z.infer<typeof ProductDetailSchema>;
  * an empty page, never a 404. Not a regex: the API only compares it for
  * equality, and a regex stricter than the seeded vocabulary would 400 a real
  * page.
+ *
+ * `category` / `audience` / `phase` / `trade` (AECI-2572) are the multi-select
+ * filters by **slug list**: OR within a dimension, AND across, like the id lists.
+ * The facet sidebar writes them, so the page URL holds slugs, not UUIDs. Each is
+ * its own clause, so it ANDs with an id list or a `{kind}_slug` lock on the same
+ * dimension. An unknown slug in the list matches nothing.
  */
 const termSlug = z.string().min(1).max(200);
 
@@ -310,6 +323,12 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   audience_slug: termSlug.optional(),
   phase_slug: termSlug.optional(),
   trade_slug: termSlug.optional(),
+  // AECI-2572 — the filter sidebar's multi-select, by slug: OR within a dimension,
+  // AND across. These are the names the page URL carries (`?category=bim,mep`).
+  category: termSlugList.optional(),
+  audience: termSlugList.optional(),
+  phase: termSlugList.optional(),
+  trade: termSlugList.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
   // AECI-1662 — the "Connector type" filter: a comma-separated list of kinds, OR

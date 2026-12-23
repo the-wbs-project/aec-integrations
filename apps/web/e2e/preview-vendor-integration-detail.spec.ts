@@ -57,6 +57,9 @@ test.describe('integration detail page (preview)', () => {
   test('a list row opens the integration’s page', async ({ page }) => {
     await page.goto(LIST);
     const row = page.getByTestId(`integration-row-${PROCORE}`);
+    // Procore has two integrations here, so its rows sit in a group that starts collapsed.
+    const group = page.getByRole('button', { name: /^Procore \d+ integrations$/ });
+    await clickUntil(group, () => expect(row).toBeVisible({ timeout: 1_000 }));
     await clickUntil(row, () =>
       expect(page).toHaveURL(new RegExp(`/integrations/${PROCORE}$`), { timeout: 1_000 }),
     );
@@ -193,7 +196,7 @@ test.describe('integration detail page (preview)', () => {
   }) => {
     await openPage(page, PROCORE, '#change-requests');
     const thread = page.getByTestId('thread-00000000-0000-4000-8000-000000005324');
-    await expect(thread).toContainText('Conversation with Procore Technologies');
+    await expect(thread).toContainText('Discussion with Procore Technologies');
     // AECI-1546: the row shows the page's summary, and the messages load on open.
     await expect(thread.getByTestId('thread-summary')).toContainText('3 messages');
     await clickUntil(thread.getByTestId('thread-toggle'), () =>
@@ -204,7 +207,7 @@ test.describe('integration detail page (preview)', () => {
     await expect(thread).toContainText('Former member of Procore Technologies');
     await expect(thread).toContainText('Message deleted');
     await expect(thread.getByTestId('thread-warning')).toContainText(
-      'Only Procore Technologies and AEC Integrations can read this conversation.',
+      'Only Procore Technologies and AEC Integrations can read this discussion.',
     );
     await expect(page.getByText('Replies coming soon')).toHaveCount(0);
     await clickUntil(thread.getByTestId('thread-delete-00000000-0000-4000-8000-0000000b9003'), () =>

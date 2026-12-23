@@ -7,7 +7,7 @@
  *      built by the API Worker's `sitemap-rebuild` cron and stored in
  *      `TAXONOMY_KV`. `GET /api/sitemap.xml` streams it back as `<url>` elements
  *      with the origin they were built on in `X-Sitemap-Base`. The catalog rules
- *      (the pair dedupe, the AECI-978 retired-slug filter, the AECI-546 trade
+ *      (both orientations of each pair, the AECI-978 retired-slug filter, the AECI-546 trade
  *      floor) live in `apps/api/src/lib/sitemap-build.ts` now.
  *   2. **The static and docs entries** stay here, in `staticSitemapEntries`. The
  *      docs manifest imports `.md` files only the Angular build can load, so the

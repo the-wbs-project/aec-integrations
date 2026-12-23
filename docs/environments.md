@@ -109,8 +109,8 @@ failed deliveries.
 Each tier talks to its own Stripe account, so both Stripe secrets are suffixed per tier.
 The API Worker reads them as `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Both are
 **recommended, warn-and-skip, on every tier, production included**, by the 2026-10-28
-ruling. Production is gated by the committed var `STRIPE_CHECKOUT_ENABLED="false"`
-instead, until the epic's switch-on. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
+ruling. A tier is gated by the committed var `STRIPE_CHECKOUT_ENABLED` instead. Production
+turned it on December 17, 2026, after the Managed Plan Agreement took effect. `apps/api/src/stripe-secrets-ci.spec.ts` keeps the
 three workflows and the four wrangler var blocks in step.
 
 | Tier | Stripe account | GH secrets | `STRIPE_CHECKOUT_ENABLED` |
@@ -178,7 +178,7 @@ the four blocks.
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"false"` |
-| **Demo** | `"false"` |
+| **Demo** | `"true"` since 2026-12-16 (AECI-2464) |
 | **Production** | `"false"` |
 
 Threads are off on every deployed tier for now (Chris, 2026-10-31). Local dev keeps them on so the
@@ -217,10 +217,10 @@ the same API block.
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
-| **Demo** | `"false"` |
+| **Demo** | `"true"` since 2026-12-16 (AECI-2464) |
 | **Production** | `"false"` |
 
-**Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
+**Switch-on gate.** Demo went on 2026-12-16 by Chris's ruling, the day its step A text took effect. Production stays off until the step A legal text (AECI-2215, the
 Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
 is one PR that changes the tier's block in both `wrangler.jsonc` files and the API spec's
 assertion, then a normal deploy of both Workers.
@@ -253,11 +253,11 @@ no preflight, no web var. `apps/api/src/wrangler-legal-publish.spec.ts` pins the
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
-| **Demo** | `"false"` |
-| **Production** | `"false"` |
+| **Demo** | `"true"` |
+| **Production** | `"true"` |
 
-Demo and production stay `"false"` until every issue on the legal README's gate list has
-shipped. The release that sets the first effective date turns both on. The reason is the
+Demo and production were `"false"` until the release that sets the first effective date
+(AECI-2479), which turned both on after the AECI-2480 staging rehearsal. The reason is the
 acceptance screen (AECI-1677): once a published version's effective moment passes, every claimed
 vendor's writes are blocked until an owner seat accepts. The change-notice email (AECI-1620) has
 shipped, so a publish now tells vendors before that moment. Production mirrors demo, so both flip
@@ -285,10 +285,11 @@ value writes nothing and reports the check *Skipped*. It is a plain var: no secr
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
 | **Demo** | `"true"` |
-| **Production** | `"false"` |
+| **Production** | `"true"` |
 
-Production stays `"false"` until Privacy Policy 1.1 is in force. Flip it in the same change as
-the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
+Production was `"false"` until Privacy Policy 1.2 was in force. AECI-1715 turned it on after 1.2
+took effect on 2026-12-16, deployed at `fcaab679` on 2026-12-17, 05:56 UTC. Change it only in the
+same change as the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
 any block where the web Worker declares the var with a different value.
 
 ### Ownership receiver per tier (AECI-1418, AECI-1427)
@@ -357,12 +358,16 @@ To re-send vendors after a rotation, use the production form in `docs/runbooks/c
 
 The weekly `search-ingest` job has a Bing lane. It reads Bing Webmaster Tools (BWT) with an
 API key and writes the `search.bing.www.*` keys to `metrics_daily` (`ADMIN_PANEL_SPEC.md`
-§5.24.10). It needs two things. Each is absent today, so the lane is `skipped` on every tier.
+§5.24.10). It needs two things. On 2026-12-10 Chris confirmed the `BWT_API_KEY` secret is on
+`aeci-api-production`. On 2026-12-16 he read the registered site from BWT as
+`https://www.aecintegrations.com/`, with the trailing slash. AECI-936 set `BWT_SITE_URL` to that
+value in the production block, so the lane runs on production from the next promote. Staging and
+demo hold neither, so the lane skips there.
 
 | Name | Kind | Staging | Demo | Production |
 |---|---|---|---|---|
 | `BWT_API_KEY` | Worker secret, from GH secret `BWT_API_KEY_PRODUCTION` | Not pushed | Not pushed | Pushed by `promote-to-prod.yml`, warn-and-skip when empty |
-| `BWT_SITE_URL` | Plain var in `apps/api/wrangler.jsonc` | Unset | Unset | Unset until the operator reads it from BWT |
+| `BWT_SITE_URL` | Plain var in `apps/api/wrangler.jsonc` | Unset | Unset | `https://www.aecintegrations.com/` (AECI-936) |
 
 Unset, either one skips the lane. The heartbeat still fires as
 `aeci.search_ingest.run{engine:bing,outcome:skipped}`, and `job_runs.detail.bing.reason` says
@@ -389,8 +394,9 @@ account, added as a user on the site, limits the damage of a leak. The code neve
    call's query string, because every observability block sets `redact_query_string: true`.
    Do not remove that setting from `apps/api/wrangler.jsonc`. `bwt-secrets-ci.spec.ts` fails
    if any block drops it. Nothing else to do in this step.
-6. Add `"BWT_SITE_URL": "<the URL from step 2>"` to the production `vars` block in
-   `apps/api/wrangler.jsonc`, where the comment marks the place, and merge it.
+6. Set `BWT_SITE_URL` to the URL from step 2 in the production `vars` block of
+   `apps/api/wrangler.jsonc`, and merge it. Done in AECI-936. `bwt-secrets-ci.spec.ts` pins
+   the value and keeps it off the other tiers.
 7. Run `promote-to-prod`. It pushes the key and deploys the var.
 8. After the next Sunday 22:00 UTC run, open `/admin/system`. The `search-ingest` row's
    `detail.bing` should read `outcome: ok`, with each call `ok`.
@@ -1209,9 +1215,11 @@ Secrets are stored in three places:
 | `STRIPE_SECRET_KEY` (Stripe API) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `STRIPE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1499 (epic AECI-1339). Restricted key of the tier's Stripe account (`rk_test_…` from the staging and demo sandboxes, `rk_live_…` on production; its permission list is in §Stripe secrets per tier, AECI-1985), read by `apps/api/src/lib/stripe.ts`. **Recommended + warn-and-skip on every tier, production included**, and never in `REQUIRED_WORKER_SECRETS`. Absent → `stripeCheckoutAvailable` is false and the buy, add and portal routes answer 503. Production is held off by `STRIPE_CHECKOUT_ENABLED="false"`, not by the secret. **Never on the web Worker.** ⚠️ **Operator step:** the staging value sits under the unsuffixed name today. Re-set it as `STRIPE_SECRET_KEY_STAGING` (§Stripe secrets per tier). |
 | `STRIPE_WEBHOOK_SECRET` (inbound Stripe webhook) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `STRIPE_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1499. Signing secret (`whsec_…`) of the tier's Stripe webhook endpoint, for `POST /api/webhooks/stripe`. **Fails closed:** absent → every delivery 401s. Recommended + warn-and-skip on every tier, never in `REQUIRED_WORKER_SECRETS`. Locally it is the secret `stripe listen` prints, not a dashboard endpoint's (`local-dev.md` §8). **Never on the web Worker.** ⚠️ **Operator step:** same unsuffixed staging value; re-set it as `STRIPE_WEBHOOK_SECRET_STAGING`. |
 | `REVIEW_APP_OWNERSHIP_URL` + `REVIEW_APP_OWNERSHIP_TOKEN` (ownership receiver) | ❌ **leave unset**: no staging receiver exists (warn-and-skip) | ✅ on **API Worker only** (CI-pushed), **required** | ✅ suffixed per tier: `REVIEW_APP_OWNERSHIP_{URL,TOKEN}_{STAGING,DEMO,PRODUCTION}` | AECI-1418 → **AECI-1427**. Base URL and bearer for the review app's `PUT /vendors/{vendorId}` receiver (`REVIEW_APP_PROMOTE_API.md` §4d). Production base is `https://review.aecintegrations.com/api/ownership`. Required on production in preflight and postflight (ruling D4). Demo stays unset by ruling D5. See "Ownership receiver per tier". |
-| `GSC_SA_KEY_JSON` (Google URL Inspection, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `GSC_SA_KEY_JSON_PRODUCTION` (suffixed, production only) | AECI-1236. The whole service-account key-file JSON, read-only scope `webmasters.readonly`, for property `sc-domain:aecintegrations.com`. **Recommended, not required**: without it the daily `gsc-inspect` run emits `aeci.gsc_inspect.run{outcome:skipped}` and leaves every row for the manual pass. Since AECI-820 the weekly `search-ingest` run reads Search Analytics and Sitemaps with the same key and scope. Without the key it emits `aeci.search_ingest.run{outcome:skipped}` and writes nothing. Both are gated with `INDEXNOW_KEY` and `PUBLIC_SITE_URL`. A CI spec (`apps/api/src/gsc-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Runbooks: `docs/runbooks/alerts.md` "gsc-inspect halted on quota or failed" and "Search ingest partial or failed" |
-| `BWT_API_KEY` (Bing Webmaster Tools, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `BWT_API_KEY_PRODUCTION` (suffixed, production only) | AECI-821. The Bing Webmaster Tools API key, sent as `?apikey=` by the Bing lane of the weekly `search-ingest` run. **Recommended, not required**: without it the lane emits `aeci.search_ingest.run{engine:bing,outcome:skipped}` and writes nothing. The lane also needs the plain var `BWT_SITE_URL`, unset today. The key is user-wide and can call BWT write methods, so it is never logged. A CI spec (`apps/api/src/bwt-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Setup and rotation: "Bing Webmaster Tools ingest per tier" above. Runbook: `docs/runbooks/alerts.md` "Search ingest partial or failed" |
+| `GSC_SA_KEY_JSON` (Google URL Inspection, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `GSC_SA_KEY_JSON_PRODUCTION` (suffixed, production only) | AECI-1236. The whole service-account key-file JSON, read-only scope `webmasters.readonly`, for property `sc-domain:aecintegrations.com`. **Recommended, not required**: without it the daily `gsc-inspect` run emits `aeci.gsc_inspect.run{outcome:skipped}` and leaves every row for the manual pass. Since AECI-820 the weekly `search-ingest` run reads Search Analytics and Sitemaps with the same key and scope. Without the key it emits `aeci.search_ingest.run{outcome:skipped}` and writes nothing. Since AECI-936 the `search-console-pages` job, enqueued by the same Sunday tick, reads per-page Search Analytics with the same key. Without it, it emits `aeci.search_console_pages.run{outcome:skipped}`. All three are gated with `INDEXNOW_KEY` and `PUBLIC_SITE_URL`. A CI spec (`apps/api/src/gsc-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Runbooks: `docs/runbooks/alerts.md` "gsc-inspect halted on quota or failed", "Search ingest partial or failed" and "Search console pages partial or failed" |
+| `BWT_API_KEY` (Bing Webmaster Tools, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `BWT_API_KEY_PRODUCTION` (suffixed, production only) | AECI-821. The Bing Webmaster Tools API key, sent as `?apikey=` by the Bing lane of the weekly `search-ingest` run. **Recommended, not required**: without it the lane emits `aeci.search_ingest.run{engine:bing,outcome:skipped}` and writes nothing. The lane also needs the plain var `BWT_SITE_URL`, set on production only. The key is user-wide and can call BWT write methods, so it is never logged. A CI spec (`apps/api/src/bwt-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Setup and rotation: "Bing Webmaster Tools ingest per tier" above. Runbook: `docs/runbooks/alerts.md` "Search ingest partial or failed" |
 | `INDEXNOW_RUNNER_TOKEN` (IndexNow runner routes) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `INDEXNOW_RUNNER_TOKEN_PRODUCTION` (suffixed, production only), also read by `.github/workflows/indexnow-send.yml` | AECI-1476. Bearer token for `POST /api/internal/indexnow/batch` and `…/batch/:batchId/result`, which the GitHub Actions runner calls to send the daily IndexNow request from a non-Cloudflare IP. **Recommended, not required**: without it both routes answer 401 (fail-closed), the `indexnow-send` run goes red and the `aeci.indexnow.batch` heartbeat stops, so the liveness sweep reports it. The same GH secret feeds both the Worker push and the runner, so they cannot drift. A CI spec (`apps/api/src/indexnow-runner-secrets-ci.spec.ts`) keeps the push step, the recommended list and the workflow in step. Generate with `openssl rand -hex 32`. Runbook: `docs/runbooks/alerts.md` "The runner is red, or its heartbeat is missing" |
+| `OUTBOUND_CLICKS_INGEST_TOKEN` (outbound click ingest route) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `OUTBOUND_CLICKS_INGEST_TOKEN_PRODUCTION` (suffixed, production only), also read by `.github/workflows/outbound-clicks-export.yml` | AECI-940. Bearer token for `POST /api/internal/outbound-clicks/day`, which the GitHub Actions export calls to store daily outbound click totals. **Recommended, not required**: without it the route answers 401 (fail-closed), the export run goes red, the `aeci.outbound_clicks.ingest` heartbeat stops and `outbound_clicks_stale` is raised. The same GH secret feeds both the Worker push and the runner, so they cannot drift. Staging and demo hold none: the export is production only. Generate with `openssl rand -hex 32`. Runbook: `docs/runbooks/alerts.md` "Outbound click export: first-time setup" and "Outbound click export failed or stale" |
+| `POSTHOG_OUTBOUND_CLICKS_API_KEY` (personal `phx_` key, scope "query read") | ❌ **never on a Worker** | ❌ **never on a Worker** | ✅ (CI-only, production project only) | AECI-940. Read by `.github/workflows/outbound-clicks-export.yml` only, to run HogQL queries against the production PostHog project (354071, `POSTHOG_PROJECT_ID_PROD`). **Scope "query read" and nothing else, limited to the production project.** ADR 0024 keeps every PostHog key out of the Workers, which is why a runner asks PostHog and the Worker only receives totals. Not in `RECOMMENDED_SECRETS`: no deploy reads it, and the export names it in its own error when it is empty. Distinct from `POSTHOG_CLI_API_KEY`, which can write. Rotate in PostHog, then replace the GH secret. No Worker push |
 | `TURNSTILE_SECRET_KEY` (Turnstile siteverify) | ✅ on **API Worker only** (CI-pushed), **required** | ✅ on **API Worker only** (CI-pushed), **required** | ✅ **suffixed per tier**: `TURNSTILE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1457 / ADR 0049, **ruling 2026-10-29**. The secret of that tier's Invisible Turnstile widget, read by `lib/turnstile.ts` to verify the browser's token. **Required on every tier**: `deploy.yml`, `promote-to-demo.yml` and `promote-to-prod.yml` list it in `REQUIRED_SECRETS`, so a missing GH secret fails the deploy before anything ships. Each pushes it to the API Worker as `TURNSTILE_SECRET_KEY` and fails the step if it is empty. Staging and production re-assert it on the live Worker through `REQUIRED_WORKER_SECRETS`; demo has no postflight check. The pins are `apps/api/src/turnstile-secrets-ci.spec.ts`. **The on/off switch is the web Worker's public `TURNSTILE_SITE_KEY`**, a committed var required on staging, demo and production (`apps/web/src/turnstile-site-key.spec.ts`). EU, EEA, UK and Swiss visitors skip the check until the AECI-1458 ruling (AECI-1581). A secret with no site key stays dark but counts every in-app view as `verdict:absent`. Never set it by hand on a deployed Worker: the next deploy overwrites it. **Never on the web Worker.** Runbook: "Turnstile per tier" below. A wrong secret reads as about 100% `unknown` and fires `pageviews-turnstile-unknown` |
 | `TOOL_TOKEN` (agent Worker) | ❌ no staging tier | ✅ on **agent Worker only**, set BY HAND | ❌ — no GH secret, nothing in CI pushes it | AECI-1030 / ADR 0034. Shared-secret bearer fallback for `apps/agent`'s in-Worker gate (`src/access.ts`, the byte-for-byte copy of `apps/datatool`'s). The gate **fails closed**: with neither this token nor a verifiable Cloudflare Access assertion, every route 403s, the agent mounts and the test chat page included. Set per tier with `wrangler secret put TOOL_TOKEN -c dist/aeci_agent/wrangler.json` after the matching build — the emitted config is what names the Worker, so build `production` first to target `aeci-agent-production`. A browser on the Access allowlist needs no token; a `curl` needs **both** this token and the `aeci-gh-actions` service-token headers, because Access gates the edge and this gates the Worker. |
 | `TYPESAFE_API_KEY` (agent Worker) — **removed** | ❌ | ❌ | ❌ | AECI-2487 removed the Jev relevance filter it served, and the key with it. It was never set on any tier, and no request was ever sent to TypeSafe. Do not set it. |
@@ -2029,12 +2037,13 @@ too ("Browser report check per tier" above). Flip both in the same change.
 | **Local** | `"true"`, the top-level `vars` block |
 | **Staging** | `"true"`, `env.staging.vars` |
 | **Demo** | `"true"`, `env.demo.vars` |
-| **Production** | `"false"`, `env.production.vars` |
+| **Production** | `"true"`, `env.production.vars` |
 
-**Production stays `"false"` until Privacy Policy 1.1 is in force.** The 1.1 sentence that describes
-the report (AECI-1712) is a promise only from its effective date. AECI-1715 flips the var in the same
-PR that changes the pin. `apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a
-flip without that PR fails CI.
+**Production turned on only after Privacy Policy 1.2 was in force.** The sentence that describes
+the report (AECI-1712) is a promise only from its effective date, 2026-12-16. AECI-1715
+flipped the var in the same PR that changed the pin, deployed at `fcaab679` on 2026-12-17, 05:56 UTC.
+`apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a flip without a matching
+spec change fails CI.
 
 The flag is per tier, not per visitor. A visitor with DNT or GPC, or one the gateway stamps with
 `Server-Timing: geo;desc="eu"`, sends nothing on any tier. The script is stored with the cached page,

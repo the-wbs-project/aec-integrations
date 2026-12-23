@@ -414,8 +414,8 @@ never exempt.
 Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
-`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
+`notification_sends` · `outbound_click_daily` · `outbound_click_pulls` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `search_console_window_pulls` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
 `taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
@@ -788,3 +788,134 @@ live test reads `expires_at`, `cancelled_at` and `claimed_at` only.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 and `CODE_REVIEW_EXEMPTIONS.md` EX-002 name the
 writer. `claim_offers` is not on the consolidated list above, because the table audits.
+
+## Amendment 2026-12-15: the classification-day ledger (AECI-940)
+
+Nothing above is reversed, and no new class is added. `page_view_classification_days`
+(`DATABASE_SCHEMA.md` §9.7a) is derived bookkeeping and passes the three-part test the way
+`page_view_product_daily_builds` does.
+
+**The table.** One row per UTC day and classifier version that has `page_view_classifications`
+rows, holding the latest `evaluated_at` among them. The traffic classification writer
+(`apps/api/src/lib/traffic-classification-writer.ts`) upserts it in the same `db.batch` as each
+chunk of classification rows. A one-time ops backfill fills older days.
+
+**Why it is exempt.** (a) Every row is computed from `page_view_classifications`, already in D1, and
+the writer re-derives it from the stored rows, never from its own clock. (b) No public surface reads
+it. `latestVersionPerDay` reads it for the admin overview and the digests, and the operator
+Performance tab will read it through the same function. (c) It is reproducible: deleting every row puts each day back on the reader's scan fallback, and
+the backfill rebuilds it.
+
+**The scheduled `DELETE` is not exempt.** The 03:00 prune deletes a ledger row in the same batch as
+the last classification row of its day and version. It rides that run's one `retention.pruned` row,
+as its own entry in `metadata.tables`.
+
+**What would end the exemption.** A public surface reading it, or an operator action editing a row.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer, and the consolidated list in the 2026-10-29 amendment carries it.
+
+## Amendment 2026-12-15: the search-console per-URL tables (AECI-936)
+
+Nothing above is reversed, and no new class is added. Four tables join the consolidated list:
+`search_console_daily`, `search_console_url_status`, `search_console_query_windows` and
+`search_console_pulls` (`DATABASE_SCHEMA.md` §9.20 to §9.23, migration `0161`).
+
+**The tables.** What Google Search Console and Bing Webmaster Tools report per URL: daily
+impressions, clicks, CTR and position; the latest index state; the per-window query aggregate; and a
+ledger of which days were pulled. No production code writes them yet. The Google per-page pull
+(AECI-936b) and the Bing lane (AECI-938) are the planned writers.
+
+**Why they are exempt.** The three data tables pass the four legs of the 2026-11-24 route, an
+operator-only reading of an external system. (1) They are not domain state. (2) Only the operator
+reads them while no vendor surface does (see below). (3) The engine is the record. The entity
+columns are our only addition, and they are derived from the URL and the slug tables, so the
+resolver can rebuild them. (4) Nothing deletes from them. A URL or day the engine did not return
+writes no row. The pull ledger is run bookkeeping like `job_runs`. Its `rows = 0` records that a
+pull returned nothing, which is a fact about our run, not a value written for the engine.
+
+**What would end the exemption.** Leg (2) reads "only an admin screen or an operator email". The
+vendor Performance page (AECI-2499, the handoff) would read these tables. That is not public, but it
+is not operator-only either, so the handoff re-runs this test before it ships. An operator edit
+through the app, or a delete path, also fails a leg and audits in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md`
+EX-002 names the writer when AECI-936b builds one. The consolidated list in the 2026-10-29
+amendment carries them.
+
+**As built (AECI-936 PR 2).** The Google writer is `apps/api/src/lib/search-console-pages.ts`. It
+writes `search_console_daily`, `search_console_query_windows`, `search_console_pulls` and
+`search_console_window_pulls`. EX-002 lists it. Two things changed in review, recorded below.
+
+**A fifth table, the window ledger.** `search_console_window_pulls` (`DATABASE_SCHEMA.md` §9.24,
+migration `0162`) is to `search_console_query_windows` what `search_console_pulls` is to
+`search_console_daily`: one row per window whose pull completed. It is run bookkeeping like
+`search_console_pulls` and joins the consolidated list on the same reasoning.
+
+**A re-pull replaces, so leg (4) is narrowed.** Leg (4) above said nothing deletes from these
+tables. The writer now deletes a day's or a window's rows, and its ledger row, in the first batch of
+the pull that writes them again. Without it, a URL Google stopped reporting for a day would keep its
+old row, and a day re-pulled after Google moved impressions between two forms of a URL would count
+them twice. This is the `page_view_product_daily` rebuild's delete, not a retention delete, so it
+writes no `retention.pruned` row. Two differences from that rebuild, and why they do not end the
+exemption. (a) The delete and the re-insert can span batches. A crash between them leaves the day
+with no ledger row, which every reader treats as unavailable, and the next run pulls it again. (b) The
+source is the engine, not D1. The writer only re-pulls a day or window inside Google's history
+(`SCP_GOOGLE_HISTORY_DAYS`), so whatever a crash removes, the engine still holds and the next run
+restores. No path deletes a row that cannot be pulled back. A delete outside a re-pull, or a re-pull
+of a day past Google's history, would fail leg (4) and must audit.
+
+**Chris's ruling, 2026-12-16: delete-and-replace is accepted, on two conditions.** He accepted the
+narrowed leg (4) above. The conditions are what make it acceptable. AECI-936 built both.
+
+1. **A strong ability to fix and re-run.** `ops:search-console-repull` re-pulls a day range, one
+   or more query windows, or everything since the floor. It sends one message, and the consumer
+   runs it through the cron's own code as `phase: 'repull'`. So a re-run has the same replace
+   semantics, ledger order, budgets and Queue chain as the Sunday run. It writes
+   `source = 'repull'`. `GET /api/admin/seo/search-console-pulls` lists every day and window since
+   the floor with its ledger state, and each hole with the command that pulls it. A hole a crash
+   left between the delete and the ledger row is visible there and fixed with one command. The
+   operator steps are `docs/runbooks/alerts.md` "Re-pull Search Console days or windows". The
+   script is the repo's existing re-run pattern (`ops:backfill-traffic-classifications`). An admin
+   button waits on `ADMIN_PANEL_SPEC.md` §13 D8, because starting a job is a state-changing write.
+2. **A failure is a major problem, never silent.** Any run short of clean records `job_runs`
+   `failed`, so the `cron-job-failed-alert` email goes out the same day. Its reason names the days
+   and windows not written and the re-pull command. Three `error` data-quality checks, the highest
+   severity for data jobs, page through the `data-quality-error` alert: `search_console_pull_missed`,
+   `search_console_stale` and `search_console_gaps`. One more guard narrows the delete: an empty
+   answer for a final day or window that holds rows keeps the old rows and reports `emptied`.
+
+The ruling changes no leg of the exemption. A re-pull deletes only what the engine still holds, as
+above. The re-run script and the gap read write nothing of their own.
+
+## Amendment 2026-12-16: the outbound click totals (AECI-940)
+
+Nothing above is reversed, and no new class is added. Two tables join the consolidated list:
+`outbound_click_daily` and its day ledger `outbound_click_pulls` (`DATABASE_SCHEMA.md` §9.25 and §9.26,
+migration `0163`).
+
+**The tables.** Daily totals of the consented PostHog event `external_link_clicked`, by source page,
+link owner, link origin and link purpose, and a ledger of which UTC days are stored. A GitHub Actions
+job asks PostHog and posts a day to `POST /api/internal/outbound-clicks/day` (`API_CONTRACTS.md`
+§6.12b). The writer is `apps/api/src/lib/outbound-clicks.ts`.
+
+**Why they are exempt.** They pass the four legs of the 2026-11-24 route, an operator-only reading of
+an external system. (1) They are not domain state. (2) Only the admin Insights tab reads them. (3)
+PostHog is the record. The export can rebuild any day, and the entity columns are derived from ids
+the event carries. (4) A post replaces its own day, as the search-console pulls do. The ledger is run
+bookkeeping like `job_runs`: its `rows = 0` is a fact about our run.
+
+**The prune.** Rows older than 730 days go in the first batch of each ingest write, ledger first. It
+is a retention delete, and the 2026-08-12 rule says a scheduled delete is never exempt. This one is
+not a cron, and it writes no `retention.pruned` row. That is a deliberate default, not a ruling. The
+rows are a copy of an external reading, the day replace already deletes in the same place, and a
+total must not outlive the events it counts. If Chris wants the prune on the 03:00 retention job, it
+moves there with its row.
+
+**What would end the exemption.** Leg (2). The vendor Performance page (AECI-2499, the handoff) would
+read these tables. That is not public, but it is not operator-only either, so the handoff re-runs this
+test before it ships. An operator edit through the app, or a delete outside a re-post and the prune,
+fails a leg and audits in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer. The consolidated list in the 2026-10-29 amendment carries them.

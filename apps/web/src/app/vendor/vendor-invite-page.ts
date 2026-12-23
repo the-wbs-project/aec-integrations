@@ -1,15 +1,34 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, afterNextRender, inject, signal } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import type { AcceptSeatInviteResponse, SeatInvitePreview } from '@aeci/shared';
 
 import { MetaService } from '../core/meta.service';
+import { RouteFocus, focusIsLost } from '../core/route-focus';
 import { canonicalUrl } from '../core/canonical';
 import { AecButton } from '../shared/button/button';
 import { AecCard } from '../shared/card/card';
 import { readVendorApiError } from './vendor-api-error';
+
+type InviteState =
+  | 'loading'
+  | 'ready'
+  | 'blocked'
+  | 'conflict'
+  | 'suspended'
+  | 'loginUnverified'
+  | 'error';
 
 /**
  * `/vendor/invite/:token` — where a seat invite is redeemed (AECI-664 /
@@ -48,10 +67,17 @@ import { readVendorApiError } from './vendor-api-error';
     <!-- AECI-1809: a focused flow. One white card on a 36rem column, the h1 at its
          global size, the shared button. -->
     <div class="mx-auto w-full max-w-xl px-6 py-16">
-      <section aecCard class="p-6">
+      <section #card aecCard class="p-6">
         @switch (state()) {
           @case ('loading') {
-            <p class="text-t-14 text-(--text-secondary)" i18n="@@vendor.invite.loading">
+            <!-- AECI-2009: an h1 while the invite loads, so focus after a navigation lands
+                 on a heading, not on <main> (core/route-focus.ts). -->
+            <h1 i18n="@@vendor.invite.loading.title">Your invite</h1>
+            <p
+              class="mt-3 text-t-14 text-(--text-secondary)"
+              role="status"
+              i18n="@@vendor.invite.loading"
+            >
               Checking your invite…
             </p>
           }
@@ -140,13 +166,37 @@ export class VendorInvitePage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly meta = inject(MetaService);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private readonly routeFocus = inject(RouteFocus);
+  private readonly card = viewChild.required<ElementRef<HTMLElement>>('card');
 
   private readonly token = this.route.snapshot.paramMap.get('token');
 
   protected readonly preview = signal<SeatInvitePreview | null>(null);
-  protected readonly state = signal<
-    'loading' | 'ready' | 'blocked' | 'conflict' | 'suspended' | 'loginUnverified' | 'error'
-  >('loading');
+  protected readonly state = signal<InviteState>('loading');
+
+  /**
+   * Change what the card shows without dropping the reader's focus (AECI-2009). Each
+   * state renders its own `h1`, so a switch unmounts the element that held focus: the
+   * loading `h1`, which `RouteFocus` focused after a client navigation, or the Accept
+   * button. When focus was in the card and is lost after the render, it moves to the
+   * new `h1`, so a screen reader announces the result. Focus that was elsewhere (a
+   * fresh page load leaves it on the body) is left alone.
+   */
+  private setState(next: InviteState): void {
+    const held = this.card().nativeElement.contains(this.document.activeElement);
+    this.state.set(next);
+    if (!held) return;
+    afterNextRender(
+      {
+        read: () => {
+          if (focusIsLost(this.document)) this.routeFocus.focusPage();
+        },
+      },
+      { injector: this.injector },
+    );
+  }
 
   /** The support inbox (not translated). One value for the label and the `mailto:`. */
   protected readonly supportEmail = 'support@aecintegrations.com';
@@ -187,7 +237,7 @@ export class VendorInvitePage {
 
   private async load(): Promise<void> {
     if (!this.token) {
-      this.state.set('error');
+      this.setState('error');
       return;
     }
     try {
@@ -195,9 +245,9 @@ export class VendorInvitePage {
         this.http.get<SeatInvitePreview>(`/api/seat-invites/${encodeURIComponent(this.token)}`),
       );
       this.preview.set(body);
-      this.state.set(body.redeemable ? 'ready' : 'blocked');
+      this.setState(body.redeemable ? 'ready' : 'blocked');
     } catch {
-      this.state.set('error');
+      this.setState('error');
     }
   }
 
@@ -223,26 +273,26 @@ export class VendorInvitePage {
       // generic error, so it gets its own state and never re-reads.
       const info = readVendorApiError(err);
       if (info?.status === 409 && info.code === 'GRANT_CONFLICT') {
-        this.state.set('conflict');
+        this.setState('conflict');
         return;
       }
       // AECI-1623: the invite is fine and survives a lift, and a new one would be refused
       // the same way, so this gets its own state too. It does not re-read either.
       if (info?.status === 409 && info.code === 'VENDOR_SUSPENDED') {
-        this.state.set('suspended');
+        this.setState('suspended');
         return;
       }
       // AECI-2405: the account has a sign-in method we could not confirm. The invite is
       // fine and still pending, and a re-read would say "redeemable", so this gets its
       // own state. The fix is ours (the runbook), so the copy sends them to support.
       if (info?.status === 403 && info.code === 'ACCOUNT_LOGIN_UNVERIFIED') {
-        this.state.set('loginUnverified');
+        this.setState('loginUnverified');
         return;
       }
       // Re-read rather than guessing: the server knows WHICH refusal this was,
       // and the reason drives the copy.
       await this.load();
-      if (this.state() === 'ready') this.state.set('error');
+      if (this.state() === 'ready') this.setState('error');
     } finally {
       this.busy.set(false);
     }
