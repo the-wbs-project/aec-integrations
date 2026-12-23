@@ -349,7 +349,9 @@ export async function rowsOnPairKeys(
   const byKey = new Map<string, PairKeyRow[]>();
   if (keys.length === 0) return byKey;
   const keyJson = JSON.stringify([...new Set(keys.map(pairKeyString))].map((k) => k.split('|')));
-  const inKeys = (expr: SQL) => sql`${expr} IN (SELECT value FROM ${jsonEach(keyJson)})`;
+  // `jsonEach` yields text. Each element is a JSON array, so it is read back as `jsonb`
+  // to compare with the `jsonb` key built from the row.
+  const inKeys = (expr: SQL) => sql`${expr} IN (SELECT value::jsonb FROM ${jsonEach(keyJson)})`;
   // The connector narrows each read through its index first; the key match runs on the
   // few rows each connector delivers, never on the whole table.
   const connectorIds = [...new Set(keys.map((k) => k.connectorProductId))];
@@ -816,7 +818,7 @@ export async function vetoWireRows(
       .where(
         and(
           isNull(syncServicePairVetoes.endedAt),
-          sql`${jsonArray(syncServicePairVetoes.connectorProductId, syncServicePairVetoes.productAId, syncServicePairVetoes.productBId)} IN (SELECT value FROM ${jsonEach(keyJson)})`,
+          sql`${jsonArray(syncServicePairVetoes.connectorProductId, syncServicePairVetoes.productAId, syncServicePairVetoes.productBId)} IN (SELECT value::jsonb FROM ${jsonEach(keyJson)})`,
         ),
       ),
   ]);
