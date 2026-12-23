@@ -43,6 +43,12 @@ export interface StackMenuSection {
 }
 
 /**
+ * Where focus lands in a menu. `current` is the checked choice, or the link when nothing
+ * is checked: choosing either changes nothing, so a second Enter is harmless (AECI-2681).
+ */
+export type StackMenuFocus = 'first' | 'last' | 'current';
+
+/**
  * `aec-stack-save-menu`: the list inside the product hero's My stack menus (AECI-2565,
  * `MY_STACK_SPEC.md` §6, `DESIGN.md` "My stack split button").
  *
@@ -51,10 +57,13 @@ export interface StackMenuSection {
  * keys are the WAI-ARIA menu button pattern's: Up and Down move and wrap, Home and End
  * jump, Enter and Space choose. Escape and Tab belong to the host
  * (`aec-stack-save-button`), which also hears Escape when focus is not in the menu.
- * Every item is `tabindex="-1"`, and so is the menu itself, which only hears the keys. A menu opened by a press or a key moves focus to its
- * first or last item once it has drawn ({@link initialFocus}), and the host moves focus
- * into a menu already open with {@link focusFirst} or {@link focusLast}. A menu opened
- * by hover takes no focus.
+ * Every item is `tabindex="-1"`, and so is the menu itself, which only hears the keys.
+ * A menu opened by a press or a key moves focus to one item once it has drawn
+ * ({@link initialFocus}), and the host moves focus into a menu already open with
+ * {@link focusOn}. A menu opened by hover takes no focus.
+ *
+ * The host's overlay cuts the menu to the room on screen (AECI-2681). The host element
+ * and the menu shrink with it (`min-h-0`), and the menu scrolls. Its items never shrink.
  *
  * Hand-built on purpose. `@angular/cdk/menu` and `@angular/aria/menu` share a module
  * with the header's eager combobox and would pin it into the initial bundle (ADR 0010,
@@ -67,25 +76,25 @@ export interface StackMenuSection {
   selector: 'aec-stack-save-menu',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecIcon, RouterLink],
-  host: { class: 'ph-no-capture block' },
+  host: { class: 'ph-no-capture flex min-h-0 flex-col' },
   template: `
     <div
       role="menu"
       tabindex="-1"
       [id]="menuId()"
       [attr.aria-labelledby]="labelledBy()"
-      class="aec-popover flex max-h-[min(26rem,70vh)] w-max max-w-[min(20rem,calc(100vw-2rem))] min-w-[14rem] flex-col overflow-y-auto p-2 text-start whitespace-normal"
+      class="aec-popover flex max-h-[min(26rem,70vh)] min-h-0 w-max max-w-[min(20rem,calc(100vw-2rem))] min-w-[14rem] flex-col overflow-y-auto p-2 text-start whitespace-normal"
       (keydown)="onKeydown($event)"
       [attr.data-testid]="testId()"
     >
       @for (section of sections(); track section.id; let first = $first) {
         @if (!first) {
-          <div role="separator" class="my-1 border-t border-(--border-default)"></div>
+          <div role="separator" class="my-1 shrink-0 border-t border-(--border-default)"></div>
         }
         <div
           [attr.role]="section.heading ? 'group' : 'none'"
           [attr.aria-label]="section.heading ?? null"
-          class="flex flex-col gap-0.5"
+          class="flex shrink-0 flex-col gap-0.5"
         >
           @if (section.heading) {
             <p
@@ -114,7 +123,7 @@ export interface StackMenuSection {
                       <aec-icon name="check" decorative [size]="4" />
                     }
                   </span>
-                  <span class="min-w-0 break-words">{{ item.label }}</span>
+                  <span [class]="labelClass">{{ item.label }}</span>
                 </button>
               }
               @case ('link') {
@@ -126,7 +135,7 @@ export interface StackMenuSection {
                   [class]="itemClass"
                   (click)="picked.emit(item.id)"
                   [attr.data-testid]="testId() + '-' + item.id"
-                  >{{ item.label }}</a
+                  ><span [class]="labelClass">{{ item.label }}</span></a
                 >
               }
               @default {
@@ -139,7 +148,7 @@ export interface StackMenuSection {
                   (click)="picked.emit(item.id)"
                   [attr.data-testid]="testId() + '-' + item.id"
                 >
-                  {{ item.label }}
+                  <span [class]="labelClass">{{ item.label }}</span>
                 </button>
               }
             }
@@ -156,10 +165,10 @@ export class StackSaveMenu {
   readonly sections = input.required<readonly StackMenuSection[]>();
   readonly testId = input('stack-save-menu');
   /**
-   * Where focus goes once the menu has drawn: its first or last item (opened by a press
-   * or a key), or nowhere (opened by hover, which must not move focus).
+   * Where focus goes once the menu has drawn (opened by a press or a key), or nowhere
+   * (opened by hover, which must not move focus).
    */
-  readonly initialFocus = input<'first' | 'last' | null>(null);
+  readonly initialFocus = input<StackMenuFocus | null>(null);
   /** The chosen item's id, inside its click. */
   readonly picked = output<string>();
 
@@ -168,17 +177,26 @@ export class StackSaveMenu {
   constructor() {
     afterNextRender(() => {
       const focus = this.initialFocus();
-      if (focus === 'first') this.focusFirst();
-      else if (focus === 'last') this.focusLast();
+      if (focus !== null) this.focusOn(focus);
     });
   }
 
-  focusFirst(): void {
-    this.focusAt(0);
+  focusOn(where: StackMenuFocus): void {
+    if (where === 'first') this.focusAt(0);
+    else if (where === 'last') this.focusAt(this.entries().length - 1);
+    else this.focusAt(this.currentIndex());
   }
 
-  focusLast(): void {
-    this.focusAt(this.entries().length - 1);
+  /** The checked choice, else the link, else the first item. */
+  private currentIndex(): number {
+    const items = this.sections().flatMap((s) => s.items);
+    const checked = items.findIndex((i) => i.kind === 'radio' && i.checked);
+    return checked >= 0
+      ? checked
+      : Math.max(
+          0,
+          items.findIndex((i) => i.kind === 'link'),
+        );
   }
 
   /** True when focus is on one of this menu's items. */
@@ -221,6 +239,9 @@ export class StackSaveMenu {
   private focusAt(index: number): void {
     this.entries()[index]?.nativeElement.focus();
   }
+
+  /** An item's text. A long name with no spaces breaks instead of being cut (AECI-2681). */
+  protected readonly labelClass = 'min-w-0 wrap-anywhere';
 
   /**
    * A menu item: the row actions menu's recipe (`RowActionsMenu`), on the white menu

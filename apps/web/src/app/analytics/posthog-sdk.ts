@@ -14,10 +14,14 @@ import 'posthog-js/dist/web-vitals-with-attribution';
 import type { CaptureResult } from 'posthog-js';
 
 import { dropInjectedScriptExceptions, dropMaskedScriptError } from './posthog-exception-filter';
-import { scrubPrivatePageCapture } from './posthog-heatmap-scrubber';
+import { scrubPrivatePageCapture, watchPrivatePointer } from './posthog-heatmap-scrubber';
 import { scrubStackEvent } from './posthog-stack-scrubber';
 import { sanitizePostHogEvent } from './posthog-url-sanitizer';
 import { sanitizeWebVitalsEvent } from './posthog-web-vitals-sanitizer';
+
+// AECI-2681: a heatmap point names no target, so this notes which positions were taken on
+// a My stack control. In memory only. `beforeSend` drops those points.
+if (typeof window !== 'undefined') watchPrivatePointer(window);
 
 export default posthog;
 
@@ -31,7 +35,8 @@ export default posthog;
  *
  * Heatmaps and dead clicks are not pinned off in the client: the project setting
  * decides, and `scrubPrivatePageCapture` keeps them off the two pages where a My
- * stack control could pair a reader with a product (`posthog-heatmap-scrubber.ts`).
+ * stack control could pair a reader with a product (`posthog-heatmap-scrubber.ts`). On
+ * every other page it drops the points taken on a My stack control (AECI-2681).
  */
 export function beforeSend(event: CaptureResult | null): CaptureResult | null {
   return scrubPrivatePageCapture(

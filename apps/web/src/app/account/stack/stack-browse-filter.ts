@@ -92,6 +92,10 @@ const NAMED_GROUPS = 3;
  * two are ticked. A ticked group that is deleted, or loses its last listed product,
  * drops out of the scope by itself: it is no longer one of {@link scopeOptions}.
  *
+ * A ticked group always means the filter is on (AECI-2681). Ticking one turns the
+ * filter on. Turning it off, from any control, unticks every group and drops "all" and
+ * the sort. So no group control ever looks chosen while it does nothing.
+ *
  * ── CACHE NEUTRAL ─────────────────────────────────────────────────────────
  * Browser only. During SSR the store never loads, so {@link available} is false, the
  * list reads `GET /api/products`, and the cached HTML is the same for every reader
@@ -254,10 +258,15 @@ export class StackBrowseFilter {
    * `MyStackStore`. The filtered list, its total and the sidebar counts were read for the
    * old list, so a change must read them again, on this page or on a Back to it.
    */
-  private readonly revision = linkedSignal<string, number>({
+  private readonly scopeRevision = linkedSignal<string, number>({
     source: this.scopeKey,
     computation: (_key, previous) => (previous === undefined ? 0 : previous.value + 1),
   });
+
+  /** Reads repeated after the browser repaired the session (AECI-2681). */
+  private readonly sessionRetries = signal(0);
+  /** Goes up when the list and the counts must be read again. Never goes down. */
+  private readonly revision = computed(() => this.scopeRevision() + this.sessionRetries());
 
   /** The stack endpoints while the filter is on, else `null` (the public API). */
   readonly request = computed<StackBrowseRequest | null>(() => {
@@ -311,13 +320,21 @@ export class StackBrowseFilter {
   setEnabled(enabled: boolean): void {
     if (this.wanted() === enabled) return;
     this.wanted.set(enabled);
-    // The sort belongs to the filter: off, the page's sort is the URL's again, and on
-    // again it starts from the URL's too.
-    if (!enabled) this.wantedSort.set(false);
+    // The groups, "any" or "all" and the sort belong to the filter. Off, none is left
+    // looking chosen with no effect (AECI-2681), and on again starts from the whole
+    // stack and the URL's sort.
+    if (!enabled) {
+      this.wantedGroups.set([]);
+      this.wantedMatch.set('any');
+      this.wantedSort.set(false);
+    }
     this.track();
   }
 
-  /** Tick or untick one group (AECI-2564). */
+  /**
+   * Tick or untick one group (AECI-2564). Ticking one turns the filter on (AECI-2681).
+   * Unticking the last one leaves it on, matching the whole stack.
+   */
   setGroupTicked(groupId: string, ticked: boolean): void {
     const now = this.groupIds();
     if (now.includes(groupId) === ticked) return;
@@ -326,10 +343,11 @@ export class StackBrowseFilter {
     // elsewhere can leave one ticked without passing here, so the way back up resets too.
     if (now.length >= 2 !== next.length >= 2) this.wantedMatch.set('any');
     this.wantedGroups.set(next);
+    if (ticked) this.wanted.set(true);
     this.track();
   }
 
-  /** "Any" or "all" of the ticked groups. Only with two or more ticked. */
+  /** "Any" or "all" of the ticked groups. Only with two or more ticked, so the filter is on. */
   setMatch(match: StackGroupMatch): void {
     if (this.groupIds().length < 2) return;
     this.wantedMatch.set(match);
@@ -341,19 +359,53 @@ export class StackBrowseFilter {
     this.wantedSort.set(on);
   }
 
+  /** True while a `401` on the filtered list is being looked into (AECI-2681). */
+  readonly checkingSession = signal(false);
+
   /**
-   * The filtered list or its counts answered `404`: a ticked group is gone (deleted in
-   * another tab), or the tier's switch went off. Read the list again, once per failure,
-   * so the gone group drops out of the scope and the list reads again without it, or
-   * the feature hides (AECI-2564).
+   * True when the filter is on and the reader's session is over. The browse pages then
+   * show `aec-stack-session-ended` in place of "Couldn't load products" (AECI-2681).
    */
-  recoverFromMissing(error: unknown): void {
-    if (!this.active() || !(error instanceof HttpErrorResponse) || error.status !== 404) return;
+  readonly sessionEnded = computed(() => this.active() && this.store.sessionEnded());
+
+  /**
+   * The filtered list failed. Acts once per failure, and only for two answers:
+   *
+   *  - `404`: a ticked group is gone (deleted in another tab), or the tier's switch went
+   *    off. Read the reader's list again, so the gone group drops out of the scope and
+   *    the list reads again without it, or the feature hides (AECI-2564).
+   *  - `401`: the store's session rule (`MyStackStore.withSession`). A session the
+   *    browser can repair reads the list once more. Otherwise {@link sessionEnded}.
+   */
+  recoverFromError(error: unknown): void {
+    if (!this.active() || !(error instanceof HttpErrorResponse)) return;
+    if (error.status !== 404 && error.status !== 401) return;
     if (this.recovered.has(error)) return;
     this.recovered.add(error);
-    void this.store.load(true);
+    if (error.status === 404) void this.store.load(true);
+    else void this.recoverSession();
   }
   private readonly recovered = new WeakSet<object>();
+
+  /** The list answered: a later `401` may try the session repair again. */
+  listAnswered(): void {
+    this.sessionRetried = false;
+  }
+  /** True from a repaired session's one retry until a list answers. Stops a `401` loop. */
+  private sessionRetried = false;
+
+  private async recoverSession(): Promise<void> {
+    this.checkingSession.set(true);
+    try {
+      // Reading the reader's own list runs the session rule, and never throws.
+      await this.store.load(true);
+      if (this.store.sessionEnded() || this.sessionRetried) return;
+      this.sessionRetried = true;
+      this.sessionRetries.update((n) => n + 1);
+    } finally {
+      this.checkingSession.set(false);
+    }
+  }
 
   /**
    * The matches for these page products, scoped to the chosen group, or `null` while

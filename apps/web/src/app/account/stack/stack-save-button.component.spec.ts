@@ -314,7 +314,8 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     // No groups: Remove and View only, no "Group" set.
     expect(menuItems()).toEqual(['Remove from my stack', 'View my stack']);
     expect(menu()?.querySelector('[role="menuitemradio"]')).toBeNull();
-    expect(document.activeElement).toBe(menuItem('Remove from my stack'));
+    // AECI-2681: not on "Remove", so a second Enter changes nothing.
+    expect(document.activeElement).toBe(menuItem('View my stack'));
     // AECI-2550: the overlay is outside the host, so the menu carries the class itself.
     expect(menu()?.closest('.ph-no-capture')).not.toBeNull();
     expect(menuItem('View my stack')?.getAttribute('href')).toBe('/account/stack');
@@ -369,7 +370,7 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     expect(statusText(el)).toBe('Moved to Ungrouped.');
   });
 
-  it('a product in two groups ticks neither, says so, and choosing one leaves it there only', async () => {
+  it('a product in a group and in no group ticks neither, says so, and choosing one leaves it there only', async () => {
     const { fixture, el, api } = setup({
       getStack: async () =>
         stack(
@@ -386,7 +387,11 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
 
-    expect(menu()?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('In 2 groups');
+    expect(menu()?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      'In 1 group and Ungrouped',
+    );
+    // Nothing is ticked, so focus is on the item that changes nothing (AECI-2681).
+    expect(document.activeElement).toBe(menuItem('View my stack'));
     expect(menu()?.querySelector('[aria-checked="true"]')).toBeNull();
 
     menuItem('Field tools')!.click();
@@ -398,6 +403,44 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     expect(statusText(el)).toBe('Moved to Field tools.');
   });
 
+  // AECI-2681, D12: "Ungrouped" is not a group, so it is never counted as one.
+  it.each([
+    [[GROUP.id, GROUP_2.id], 'In 2 groups'],
+    [[GROUP.id, GROUP_2.id, null], 'In 2 groups and Ungrouped'],
+    [[GROUP.id, null], 'In 1 group and Ungrouped'],
+    [[GROUP.id], 'Group'],
+    [[null], 'Group'],
+  ])('names the places %j "%s"', async (places, heading) => {
+    const { fixture, el } = setup({
+      getStack: async () =>
+        stack(
+          places.map((groupId, n) => ({ productId: PRODUCT_ID, groupId, id: `i${n}` })),
+          [GROUP, GROUP_2],
+        ),
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    expect(menu()?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(heading);
+  });
+
+  // AECI-2681, D9: a second Enter moved the product to the first group, with no Undo.
+  it('opens on the ticked group, and choosing it again changes nothing', async () => {
+    const { fixture, el, api } = setup({
+      getStack: async () =>
+        stack([{ productId: PRODUCT_ID, groupId: GROUP_2.id, id: 'a' }], [GROUP, GROUP_2]),
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    expect(document.activeElement).toBe(menuItem('Preconstruction'));
+    (document.activeElement as HTMLElement).click();
+    await hydrate(fixture);
+    expect(menu()).toBeNull();
+    expect(api.moveStackItem).not.toHaveBeenCalled();
+    expect(api.removeStackItem).not.toHaveBeenCalled();
+  });
+
   it('menu keys: Down and Up wrap, Home and End jump, Escape returns focus, Tab closes', async () => {
     const { fixture, el } = setup({
       getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }], [GROUP]),
@@ -406,9 +449,11 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     const button = q(el, 'stack-save-button')!;
     button.focus();
 
-    // The down arrow on the closed button opens it on the first item.
+    // The down arrow on the closed button opens it on the ticked place (AECI-2681).
     key(button, 'ArrowDown');
     await hydrate(fixture);
+    expect(document.activeElement).toBe(menuItem('Ungrouped'));
+    key(document.activeElement!, 'Home');
     expect(document.activeElement).toBe(menuItem('Field tools'));
     const at = () => (document.activeElement?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
@@ -450,7 +495,7 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508, AECI-2565)', () => {
     await hydrate(fixture);
     const button = q(el, 'stack-save-button')!;
     button.focus();
-    // Enter opens on the first item, and the up arrow lands before the menu has drawn.
+    // Enter opens the menu, and the up arrow lands before the menu has drawn.
     button.click();
     key(button, 'ArrowUp');
     await hydrate(fixture);

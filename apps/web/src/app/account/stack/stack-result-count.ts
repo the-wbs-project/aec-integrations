@@ -29,11 +29,16 @@ export interface StackCountSource {
  *
  * It also watches the list for a `404` while the filter is on (AECI-2564): a ticked
  * group deleted in another tab, or the switch gone off. The filter re-reads the
- * reader's list, the gone group drops out, and the list reads again without it.
+ * reader's list, the gone group drops out, and the list reads again without it. A `401`
+ * goes through the session rule there too (AECI-2681).
  */
 export function createStackResultCount(source: StackCountSource): Signal<number | null> {
   const filter = inject(StackBrowseFilter);
-  effect(() => filter.recoverFromMissing(source.error()));
+  effect(() => {
+    const error = source.error();
+    if (error != null) filter.recoverFromError(error);
+    else if (!source.reloading() && source.total() !== null) filter.listAnswered();
+  });
   const count = linkedSignal<
     { active: boolean; reloading: boolean; failed: boolean; total: number | null },
     number | null

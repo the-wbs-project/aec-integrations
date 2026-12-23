@@ -49,6 +49,31 @@ function sdkEvent(name: string, path: string, extra: Record<string, unknown> = {
   } as unknown as CaptureResult;
 }
 
+// AECI-2681, D7: "View my stack" opens the stack page from the product just saved.
+describe('scrubStackEvent on every event from the stack page', () => {
+  it.each(['$pageview', '$pageleave', '$web_vitals', '$identify'])(
+    '%s from /account/stack does not name the product page before it',
+    (name) => {
+      for (const path of ['/account/stack', '/account/stack/', '/fr-CA/account/stack']) {
+        const out = scrubStackEvent(sdkEvent(name, path));
+        expect(out, path).not.toBeNull();
+        expect(JSON.stringify(out), path).not.toContain(SLUG);
+        // The page itself, the ids and the event's own properties stay.
+        expect(out!.properties['$pathname']).toBe(path);
+        expect(out!.properties['$pageview_id']).toBe('pv1');
+      }
+    },
+  );
+
+  it('leaves the same event from any other page as it was', () => {
+    for (const path of ['/account', '/products', `/products/${SLUG}`]) {
+      const event = sdkEvent('$pageview', path);
+      const before = structuredClone(event);
+      expect(scrubStackEvent(event)).toEqual(before);
+    }
+  });
+});
+
 const PRODUCT_PAGES = [
   `/products/${SLUG}`,
   `/products/${SLUG}/`,

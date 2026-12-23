@@ -25,7 +25,10 @@ let nextScopeName = 0;
  *
  * With two or more ticked, two radios follow: "Works with any of these" (the default)
  * and "Works with all of these". They go away, and back to "any", below two. The
- * choice applies to the match count on each row as well, with the filter on or off.
+ * choice applies to the match count on each row as well.
+ *
+ * Ticking a group turns the main checkbox on, and unticking the main checkbox unticks
+ * every group (AECI-2681). So a ticked group is always in effect.
  *
  * Renders nothing until a signed-in reader's list has loaded after hydration, so the
  * server HTML never holds it. With a listed product saved it shows the filter. With

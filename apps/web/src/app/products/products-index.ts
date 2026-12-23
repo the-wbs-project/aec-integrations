@@ -8,6 +8,7 @@ import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
 import { StackBrowseLead } from '../account/stack/stack-browse-lead';
 import { StackResultCount, createStackResultCount } from '../account/stack/stack-result-count';
 import { createStackRowMatches } from '../account/stack/stack-row-matches';
+import { StackSessionEnded } from '../account/stack/stack-session-ended';
 import { createStackSort } from '../account/stack/stack-sort';
 import { StackZeroResults } from '../account/stack/stack-zero-results';
 import { listingCanonicalUrl } from '../core/canonical';
@@ -87,6 +88,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
     MailingListSignup,
     StackBrowseLead,
     StackResultCount,
+    StackSessionEnded,
     StackZeroResults,
   ],
   template: `
@@ -124,6 +126,12 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
              (mock-up 5a). A polite live region, empty in the server HTML. -->
         @if (stackOn) {
           <aec-stack-result-count [count]="stackCount()" />
+        }
+
+        <!-- AECI-2681: the session ended while the filter was on. The step every My
+             stack surface shows, with its sign-in link back to this page. -->
+        @if (idx.error() && stackFilter.sessionEnded()) {
+          <aec-stack-session-ended class="ph-no-capture" />
         }
 
         <!-- Append mode: dim only while a filter/sort RESET refetches (page 1),
@@ -166,7 +174,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
               [nextHref]="nextHref()"
               (loadMore)="idx.loadMore()"
             />
-          } @else if (idx.pending()) {
+          } @else if (idx.pending() || stackFilter.checkingSession()) {
             <p
               class="py-12 text-center text-(--text-secondary)"
               aria-busy="true"
@@ -175,9 +183,11 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
               Loading products…
             </p>
           } @else if (idx.error()) {
-            <p class="py-12 text-center text-(--text-secondary)" i18n="@@products.index.error">
-              Couldn't load products. Refresh to try again.
-            </p>
+            @if (!stackFilter.sessionEnded()) {
+              <p class="py-12 text-center text-(--text-secondary)" i18n="@@products.index.error">
+                Couldn't load products. Refresh to try again.
+              </p>
+            }
           } @else if (stackFilter.active()) {
             <!-- AECI-2509: which filter emptied the list (mock-ups 5b, 5c). -->
             <aec-stack-zero-results />
