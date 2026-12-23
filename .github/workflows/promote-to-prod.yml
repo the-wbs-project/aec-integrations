@@ -1358,7 +1358,7 @@ jobs:
             echo "### 2. App DB restore — PlanetScale point-in-time restore (OPERATOR-RUN; DB is forward-only, NOT auto-restored; see CICD_PLAN.md §6.2)"
             echo "Migration step outcome: \`${MIGRATE_OUTCOME:-not run}\`. Time just before the migration: \`${PRE_MIGRATE_AT:-not recorded}\`."
             echo "- \`not run\` or \`skipped\`: no migration ran in this promote. Do not restore the database. Roll back the Workers only."
-            echo "- \`failure\`: the migrations run in one transaction, so a failed migration left the schema as it was. A seed that failed after it rolled back on its own too. Restore only if a later step damaged data."
+            echo "- \`failure\`: read the step log. A failed migration rolled back with every other pending migration, so the schema is unchanged. A seed that failed AFTER the migrations rolled back alone, and the new schema is live. Restore only if abandoning the promote."
             echo "- \`success\`: the new schema is live. Restore only if abandoning this promote entirely, because the old Workers may not read the new schema."
             echo
             echo "> The app DB is PlanetScale Postgres. Point-in-time restore reaches back about **2 days**, not 30, so decide promptly. A restore creates a NEW database: Hyperdrive must be repointed at it before the Workers see the restored data."
