@@ -4064,6 +4064,10 @@ correction); it is backfilled from that column and marked measured, not
 reconstructed — and it is *better* than the live audit-log series, which covers
 131 of 171 rows.
 
+Since AECI-2636 the script connects to Postgres as the `app` role, from
+`AECI_PG_URL_<TIER>_APP`. Any production run needs `--allow-production`, the dry run
+too. `--apply` runs every statement in one transaction.
+
 **That exception splits the products series in two, and AECI-684 made it say so.**
 The 00:15 cron and the endpoint's live fallback both route `catalog.*` through
 `metricSeries`, which counts `audit_log` `*.created` events — so

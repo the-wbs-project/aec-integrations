@@ -15,7 +15,10 @@
  */
 
 import { ADMIN_METRIC_KEYS, ARRIVAL_COVERAGE_METRIC, type AdminMetricKey } from '@aeci/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { main } from '../../scripts/backfill-metrics-daily';
+import { scriptDbOver } from '../../scripts/lib/pg-script-db';
 
 import { auditLog, metricsDaily, pageViews, products, profiles } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -802,5 +805,54 @@ describe('--series selection', () => {
       rows_total: number;
     };
     expect(probe.rows_total).toBe(0);
+  });
+});
+
+describe('the script on Postgres (AECI-2636)', () => {
+  const quiet = () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    return () => [log, warn, err].forEach((m) => m.mockRestore());
+  };
+  const args = ['--local', '--from', RANGE.fromDay, '--to', RANGE.toDay];
+
+  it('a dry run writes nothing, and --apply writes what the library builds', async () => {
+    await seed();
+    const restore = quiet();
+    try {
+      const sdb = scriptDbOver(t.db.$client);
+      const now = new Date(RANGE.computedAt);
+      expect(await main(args, { sdb, now })).toBe(0);
+      expect(await rows()).toEqual([]);
+      expect(await main([...args, '--apply'], { sdb, now })).toBe(0);
+    } finally {
+      restore();
+    }
+    const viaScript = await rows();
+    await t.exec('DELETE FROM metrics_daily');
+    await backfill();
+    expect(viaScript).toEqual(await rows());
+  });
+
+  it('refuses production without --allow-production before it connects', async () => {
+    const restore = quiet();
+    try {
+      expect(await main(['--env', 'production'], { env: {} })).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it('refuses a range with unclassified page views, writing nothing', async () => {
+    await seed();
+    await t.db.insert(pageViews).values({ path: '/', createdAt: '2026-08-09T01:00:00.000Z' });
+    const restore = quiet();
+    try {
+      expect(await main([...args, '--apply'], { sdb: scriptDbOver(t.db.$client) })).toBe(1);
+    } finally {
+      restore();
+    }
+    expect(await rows()).toEqual([]);
   });
 });

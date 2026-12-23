@@ -1,14 +1,14 @@
 /**
  * backfill-metrics-daily.ts — reconstruct the pre-snapshot segment of
- * `metrics_daily` on a deployed (or local) D1 (AECI-581 / `ADMIN_PANEL_SPEC.md`
+ * `metrics_daily` on a deployed (or local) Postgres (AECI-581 / `ADMIN_PANEL_SPEC.md`
  * §7.1).
  *
  * The 00:15 UTC snapshot cron can only tell the truth from the day it starts
  * running; this fills in the days before it from `page_views`, `audit_log`, and
  * `products.created_at`. It is the Node shell around the tested core
- * (`src/lib/metrics-backfill.ts`): it supplies argv, the `wrangler d1 execute`
- * I/O, and `console`. Same shape as `retract-product.ts` /
- * `reconcile-product-counts.ts`.
+ * (`src/lib/metrics-backfill.ts`): it supplies argv, the Postgres connection
+ * (`scripts/lib/pg-script.ts`, AECI-2636, as the `app` role), and `console`. Same
+ * shape as `retract-product.ts` / `reconcile-product-counts.ts`.
  *
  * WHAT IT DOES (on `--apply`):
  *   1. Zero-fills every `(day, metric)` in the range — §7.4's pruning cron may
@@ -38,13 +38,12 @@
  *
  * SAFETY:
  *   - Dry-run by default; `--apply` performs the writes.
- *   - Refuses `production` writes without `--allow-production`.
+ *   - Refuses any `production` run, a dry run too, without `--allow-production`.
  *   - **Refuses a range containing unclassified page views** (`is_bot IS NULL`)
  *     unless `--force`. Those rows read as human, and `metrics_daily` is kept
  *     indefinitely, so backfilling over them would freeze an inflated human count
- *     into the long memory permanently. Fix first, on the same tier:
- *       wrangler d1 execute <db> --env <env> --remote \
- *         --file=../../scripts/ops/backfill-page-view-bots.sql
+ *     into the long memory permanently. Classify those rows first, on the same tier
+ *     (the refusal names the steps).
  *   - **Refuses a catalog-only `--series` run over days holding page views that
  *     `metrics_daily` has no row for** unless `--force` — see the note above.
  *   - Re-runnable: every write is an upsert keyed `(day, metric)`, and a
@@ -59,13 +58,15 @@
  *     happens.
  *   - Emits NO `audit_log` row (derived bookkeeping — ADR 0022 / §13 D11).
  *
- * USAGE (from the repo root; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID):
+ *   - The apply runs every statement in one SERIALIZABLE transaction: all land or none.
+ *
+ * USAGE (from the repo root; needs `AECI_PG_URL_<TIER>_APP`):
  *   # dry-run over everything reconstructible, against production:
- *   pnpm --filter @aeci/api ops:backfill-metrics-daily -- --env production
+ *   pnpm --filter @aeci/api ops:backfill-metrics-daily -- --env production --allow-production
  *   # apply an explicit range (production requires the extra guard flag):
  *   pnpm --filter @aeci/api ops:backfill-metrics-daily -- --env production \
  *     --from 2026-06-23 --to 2026-08-12 --apply --allow-production
- *   # against the seeded local D1:
+ *   # against the local database:
  *   pnpm --filter @aeci/api ops:backfill-metrics-daily -- --local --apply
  *   # recover ONE series over its own earlier range, zero-filling nothing else
  *   # (AECI-684's 43 pre-2026-06-23 products):
@@ -73,8 +74,6 @@
  *     --series catalog.products_created --from 2026-06-08 --to 2026-06-22 \
  *     --apply --allow-production
  */
-
-import { spawnSync } from 'node:child_process';
 
 import {
   BACKFILL_SERIES,
@@ -93,19 +92,25 @@ import {
   type ValueDiffKind,
 } from '../src/lib/metrics-backfill';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
+import {
+  describePgTarget,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  productionRefusal,
+  type PgTarget,
+} from './lib/pg-script';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
-// The preview tier retired with AECI-1268; `--local` still reads the local D1.
-const D1_ENVS = ['staging', 'demo', 'production'] as const;
-type D1Env = (typeof D1_ENVS)[number];
+const PG_ENVS = ['staging', 'demo', 'production'] as const;
+type PgEnv = (typeof PG_ENVS)[number];
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface Target {
-  label: string;
-  db: string;
-  flags: string[];
+  label: 'local' | PgEnv;
   remote: boolean;
 }
 
@@ -118,17 +123,14 @@ function readValueFlag(argv: string[], name: string): string | undefined {
 }
 
 function resolveTarget(argv: string[]): Target {
-  if (argv.includes('--local')) {
-    return { label: 'local', db: 'aeci-app-preview', flags: ['--local'], remote: false };
-  }
+  if (argv.includes('--local')) return { label: 'local', remote: false };
   const env = readValueFlag(argv, '--env');
-  if (!env || !(D1_ENVS as readonly string[]).includes(env)) {
+  if (!env || !(PG_ENVS as readonly string[]).includes(env)) {
     throw new Error(
-      `Set --env ${D1_ENVS.join('|')} (or --local for the seeded local D1). Got: ${env ?? '(unset)'}.`,
+      `Set --env ${PG_ENVS.join('|')} (or --local for the local database). Got: ${env ?? '(unset)'}.`,
     );
   }
-  const e = env as D1Env;
-  return { label: e, db: `aeci-app-${e}`, flags: ['--env', e, '--remote'], remote: true };
+  return { label: env as PgEnv, remote: true };
 }
 
 function readDayFlag(argv: string[], name: string): string | undefined {
@@ -164,48 +166,6 @@ function readSeriesFlag(argv: string[]): string[] {
     );
   }
   return keys;
-}
-
-// ─── Wrangler I/O (mirrors retract-product.ts) ───────────────────────────────
-
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-  meta?: { changes?: number };
-}
-
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run via pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api ops:backfill-metrics-daily -- …';
-
-function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new Error(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-    );
-  }
-  return parseWranglerJson<T>(res.stdout);
 }
 
 // ─── What would change ───────────────────────────────────────────────────────
@@ -248,14 +208,14 @@ function printDetail(lines: string[]): void {
  * such a tier could never reach. `lib/metrics-backfill.ts` records why the run
  * deliberately does not collapse them to zero.
  */
-function reportValueDiff(target: Target, range: BackfillRange, only: string[]): void {
+async function reportValueDiff(sdb: ScriptDb, range: BackfillRange, only: string[]): Promise<void> {
   console.log('Value changes this run would make:');
   const detail: string[] = [];
   const stale: string[] = [];
   let changedDays = 0;
 
   for (const probe of buildValueDiffProbes(range, only)) {
-    const rows = runD1<DiffRow>(target, probe.sql)[0]?.results ?? [];
+    const rows = await pgRows<DiffRow>(sdb.client, probe.sql);
     const rewrites = rows.filter((r) => r.kind === 'rewrite');
     const stalled = rows.filter((r) => r.kind === 'stale');
 
@@ -313,7 +273,15 @@ function reportValueDiff(target: Target, range: BackfillRange, only: string[]): 
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-export async function main(argv: string[]): Promise<number> {
+export interface MetricsBackfillIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connection the caller owns (a spec's test database). Not ended here. */
+  sdb?: ScriptDb;
+  /** The run's `computed_at`. A spec pins it. */
+  now?: Date;
+}
+
+export async function main(argv: string[], io: MetricsBackfillIo = {}): Promise<number> {
   const apply = argv.includes('--apply');
   const force = argv.includes('--force');
   const target = resolveTarget(argv);
@@ -321,27 +289,50 @@ export async function main(argv: string[]): Promise<number> {
   const only = readSeriesFlag(argv);
   const series = selectSeries(only);
 
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset — wrangler --remote will fail to authenticate.');
-  }
-  if (apply && target.label === 'production' && !argv.includes('--allow-production')) {
-    console.error(
-      'Refusing to --apply against PRODUCTION without --allow-production. Re-run with both if intended.',
-    );
+  const refusal = productionRefusal(
+    target.label === 'local' ? undefined : target.label,
+    argv.includes('--allow-production'),
+  );
+  if (refusal) {
+    console.error(refusal);
     return 1;
   }
+  const pgTarget = pgTargetFor(target.label, 'app');
 
   console.log('── backfill-metrics-daily ──────────────────────────────────');
   console.log(`Mode:  ${apply ? 'APPLY' : 'DRY RUN'}`);
-  console.log(
-    `DB:    ${target.db}${target.remote ? ` (--env ${target.label}, remote)` : ' (local)'}`,
-  );
+  console.log(`DB:    ${describePgTarget(pgTarget)}`);
+
+  const sdb =
+    io.sdb ??
+    (await openScriptDb(pgTarget, { env: io.env, applicationName: 'backfill-metrics-daily' }));
+  try {
+    return await run(sdb, { argv, apply, force, target, pgTarget, only, series, now: io.now });
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
+
+interface RunArgs {
+  argv: string[];
+  apply: boolean;
+  force: boolean;
+  target: Target;
+  pgTarget: PgTarget;
+  only: string[];
+  series: ReturnType<typeof selectSeries>;
+  now?: Date;
+}
+
+async function run(sdb: ScriptDb, a: RunArgs): Promise<number> {
+  const { argv, apply, force, target, pgTarget, only, series } = a;
+  const one = async <T>(sql: string): Promise<T | undefined> =>
+    (await pgRows<T>(sdb.client, sql))[0];
 
   // 1. Resolve the range. Default: everything there is anything to reconstruct for.
-  const probed = runD1<{ first_day: string | null; last_day: string | null }>(
-    target,
+  const probed = await one<{ first_day: string | null; last_day: string | null }>(
     buildRangeProbe(),
-  )[0]?.results[0];
+  );
   const fromDay = readDayFlag(argv, '--from') ?? probed?.first_day ?? undefined;
   const toDay = readDayFlag(argv, '--to') ?? probed?.last_day ?? undefined;
   if (!fromDay || !toDay) {
@@ -353,7 +344,11 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`Empty range: --from ${fromDay} is after --to ${toDay}.`);
     return 1;
   }
-  const range: BackfillRange = { fromDay, toDay, computedAt: new Date().toISOString() };
+  const range: BackfillRange = {
+    fromDay,
+    toDay,
+    computedAt: (a.now ?? new Date()).toISOString(),
+  };
   const days = daysInRange(range);
   console.log(`Range: ${fromDay} → ${toDay} (${days.length} day(s) × ${series.length} metrics)`);
   if (only.length > 0) {
@@ -375,8 +370,7 @@ export async function main(argv: string[]): Promise<number> {
   const touchesPageViews = series.some((s) => s.metric.startsWith('traffic.'));
   const unclassified = !touchesPageViews
     ? 0
-    : (runD1<{ unclassified: number }>(target, buildUnclassifiedProbe(range))[0]?.results[0]
-        ?.unclassified ?? 0);
+    : ((await one<{ unclassified: number }>(buildUnclassifiedProbe(range)))?.unclassified ?? 0);
   if (!touchesPageViews) {
     console.log('✓ Bot classification: not checked — no traffic.* series in this run.');
   } else if (unclassified > 0) {
@@ -385,9 +379,9 @@ export async function main(argv: string[]): Promise<number> {
     );
     if (!force) {
       console.error(
-        '\nRefusing without --force. Run the AECI-582 classifier on this tier first:\n' +
-          `     wrangler d1 execute ${target.db} ${target.flags.join(' ')} \\\n` +
-          '       --file=../../scripts/ops/backfill-page-view-bots.sql\n' +
+        '\nRefusing without --force. Classify those page views on this tier first.\n' +
+          'The AECI-582 classifier, scripts/ops/backfill-page-view-bots.sql, is D1 SQL: it sets\n' +
+          `is_bot = 1. Change that to true before running it with psql against ${pgTarget.envVar}.\n` +
           'metrics_daily is retained indefinitely, so backfilling now would freeze the wrong\n' +
           'human/bot split into the long memory permanently.',
       );
@@ -406,8 +400,7 @@ export async function main(argv: string[]): Promise<number> {
   //     products recovery reads 0 here because `page_views` starts later, which is
   //     precisely why this needs a probe rather than a reader's attention.
   if (!touchesPageViews) {
-    const exposed =
-      runD1<{ days: number }>(target, buildPruneExposureProbe(range))[0]?.results[0]?.days ?? 0;
+    const exposed = (await one<{ days: number }>(buildPruneExposureProbe(range)))?.days ?? 0;
     if (exposed > 0) {
       console.warn(`⚠  ${exposed} day(s) in this range hold page views but no metrics_daily row.`);
       if (!force) {
@@ -433,10 +426,9 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // 3. The §7.1 cross-check on the exact series — a verification, never a source.
-  const cross = runD1<{ products: number; product_created_events: number }>(
-    target,
+  const cross = await one<{ products: number; product_created_events: number }>(
     buildProductsCrossCheck(),
-  )[0]?.results[0];
+  );
   if (cross) {
     console.log(
       `✓ Products cross-check: ${cross.products} row(s) vs ${cross.product_created_events} ` +
@@ -460,7 +452,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // 5. Dry run: report what would CHANGE, then stop.
   if (!apply) {
-    reportValueDiff(target, range, only);
+    await reportValueDiff(sdb, range, only);
     console.log(
       `DRY RUN — nothing written. On --apply: ${zeroFill.length} zero-fill statement(s) ` +
         `covering ${days.length * series.length} (day, metric) pair(s), then ` +
@@ -477,24 +469,33 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  // 6. Apply. One statement per execute so a failure names itself.
+  // 6. Apply, in one transaction: every statement lands or none does. A failure names
+  //    the statement that failed.
   const statements = buildMetricsBackfillStatements(range, only);
-  for (const [i, sql] of statements.entries()) {
-    runD1<unknown>(target, sql);
-    if ((i + 1) % 10 === 0 || i === statements.length - 1) {
-      console.log(`   … ${i + 1}/${statements.length} statement(s)`);
+  await pgTransaction(sdb.client, async () => {
+    for (const [i, sql] of statements.entries()) {
+      try {
+        await sdb.client.query(sql);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `Statement ${i + 1}/${statements.length} failed, nothing written: ${message}`,
+          { cause: err },
+        );
+      }
+      if ((i + 1) % 10 === 0 || i === statements.length - 1) {
+        console.log(`   … ${i + 1}/${statements.length} statement(s)`);
+      }
     }
-  }
+  });
 
-  // 7. Confirm by counting rows, NOT by summing `meta.changes` — D1 does not
-  //    populate `changes` for an `INSERT … ON CONFLICT`, so a change count would
-  //    read 0 on a run that wrote thousands of rows.
-  const coverage = runD1<{ rows_total: number; days_covered: number; reconstructed: number }>(
-    target,
+  // 7. Confirm by counting rows. A row count says what the table holds, which a sum of
+  //    per-statement change counts cannot (an upsert that rewrote the same value counts).
+  const coverage = await one<{ rows_total: number; days_covered: number; reconstructed: number }>(
     buildCoverageProbe(range, only),
-  )[0]?.results[0];
+  );
   console.log('');
-  console.log(`✓ ${statements.length} statement(s) applied to ${target.db}.`);
+  console.log(`✓ ${statements.length} statement(s) applied to ${pgTarget.tier}.`);
   if (coverage) {
     console.log(
       `  metrics_daily now holds ${coverage.rows_total} row(s) across ${coverage.days_covered}/${days.length} ` +
