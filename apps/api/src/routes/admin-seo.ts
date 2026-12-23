@@ -6,7 +6,8 @@
  * Derivations: `lib/seo-queue.ts` and `lib/seo-funnel.ts`.
  *
  * `GET /api/admin/seo/search-console-pulls` (AECI-936): the Google per-page pull's
- * ledger, every day and window with its state, the gaps and their re-pull commands.
+ * ledger, every day and window with its state, the gaps and their re-pull commands
+ * (Panel 4).
  *
  * `GET /api/admin/seo/url-inspections` (AECI-937): how much of the catalog Google's URL
  * Inspection sweep has covered, its budget, and its newest runs.
@@ -68,11 +69,14 @@ import { publicSiteBase } from '../lib/public-urls';
 import { reindexAgeOnDay, type StampedReading } from '../lib/metrics-snapshot';
 import { readSeoFunnel } from '../lib/seo-funnel';
 import {
+  nextScheduledSearchConsoleRun,
   readSearchConsoleLedger,
   readSearchConsoleRuns,
+  repullCommandInReason,
   searchConsoleGaps,
   searchConsolePullEnabled,
   searchConsoleRepullCommand,
+  searchConsoleRunCounts,
 } from '../lib/search-console-health';
 import { readSearchConsoleFreshness } from '../lib/search-console-pages';
 import { fullSweepRuns, USI_CADENCE_DAYS } from '../lib/search-console-urls';
@@ -82,6 +86,7 @@ import {
   searchConsoleReinspectCommand,
   type InspectionCoverage,
 } from '../lib/search-console-urls-health';
+import { pacificDay } from '../lib/search-ingest';
 import {
   EDGE_VERIFIED_SINCE,
   SEO_CRAWL_COHORT_DAYS,
@@ -413,14 +418,23 @@ export function createAdminSeoSearchConsolePullsHandler(
         repull_command: searchConsoleRepullCommand({ windows: r }),
       })),
     ];
+    const configured = searchConsolePullEnabled(c.env);
+    const weeklyRange = { from: state.weekly.start, through: state.weekly.end };
     const body: SearchConsolePullsResponse = {
       generated_at: now.toISOString(),
+      configured,
+      next_run_at: configured ? nextScheduledSearchConsoleRun(now).toISOString() : null,
+      today: pacificDay(now),
       floor: state.floor,
       weekly: state.weekly,
       newest_pulled_day: state.newestPulledDay,
       freshness: { fetched_at: freshness.fetchedAt, note: freshness.note },
       gaps: gapRows,
       repull_all_command: searchConsoleRepullCommand({ all: true }),
+      repull_weekly_command: searchConsoleRepullCommand({
+        days: weeklyRange,
+        windows: weeklyRange,
+      }),
       days: state.days.map((d) => ({
         day: d.day,
         pulled: d.pulled,
@@ -449,6 +463,8 @@ export function createAdminSeoSearchConsolePullsHandler(
           chunk: typeof d.chunk === 'number' ? d.chunk : null,
           trigger: str(d.trigger),
           reason: str(d.reason),
+          repull_command: repullCommandInReason(str(d.reason)),
+          counts: searchConsoleRunCounts(r.detail),
         };
       }),
     };

@@ -1,0 +1,349 @@
+<section [attr.aria-labelledby]="idPrefix() + '-pulls-heading'">
+  <!-- tabindex -1: a settled retry moves focus here, so it never drops to the page. -->
+  <h3
+    #heading
+    tabindex="-1"
+    [id]="idPrefix() + '-pulls-heading'"
+    class="text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+    i18n="@@admin.seo.pulls.heading"
+  >
+    Is the Google data complete?
+  </h3>
+  <p [class]="captionClass" class="mt-2 max-w-[62ch] text-pretty" i18n="@@admin.seo.pulls.intro">
+    The weekly pull of Google clicks, impressions and search terms for each page. The Insights tab
+    and the vendor Performance pages read it. Each day is a Pacific date, as Google reports it.
+  </p>
+
+  @if (loading()) {
+  <p class="mt-6 text-t-16 text-(--text-secondary)" i18n="@@admin.seo.pulls.loading">
+    Loading the Google pull status…
+  </p>
+  } @else if (loadFailed()) {
+  <!-- The admin load-failure panel (DESIGN.md "Admin load failure", AECI-2072). -->
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p
+      class="text-t-16 font-semibold text-pretty text-(--text-primary)"
+      i18n="@@admin.seo.pulls.loadFailed"
+    >
+      We couldn't load the Google pull status. Your session may have expired.
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.seo.pulls.retry"
+    >
+      Try again
+    </button>
+  </div>
+  } @else if (data(); as d) {
+  <div [class]="panelClass" class="mt-6" data-testid="admin-seo-pulls-status">
+    @if (!d.configured) {
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.seo.pulls.notConfigured">
+      Not configured on this tier
+    </p>
+    <p [class]="captionClass" class="mt-1 max-w-[62ch] text-pretty">
+      <span i18n="@@admin.seo.pulls.notConfigured.why"
+        >The pull runs only where the Google key, the IndexNow key and the public site address are
+        all set. Nothing is pulled here, so nothing here can be late.</span
+      >
+      @if (everPulled()) { {{ ' ' }}<span i18n="@@admin.seo.pulls.notConfigured.copy"
+        >The days below are a copy or sample data. No re-pull command is shown, because the commands
+        run on production.</span
+      >
+      }
+    </p>
+    } @else {
+    <dl class="grid gap-6 sm:grid-cols-3">
+      <div>
+        <dt [class]="labelClass" i18n="@@admin.seo.pulls.newest">Newest day stored</dt>
+        <dd class="mt-1 text-t-16 font-semibold text-(--text-primary)">
+          @if (newestDay(); as day) { {{ day }} } @else {
+          <span i18n="@@admin.seo.pulls.newest.none">None yet</span>
+          }
+        </dd>
+      </div>
+      <div>
+        <dt [class]="labelClass" i18n="@@admin.seo.pulls.lastPull">Last finished pull</dt>
+        <dd class="mt-1 text-t-16 font-semibold text-(--text-primary)">
+          @if (d.freshness.fetched_at; as at) {
+          <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span i18n="@@admin.seo.pulls.lastPull.at"
+              >{{ at | date: 'MMM d, y, h:mm a' : 'UTC' }} UTC</span
+            >
+            {{ ' ' }} @if (stale()) {
+            <aec-chip density="dense" [tone]="staleTone"
+              ><span i18n="@@admin.seo.pulls.stale">Out of date</span></aec-chip
+            >
+            } @else {
+            <aec-chip density="dense" [tone]="freshTone"
+              ><span i18n="@@admin.seo.pulls.fresh">Up to date</span></aec-chip
+            >
+            }
+          </span>
+          } @else {
+          <span i18n="@@admin.seo.pulls.lastPull.none">None yet</span>
+          }
+        </dd>
+        @if (everPulled()) {
+        <dd [class]="noteClass" class="mt-1" i18n="@@admin.seo.pulls.stale.rule">
+          Out of date after {{ staleDays }} days.
+        </dd>
+        }
+      </div>
+      <div>
+        <dt [class]="labelClass" i18n="@@admin.seo.pulls.nextRun">Next scheduled run</dt>
+        @if (d.next_run_at; as next) {
+        <dd
+          class="mt-1 text-t-16 font-semibold text-(--text-primary)"
+          i18n="@@admin.seo.pulls.nextRun.at"
+        >
+          {{ next | date: 'EEE, MMM d, h:mm a' : 'UTC' }} UTC
+        </dd>
+        }
+      </div>
+    </dl>
+    }
+  </div>
+
+  @if (d.configured) {
+  <div class="mt-8" data-testid="admin-seo-pulls-repull">
+    <h4 class="text-t-16 font-semibold text-(--text-primary)">
+      @if (everPulled()) {
+      <span i18n="@@admin.seo.pulls.repull">What to pull again</span>
+      } @else {
+      <span i18n="@@admin.seo.pulls.repull.first">The first pull</span>
+      }
+    </h4>
+    <ng-template #how>
+      <p
+        [class]="captionClass"
+        class="mt-1 max-w-[62ch] text-pretty"
+        i18n="@@admin.seo.pulls.repull.how"
+      >
+        Run commands from the repo root. The shell needs CLOUDFLARE_ACCOUNT_ID and
+        CLOUDFLARE_API_TOKEN. Running one twice is safe, because each day is replaced whole. The
+        steps are in docs/runbooks/alerts.md, "Re-pull Search Console days or windows".
+      </p>
+    </ng-template>
+    @if (repulls().length === 0) {
+    <p [class]="captionClass" class="mt-1 max-w-[62ch] text-pretty">
+      @if (newestDay(); as day) {
+      <span i18n="@@admin.seo.pulls.repull.none"
+        >Nothing. Every day and query window from {{ floorDay() }} to {{ day }} is stored.</span
+      >
+      } @else {
+      <span i18n="@@admin.seo.pulls.repull.fresh"
+        >Nothing has been pulled yet. The next scheduled run starts with the last two weeks, then
+        fills in every day back to {{ floorDay() }}. To start now instead, run this command.</span
+      >
+      }
+    </p>
+    @if (!everPulled()) {
+    <ng-container [ngTemplateOutlet]="how" />
+    <aec-admin-command-block
+      class="mt-3 max-w-[60rem]"
+      [command]="d.repull_all_command"
+      [label]="allLabel"
+      (announce)="announce.emit($event)"
+    />
+    } } @else {
+    <ng-container [ngTemplateOutlet]="how" />
+    <ul role="list" class="mt-4 max-w-[60rem] space-y-5">
+      @for (r of repulls(); track r.key) {
+      <li>
+        <p class="text-t-14 font-semibold text-(--text-primary)">{{ r.title }}</p>
+        @if (r.detail) {
+        <p [class]="noteClass" class="mt-1 max-w-[62ch] wrap-anywhere">{{ r.detail }}</p>
+        }
+        <aec-admin-command-block
+          class="mt-2"
+          [command]="r.command"
+          [label]="r.title"
+          (announce)="announce.emit($event)"
+        />
+      </li>
+      } @if (offerAll()) {
+      <li data-testid="admin-seo-pulls-all">
+        <p class="text-t-14 font-semibold text-(--text-primary)">{{ allLabel }}</p>
+        <p [class]="noteClass" class="mt-1 max-w-[62ch]" i18n="@@admin.seo.pulls.repull.all.detail">
+          One command instead of the others. It takes longer.
+        </p>
+        <aec-admin-command-block
+          class="mt-2"
+          [command]="d.repull_all_command"
+          [label]="allLabel"
+          (announce)="announce.emit($event)"
+        />
+      </li>
+      }
+    </ul>
+    }
+  </div>
+  } @if (strips().length > 0) {
+  <!-- The legend names each mark once for both strips. Its marks repeat the shapes, so
+       it is not colour alone. The tables say the same in words. -->
+  <ul
+    role="list"
+    class="mt-10 flex flex-wrap gap-x-6 gap-y-2 text-t-13 text-(--text-secondary)"
+    data-testid="admin-seo-pulls-legend"
+  >
+    @for (l of legend(); track l.state) {
+    <li class="flex items-center gap-2">
+      <span aria-hidden="true" class="block h-4 w-2.5" [class]="mark[l.state]"></span>
+      {{ l.label }}
+    </li>
+    }
+  </ul>
+  <div class="mt-6 grid gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    @for (s of strips(); track s.key) {
+    <div [attr.data-testid]="'admin-seo-pulls-' + s.key">
+      <h4 class="text-t-16 font-semibold text-(--text-primary)">{{ s.heading }}</h4>
+      <p [class]="noteClass" class="mt-1 text-pretty">{{ s.help }}</p>
+      <div
+        [class]="t.region"
+        class="mt-3"
+        tabindex="0"
+        role="region"
+        [attr.aria-labelledby]="idPrefix() + '-pulls-caption-' + s.key"
+      >
+        <table [class]="t.table">
+          <caption [id]="idPrefix() + '-pulls-caption-' + s.key" [class]="t.caption">
+            {{ s.caption }}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" [class]="t.head" class="w-0" i18n="@@admin.seo.pulls.col.month">
+                Month
+              </th>
+              <th scope="col" [class]="t.head">{{ s.columnLabel }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (m of s.months; track m.key) {
+            <tr [class]="t.row" [attr.data-month]="m.key">
+              <th scope="row" [class]="t.rowHead" class="whitespace-nowrap text-(--text-primary)">
+                {{ m.label }}
+              </th>
+              <td [class]="t.cell">
+                <!-- The marks are decoration. The words under them are the figure. -->
+                <span aria-hidden="true" class="grid gap-px sm:gap-0.5" [class]="s.gridClass">
+                  @for (c of m.cells; track c.date) {
+                  <span
+                    class="block h-4"
+                    [class]="mark[c.state]"
+                    [attr.data-date]="c.date"
+                    [attr.data-state]="c.state"
+                    [style.grid-column]="c.column"
+                  ></span>
+                  }
+                </span>
+                <span
+                  class="mt-1 block text-t-13 tabular-nums"
+                  [class]="
+                    m.hasMissing
+                      ? 'font-semibold text-(--text-primary)'
+                      : 'text-(--text-secondary)'
+                  "
+                  >{{ m.text }}</span
+                >
+              </td>
+            </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+    }
+  </div>
+  @if (truncated(); as cut) {
+  <p
+    [class]="noteClass"
+    class="mt-4 max-w-[62ch] text-pretty"
+    data-testid="admin-seo-pulls-truncated"
+    i18n="@@admin.seo.pulls.truncated"
+  >
+    {cut, plural, =1 {One stored day or query window} other {{{ cut }} stored days or query
+    windows}} reached the pull's row limit, so some rows are left out. Pulling again does not help.
+  </p>
+  } }
+
+  <!-- ─── AECI-937: the URL Inspection coverage read goes here, between the pull's
+       coverage and its runs. Nothing in this panel depends on it. ─── -->
+
+  <div class="mt-10" data-testid="admin-seo-pulls-runs">
+    <h4 class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.seo.pulls.runs">
+      Last ten runs
+    </h4>
+    @if (runs().length === 0) {
+    <p [class]="captionClass" class="mt-1" i18n="@@admin.seo.pulls.runs.none">No run recorded.</p>
+    } @else {
+    <div
+      [class]="t.region"
+      class="mt-3"
+      tabindex="0"
+      role="region"
+      [attr.aria-labelledby]="idPrefix() + '-pulls-runs-caption'"
+    >
+      <table [class]="t.table" class="min-w-[56rem]">
+        <caption
+          [id]="idPrefix() + '-pulls-runs-caption'"
+          [class]="t.caption"
+          i18n="@@admin.seo.pulls.runs.caption"
+        >
+          The last ten runs of the Google pull, newest first
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col" [class]="t.head" i18n="@@admin.seo.pulls.runs.col.started">
+              Started (UTC)
+            </th>
+            <th scope="col" [class]="t.head" i18n="@@admin.seo.pulls.runs.col.result">Result</th>
+            <th scope="col" [class]="t.head" i18n="@@admin.seo.pulls.runs.col.days">Days</th>
+            <th scope="col" [class]="t.head" i18n="@@admin.seo.pulls.runs.col.windows">
+              Query windows
+            </th>
+            <th scope="col" [class]="t.headNum" i18n="@@admin.seo.pulls.runs.col.rows">
+              Rows written
+            </th>
+            <th scope="col" [class]="t.head" i18n="@@admin.seo.pulls.runs.col.reason">Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (r of runs(); track r.key) {
+          <tr [class]="t.row" [attr.data-run]="r.startedAt">
+            <th scope="row" [class]="t.rowHead" class="whitespace-nowrap text-(--text-primary)">
+              {{ r.startedAt | date: 'MMM d, y, h:mm a' : 'UTC' }} {{ ' ' }}<span [class]="t.sub"
+                >{{ r.trigger }}</span
+              >
+            </th>
+            <td [class]="t.nowrap">
+              <aec-chip density="dense" [tone]="r.tone">{{ r.outcome }}</aec-chip>
+            </td>
+            <td [class]="t.nowrap" class="tabular-nums">{{ r.days }}</td>
+            <td [class]="t.nowrap" class="tabular-nums">{{ r.windows }}</td>
+            <td [class]="t.num">{{ r.rows }}</td>
+            <td [class]="t.cell" class="min-w-[18rem]">
+              @if (r.reason) {
+              <span class="block text-t-13 wrap-anywhere text-(--text-primary)"
+                >{{ r.reason }}</span
+              >
+              } @else {
+              <span aria-hidden="true">–</span>
+              <span class="sr-only" i18n="@@admin.seo.pulls.runs.noReason">None</span>
+              }
+            </td>
+          </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    }
+  </div>
+
+  <p [class]="noteClass" class="mt-4" i18n="@@admin.seo.pulls.readAt">
+    Read at {{ d.generated_at | date: 'medium' : 'UTC' }} UTC.
+  </p>
+  }
+</section>

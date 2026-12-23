@@ -334,7 +334,20 @@ export const SearchConsoleGapSchema = z.object({
 });
 export type SearchConsoleGap = z.infer<typeof SearchConsoleGapSchema>;
 
-/** One `job_runs` row of the pull. `detail` is the job's own report, unparsed. */
+/** What one run did, summed over its chunks. `*_failed` counts a day or window
+ *  whose call failed, or whose answer was empty while we hold rows for it, so the old
+ *  rows were kept. */
+export const SearchConsolePullRunCountsSchema = z.object({
+  days_written: z.number().int().nonnegative(),
+  days_failed: z.number().int().nonnegative(),
+  windows_written: z.number().int().nonnegative(),
+  windows_failed: z.number().int().nonnegative(),
+  /** Per-page and per-window data rows written. Ledger rows are not counted. */
+  rows_written: z.number().int().nonnegative(),
+});
+export type SearchConsolePullRunCounts = z.infer<typeof SearchConsolePullRunCountsSchema>;
+
+/** One `job_runs` row of the pull. */
 export const SearchConsolePullRunSchema = z.object({
   started_at: z.string(),
   finished_at: z.string().nullable(),
@@ -343,12 +356,24 @@ export const SearchConsolePullRunSchema = z.object({
   chunk: z.number().nullable(),
   trigger: z.string().nullable(),
   reason: z.string().nullable(),
+  /** The re-pull command inside `reason`, or null when it names none. */
+  repull_command: z.string().nullable(),
+  /** Null when the row holds no per-chunk report: in flight, crashed, or cut. */
+  counts: SearchConsolePullRunCountsSchema.nullable(),
 });
 export type SearchConsolePullRun = z.infer<typeof SearchConsolePullRunSchema>;
 
 /** `GET /api/admin/seo/search-console-pulls`. */
 export const SearchConsolePullsResponseSchema = z.object({
   generated_at: z.string().datetime(),
+  /** False on a tier that cannot pull: no Google key, IndexNow key or public site
+   *  address. Rows there are a copy or fixtures. */
+  configured: z.boolean(),
+  /** The next Sunday 22:00 UTC run, or null when `configured` is false. */
+  next_run_at: z.string().datetime().nullable(),
+  /** The Pacific date at `generated_at`. Days after `weekly.end` up to this one are
+   *  not in `days`: Google has not finished reporting them. */
+  today: IsoDaySchema,
   /** The oldest day the pull keeps: launch, or Google's history limit. */
   floor: IsoDaySchema,
   /** The range the next weekly run re-pulls. */
@@ -362,6 +387,8 @@ export const SearchConsolePullsResponseSchema = z.object({
   gaps: z.array(SearchConsoleGapSchema),
   /** Paste-ready command that re-pulls everything since the floor. */
   repull_all_command: z.string(),
+  /** Paste-ready command that re-pulls the `weekly` range, days and windows. */
+  repull_weekly_command: z.string(),
   days: z.array(SearchConsolePullDaySchema),
   windows: z.array(SearchConsolePullWindowSchema),
   /** The newest ten runs, newest first. Progress of a chain is its rows here. */
