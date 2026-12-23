@@ -48,6 +48,8 @@ const FIXTURE_FILES = {
   webE2e: { cwd: WEB, file: join(WEB, 'e2e/smoke.spec.ts') },
   apiSource: { cwd: API, file: join(API, 'src/index.ts') },
   apiTest: { cwd: API, file: join(API, 'src/routes/vendors.spec.ts') },
+  /** AECI-2633 / AECI-2636 draft: the script tier, where direct Postgres access is allowed. */
+  apiScript: { cwd: API, file: join(API, 'scripts/lib/pg-script.ts') },
   // AECI-609 sole-writer tier: the one exempt file (AECI-1352's license module; the
   // entitlement-era writer beside it was deleted by E1.9, AECI-1358), the file whose
   // TEMPORARY carve-out AECI-612 removed, and a neighbouring lib — so the exemption is
@@ -73,6 +75,7 @@ const CONSTRAINT = {
   emDash: 'No em dashes',
   prisma: 'No Prisma.',
   pgVars: 'No Postgres connection vars',
+  pgUrl: 'are for scripts/ only',
   darkVariant: 'No `dark:` variants',
   themeDark: 'No `.theme-dark` block',
   vary: 'Only `Vary: Accept-Language` is permitted',
@@ -125,7 +128,7 @@ function lint(target: Target, code: string): string[] {
 
 describe('resolved ESLint config — constraint coverage per package and tier', () => {
   // The all-files tier bans a *dependency*, so it applies to tests too.
-  const ALL_TIER = [CONSTRAINT.prisma, CONSTRAINT.pgVars];
+  const ALL_TIER = [CONSTRAINT.prisma, CONSTRAINT.pgVars, CONSTRAINT.pgUrl];
   // The source-only tier bans a *value*, which tests legitimately build as a
   // fixture (seo-headers.spec.ts constructs `Vary: Cookie` upstream responses
   // in order to assert the middleware strips them).
@@ -239,6 +242,21 @@ describe('resolved ESLint config — constraint coverage per package and tier', 
   it('the exemption is exactly the one writer — a neighbouring lib still carries the rule', () => {
     expect(syntaxMessages('apiMirrorNeighbour')).toContain(CONSTRAINT.mirror);
   });
+
+  // ── AECI-2633 / AECI-2636 draft: the script tier ────────────────────────────
+
+  it('apps/api scripts drop only the AECI_PG_URL ban and keep every other tier', () => {
+    const messages = syntaxMessages('apiScript');
+    expect(messages).not.toContain(CONSTRAINT.pgUrl);
+    for (const fragment of [
+      CONSTRAINT.prisma,
+      CONSTRAINT.pgVars,
+      ...SOURCE_TIER,
+      CONSTRAINT.mirror,
+    ]) {
+      expect(messages, `apps/api script lost: ${fragment}`).toContain(fragment);
+    }
+  });
 });
 
 describe('constraint rules fire on deliberate violations', () => {
@@ -277,6 +295,28 @@ describe('constraint rules fire on deliberate violations', () => {
     ).toBeGreaterThan(0);
     expect(lint('webSource', 'import "zone.js";').length).toBeGreaterThan(0);
     expect(lint('webSource', 'import { NgZone } from "@angular/core";').length).toBeGreaterThan(0);
+  });
+
+  it('confines AECI_PG_URL_* connection strings to scripts', () => {
+    for (const code of [
+      'const u = process.env.AECI_PG_URL_STAGING_APP;',
+      'const u = process.env["AECI_PG_URL_STAGING_APP"];',
+      'const u = process.env[`AECI_PG_URL_${tier}_APP`];',
+    ]) {
+      expect(lint('apiSource', code).join(), code).toContain(CONSTRAINT.pgUrl);
+      expect(lint('apiTest', code).join(), code).toContain(CONSTRAINT.pgUrl);
+      expect(lint('apiScript', code).join(), code).not.toContain(CONSTRAINT.pgUrl);
+    }
+  });
+
+  it('lets scripts import pg and the node-postgres driver, and nothing else banned', () => {
+    expect(lint('apiScript', 'import pg from "pg";')).toEqual([]);
+    expect(lint('apiScript', 'import { drizzle } from "drizzle-orm/node-postgres";')).toEqual([]);
+    expect(
+      lint('apiScript', 'import { PrismaClient } from "@prisma/client";').length,
+    ).toBeGreaterThan(0);
+    expect(lint('apiScript', 'import postgres from "postgres";').length).toBeGreaterThan(0);
+    expect(lint('apiSource', 'import pg from "pg";').length).toBeGreaterThan(0);
   });
 
   it('rejects Prisma identifiers and Postgres connection vars', () => {

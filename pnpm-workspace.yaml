@@ -8,6 +8,14 @@ packages:
 # we need (CI runs `pnpm install` and builds it too).
 onlyBuiltDependencies:
   - better-sqlite3
+  # AECI-2594 draft: the embedded-postgres platform packages ship native Postgres
+  # binaries whose shared-library symlinks only exist after their postinstall
+  # (`hydrate-symlinks.js`) runs. They back the local Postgres in the script
+  # helper and migration-runner specs (apps/api/scripts/lib/pg-script.ts).
+  - '@embedded-postgres/darwin-arm64'
+  - '@embedded-postgres/darwin-x64'
+  - '@embedded-postgres/linux-arm64'
+  - '@embedded-postgres/linux-x64'
 
 # @flue/runtime@2.1.0 (apps/agent) pins hono to exactly 4.12.32, which misses
 # the v4.13.16 security fixes (mount prefix, RegExpRouter wildcard middleware,

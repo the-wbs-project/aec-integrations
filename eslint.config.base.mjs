@@ -83,6 +83,23 @@ const NO_PRISMA_OR_PG = [
 ];
 
 /**
+ * AECI-2633 / AECI-2636 (DRAFT, AECI-2594 Postgres move). A direct Postgres connection string
+ * lives in an `AECI_PG_URL_<TIER>_<ROLE>` env var, and only ops scripts and the migration
+ * runner may read one (`apps/api/scripts/lib/pg-script.ts`). The Worker reaches Postgres
+ * through its Hyperdrive binding and never holds a connection string (ADR 0065 §2.1). Every
+ * file outside a `scripts/` folder is refused the name in any form: a string, a template
+ * piece, or a `process.env.X` member. `SCRIPT_FILES` below lifts this one selector.
+ */
+const NO_PG_URL_OUTSIDE_SCRIPTS = [
+  {
+    selector:
+      'Literal[value=/^AECI_PG_URL_/], TemplateElement[value.raw=/^AECI_PG_URL_/], MemberExpression[property.name=/^AECI_PG_URL_/]',
+    message:
+      'Postgres connection strings (AECI_PG_URL_*) are for scripts/ only. The Worker uses its Hyperdrive binding. See apps/api/scripts/lib/pg-script.ts.',
+  },
+];
+
+/**
  * Light only (Stage 1, AECI-226). No `dark:` Tailwind variant, no `.theme-dark`
  * block, no toggle. Dark returns with the Stage 2 vendor portal as a token-block
  * re-introduction, not as scattered `dark:` utilities.
@@ -195,7 +212,13 @@ const NO_DIRECT_VERIFIED_WRITE = [
  * Constraint selectors that apply to every file, tests included: importing or
  * naming a decommissioned dependency is a violation wherever it happens.
  */
-export const CONSTRAINT_SYNTAX_ALL = [...NO_PRISMA_OR_PG];
+export const CONSTRAINT_SYNTAX_ALL = [...NO_PRISMA_OR_PG, ...NO_PG_URL_OUTSIDE_SCRIPTS];
+
+/**
+ * The script tier of `CONSTRAINT_SYNTAX_ALL`: everything except the `AECI_PG_URL_*` ban,
+ * which exists to keep those names IN scripts.
+ */
+const CONSTRAINT_SYNTAX_ALL_SCRIPTS = [...NO_PRISMA_OR_PG];
 
 /**
  * Constraint selectors that apply to shipped source only. Tests legitimately
@@ -298,6 +321,23 @@ export const CONSTRAINT_IMPORTS = [
   },
 ];
 
+/**
+ * AECI-2633 / AECI-2636 (DRAFT, AECI-2594 Postgres move). Ops scripts and the migration
+ * runner connect to Postgres directly with `pg` and the drizzle `node-postgres` driver,
+ * reading an `AECI_PG_URL_*` connection string. Only files under a `scripts/` folder get
+ * that: the import ban on those two modules and the connection-string ban are lifted
+ * there, and every other constraint still applies.
+ */
+export const SCRIPT_FILES = ['**/scripts/**/*.ts', '**/scripts/**/*.mjs'];
+const SCRIPT_ALLOWED_IMPORTS = new Set(['pg', 'drizzle-orm/node-postgres']);
+export const SCRIPT_CONSTRAINT_IMPORTS = [
+  CONSTRAINT_IMPORTS[0],
+  {
+    ...CONSTRAINT_IMPORTS[1],
+    paths: CONSTRAINT_IMPORTS[1].paths.filter((p) => !SCRIPT_ALLOWED_IMPORTS.has(p.name)),
+  },
+];
+
 export const tsBase = [
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -352,6 +392,28 @@ export const tsBase = [
       'no-restricted-syntax': [
         'error',
         ...CONSTRAINT_SYNTAX_ALL,
+        ...CONSTRAINT_SYNTAX_SOURCE_ONLY,
+        ...CONSTRAINT_SYNTAX_MIRROR,
+      ],
+    },
+  },
+  {
+    // The script tier (AECI-2633 / AECI-2636 draft). Restates every tier above for files
+    // under `scripts/`, minus the two Postgres bans. Flat config replaces rule options per
+    // file, so this block must carry the full list or the scripts lose the other rules.
+    files: SCRIPT_FILES,
+    rules: {
+      'no-restricted-imports': SCRIPT_CONSTRAINT_IMPORTS,
+      'no-restricted-syntax': ['error', ...CONSTRAINT_SYNTAX_ALL_SCRIPTS],
+    },
+  },
+  {
+    files: SCRIPT_FILES.filter((g) => g.endsWith('.ts')),
+    ignores: [...TEST_FILES, ...MIRROR_WRITE_EXEMPT],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...CONSTRAINT_SYNTAX_ALL_SCRIPTS,
         ...CONSTRAINT_SYNTAX_SOURCE_ONLY,
         ...CONSTRAINT_SYNTAX_MIRROR,
       ],
