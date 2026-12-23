@@ -1,0 +1,190 @@
+# AEC Integrations: copy one Postgres tier's app data onto staging or demo (AECI-2637).
+#
+# DRAFT for the AECI-2594 Postgres move, pending the go ruling AECI-2600. Replaces the
+# Access-gated `apps/datatool` copy. Dispatch only, from main only.
+#
+# What it runs, in order:
+#   1. `ops:tier-copy`: a data-only pg_dump of the source, replayed onto the destination
+#      in one transaction (`apps/api/scripts/lib/tier-copy.ts`). Production is never a
+#      destination: the `dest` input has no production option, the script refuses it, and
+#      this environment holds no production write secret. `stack_*` rows are never copied
+#      (docs/MY_STACK_SPEC.md §4 rules 2 and 9). Log tables arrive empty.
+#   2. `ops:algolia-full-reindex` on the destination (only with `apply` and `refresh`).
+#   3. A purge-everything of the destination's edge cache (only with `apply` and `refresh`).
+#
+# A dry run (the default) reads both catalogs and the source's row counts and writes
+# nothing. Every input reaches a `run:` step through `env:`, never inline.
+#
+# Secrets, in the `tier-copy` GitHub environment. The environment deliberately holds no
+# production migrator or app string, so this job cannot write production even if the
+# script's refusal were removed.
+#   AECI_PG_URL_PRODUCTION_READONLY   source, production (readonly role)
+#   AECI_PG_URL_STAGING_READONLY      source, staging
+#   AECI_PG_URL_DEMO_READONLY         source, demo
+#   AECI_PG_URL_STAGING_MIGRATOR      destination, staging (owns the tables, may TRUNCATE)
+#   AECI_PG_URL_DEMO_MIGRATOR         destination, demo
+#   AECI_PG_URL_STAGING_APP           reindex watermark write, staging
+#   AECI_PG_URL_DEMO_APP              reindex watermark write, demo
+#   ALGOLIA_APP_ID                    one Algolia app backs every env
+#   ALGOLIA_ADMIN_KEY                 the admin key (clear + batch)
+#   ADMIN_PURGE_TOKEN                 SSR Worker bearer for POST /admin/purge
+#   CF_ACCESS_CLIENT_ID               Cloudflare Access service token (staging is gated)
+#   CF_ACCESS_CLIENT_SECRET           same token's secret
+#
+# The roles come from AECI-2642. The destination must carry the same migrations as the
+# source: the copy's preflight refuses otherwise. Run the destination's migrate first.
+
+name: tier-copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Copy FROM this tier'
+        type: choice
+        options: [production, staging, demo]
+        default: production
+      dest:
+        description: 'Copy ONTO this tier (production is never a destination)'
+        type: choice
+        options: [staging, demo]
+        default: staging
+      apply:
+        description: 'Write (unchecked = dry run)'
+        type: boolean
+        default: false
+      refresh:
+        description: 'After an apply, reindex Algolia and purge the edge cache'
+        type: boolean
+        default: true
+
+concurrency:
+  group: tier-copy-${{ inputs.dest }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.33.0'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  copy:
+    name: Copy ${{ inputs.source }} onto ${{ inputs.dest }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    environment:
+      name: tier-copy
+    permissions:
+      contents: read
+    steps:
+      - name: Require dispatch from main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::tier-copy must be dispatched from main (got '$REF')."
+            exit 1
+          fi
+
+      - name: Refuse a production destination
+        env:
+          DEST: ${{ inputs.dest }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          case "$DEST" in
+            staging|demo) ;;
+            *) echo "::error::PRODUCTION_WRITE_REFUSED: '$DEST' is not a copy destination (AECI-1946)."; exit 1 ;;
+          esac
+          if [ "$SOURCE" = "$DEST" ]; then
+            echo "::error::The source and the destination are the same."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+
+      - name: Install pnpm
+        run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+
+      # pg_dump refuses a server newer than itself. The runner's own client may be older
+      # than the PlanetScale server, so install libpq 18 from the PGDG apt repository.
+      - name: Install the Postgres 18 client
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+
+      - name: Check the client version
+        run: pg_dump --version && pg_restore --version && psql --version
+
+      - name: Copy (dry run unless apply)
+        working-directory: apps/api
+        env:
+          SOURCE: ${{ inputs.source }}
+          DEST: ${{ inputs.dest }}
+          APPLY: ${{ inputs.apply }}
+          AECI_PG_URL_PRODUCTION_READONLY: ${{ secrets.AECI_PG_URL_PRODUCTION_READONLY }}
+          AECI_PG_URL_STAGING_READONLY: ${{ secrets.AECI_PG_URL_STAGING_READONLY }}
+          AECI_PG_URL_DEMO_READONLY: ${{ secrets.AECI_PG_URL_DEMO_READONLY }}
+          AECI_PG_URL_STAGING_MIGRATOR: ${{ secrets.AECI_PG_URL_STAGING_MIGRATOR }}
+          AECI_PG_URL_DEMO_MIGRATOR: ${{ secrets.AECI_PG_URL_DEMO_MIGRATOR }}
+        run: |
+          set -euo pipefail
+          flags=(--source "$SOURCE" --dest "$DEST")
+          if [ "$SOURCE" = "production" ]; then flags+=(--allow-production); fi
+          if [ "$APPLY" = "true" ]; then flags+=(--apply); fi
+          pnpm exec tsx scripts/tier-copy.ts "${flags[@]}"
+
+      - name: Reindex Algolia on the destination
+        if: ${{ inputs.apply && inputs.refresh }}
+        working-directory: apps/api
+        env:
+          DEST: ${{ inputs.dest }}
+          ALGOLIA_APP_ID: ${{ secrets.ALGOLIA_APP_ID }}
+          ALGOLIA_ADMIN_KEY: ${{ secrets.ALGOLIA_ADMIN_KEY }}
+          AECI_PG_URL_STAGING_APP: ${{ secrets.AECI_PG_URL_STAGING_APP }}
+          AECI_PG_URL_DEMO_APP: ${{ secrets.AECI_PG_URL_DEMO_APP }}
+        run: pnpm exec tsx scripts/algolia-full-reindex.ts --env "$DEST" --apply
+
+      - name: Purge the destination's edge cache
+        if: ${{ inputs.apply && inputs.refresh }}
+        continue-on-error: true
+        env:
+          DEST: ${{ inputs.dest }}
+          PURGE_EVERYTHING: '1'
+          PURGE_SOURCE: tier-copy
+          ADMIN_PURGE_TOKEN: ${{ secrets.ADMIN_PURGE_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          HOST="https://${DEST}.aecintegrations.com" bash scripts/purge-cache.sh
+
+      - name: Summary
+        if: always()
+        env:
+          SOURCE: ${{ inputs.source }}
+          DEST: ${{ inputs.dest }}
+          APPLY: ${{ inputs.apply }}
+          JOB_STATUS: ${{ job.status }}
+          TRIGGERED_BY: ${{ github.actor }}
+        run: |
+          {
+            echo "## tier-copy summary"
+            echo
+            echo "| field | value |"
+            echo "|---|---|"
+            echo "| source | ${SOURCE} |"
+            echo "| destination | ${DEST} |"
+            echo "| apply | ${APPLY} |"
+            echo "| job status | ${JOB_STATUS} |"
+            echo "| triggered by | ${TRIGGERED_BY} |"
+          } >> "$GITHUB_STEP_SUMMARY"

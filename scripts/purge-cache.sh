@@ -18,6 +18,9 @@
 # Usage (env):
 #   HOST                    https://www.aecintegrations.com
 #   PURGE_TAGS              space-separated tag list, e.g. "taxonomy route:browse"
+#   PURGE_EVERYTHING        set to 1 to purge the whole tier instead of PURGE_TAGS
+#                           (the tier copy, AECI-2637). Exclusive with PURGE_TAGS.
+#   PURGE_SOURCE            the `?source=` label (default ci-taxonomy-seed)
 #   ADMIN_PURGE_TOKEN       Bearer token (SSR Worker `ADMIN_PURGE_TOKEN` secret)
 #   CF_ACCESS_CLIENT_ID     service-token client id
 #   CF_ACCESS_CLIENT_SECRET service-token client secret
@@ -33,7 +36,14 @@
 set -euo pipefail
 
 : "${HOST:?HOST is required, e.g. https://www.aecintegrations.com}"
-: "${PURGE_TAGS:?PURGE_TAGS is required, e.g. \"taxonomy route:browse\"}"
+PURGE_EVERYTHING="${PURGE_EVERYTHING:-}"
+PURGE_SOURCE="${PURGE_SOURCE:-ci-taxonomy-seed}"
+if [ "$PURGE_EVERYTHING" != "1" ]; then
+  : "${PURGE_TAGS:?PURGE_TAGS is required, e.g. \"taxonomy route:browse\" (or set PURGE_EVERYTHING=1)}"
+elif [ -n "${PURGE_TAGS:-}" ]; then
+  echo "purge-cache: PURGE_EVERYTHING=1 is exclusive with PURGE_TAGS. Set one." >&2
+  exit 1
+fi
 : "${ADMIN_PURGE_TOKEN:?ADMIN_PURGE_TOKEN is required (SSR Worker bearer secret)}"
 : "${CF_ACCESS_CLIENT_ID:?CF_ACCESS_CLIENT_ID is required (Cloudflare Access service token)}"
 : "${CF_ACCESS_CLIENT_SECRET:?CF_ACCESS_CLIENT_SECRET is required (Cloudflare Access service token)}"
@@ -41,8 +51,13 @@ set -euo pipefail
 # Build `{ "tags": [...] }` from the whitespace-separated list. Unquoted $PURGE_TAGS
 # word-splits on IFS; `jq -R . | jq -cs '{tags: .}'` turns each line into a JSON
 # string and slurps them into the array.
-# shellcheck disable=SC2086
-BODY="$(printf '%s\n' $PURGE_TAGS | jq -R . | jq -cs '{tags: .}')"
+if [ "$PURGE_EVERYTHING" = "1" ]; then
+  BODY='{"purgeEverything":true}'
+  PURGE_TAGS='(everything)'
+else
+  # shellcheck disable=SC2086
+  BODY="$(printf '%s\n' $PURGE_TAGS | jq -R . | jq -cs '{tags: .}')"
+fi
 
 BODY_FILE="$(mktemp -t purge-cache.XXXXXX)"
 trap 'rm -f "$BODY_FILE"' EXIT
@@ -56,7 +71,7 @@ status=$(curl -sS \
   -H "Authorization: Bearer $ADMIN_PURGE_TOKEN" \
   -H 'content-type: application/json' \
   --data "$BODY" \
-  "$HOST/admin/purge?source=ci-taxonomy-seed")
+  "$HOST/admin/purge?source=$PURGE_SOURCE")
 
 if [ "$status" != "200" ]; then
   hint=''

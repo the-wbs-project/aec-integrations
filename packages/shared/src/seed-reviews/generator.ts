@@ -1,13 +1,10 @@
 /**
- * Pure review-plan generator — shared by the seed-reviews CLI
- * (`apps/api/scripts/seed-reviews.ts`) and the datatool Worker (`apps/datatool`).
+ * Pure review-plan generator for the seed-reviews CLI
+ * (`apps/api/scripts/seed-reviews.ts`).
  *
  * Deterministic and runtime-agnostic: a given `seed` + product set yields a
- * byte-identical plan in Node or in a Worker (no `node:*` or Worker-only APIs
- * here). The CLI renders the plan to a `.sql` file; the Worker renders it to
- * bound D1 statements. Both use the helpers in `./sql.ts`, so the generated
- * review ids/content are identical across the two callers — that equivalence is
- * the regression test.
+ * byte-identical plan (no `node:*` or Worker-only APIs here). The CLI renders the
+ * plan to a `.sql` file with the helpers in `./sql.ts`.
  */
 
 import {

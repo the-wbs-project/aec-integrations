@@ -1,52 +1,35 @@
 /**
  * Review seeder: DEV/DEMO ONLY (Node CLI; not a migration, not Worker runtime).
  *
- * Inserts ~150–200 realistic, AEC-flavored reviews across the EXISTING products
- * so an operator can preview a "fully going" catalog: rating summaries, the
- * 5-review averages threshold, pagination, and a realistic mix of busy vs. quiet
- * products. Every seeded review is ANONYMOUS (`reviewer_id = NULL`, with an
- * `anonymized_at` stamp so the data-quality check stays clean, AECI-1936) and APPROVED,
- * so no Supabase auth / profiles seeding is needed and the public review cards
- * (which render no reviewer name) look identical to real ones.
+ * Inserts ~150–200 realistic, AEC-flavored reviews across the EXISTING products so an
+ * operator can preview a "fully going" catalog: rating summaries, the 5-review averages
+ * threshold, pagination, and a realistic mix of busy and quiet products. Every seeded
+ * review is ANONYMOUS (`reviewer_id = NULL`, with an `anonymized_at` stamp so the
+ * data-quality check stays clean, AECI-1936) and APPROVED.
  *
- * The deterministic PLAN + SQL generation lives in `@aeci/shared/seed-reviews` (the
- * `apps/datatool` Worker reuses it); this file is the Node CLI shell around it: arg
- * parsing, the Postgres I/O (`scripts/lib/pg-script.ts`, AECI-2636, as the `app` role)
- * and the `.sql` artifact.
+ * The deterministic plan and SQL live in `@aeci/shared/seed-reviews`. This file is the
+ * Node shell: arg parsing, the Postgres I/O and the `.sql` artifact.
  *
- * It is NOT wired into `db:seed:local` on purpose: 150–200 random reviews would move
- * the Lighthouse/e2e fixtures and review-count assertions. It is an on-demand preview
- * tool, run by hand.
+ * AECI-2637 (DRAFT, AECI-2594 Postgres move): it reaches the tier's Postgres through the
+ * shared helper (`scripts/lib/pg-script.ts`) as the `app` role, `AECI_PG_URL_<TIER>_APP`.
+ * It replaces both the old `wrangler d1 execute` path and the `apps/datatool` seed route.
+ * The seed file runs in one transaction. It is NOT wired into a local seed on purpose:
+ * random reviews would move the e2e fixtures and review-count assertions.
  *
- * Target defaults to the LOCAL database (`AECI_PG_URL_LOCAL_APP`). `--env staging` (or
- * `--env demo`) populates a deployed catalog with realistic reviews against its REAL
- * products, from `AECI_PG_URL_<TIER>_APP`: reviews are user content, NOT promoted
- * catalog data, so they neither come from nor conflict with the `POST /api/promote`
- * refresh. `--remote` is still accepted beside `--env`. Production is guarded behind
- * an explicit `--allow-production`.
+ * Production: a seed is refused there always, `--allow-production` or not. These are
+ * synthetic reviews and production carries real user content. A teardown, which removes
+ * only the `aeceed00-` block, is allowed with `--allow-production`.
  *
- * What it does:
- *   1. reads products (+ their category slugs) from the target database,
- *   2. builds a deterministic plan (seeded PRNG → stable output per `--seed`),
- *   3. emits an idempotent SQL file (`seed/reviews.sql`, gitignored): a
- *      `DELETE … WHERE id LIKE 'aeceed00-%'` header, the review `INSERT`s, then an
- *      `UPDATE products` recompute of `review_count` + both rating averages,
- *   4. on `--apply`, runs the file in one SERIALIZABLE transaction.
+ * Idempotent and reversible: every seeded row gets the id prefix `aeceed00-`. The file
+ * deletes then inserts that block, so a re-run never duplicates, and `--teardown`
+ * removes exactly the seeded rows and recomputes.
  *
- * Idempotent + reversible: every seeded row gets a recognizable id prefix
- * (`aeceed00-…`). The file delete-then-inserts that block, so re-running never
- * duplicates, and `--teardown` removes exactly the seeded rows and recomputes.
- *
- * Usage (from repo root or apps/api):
- *   pnpm --filter @aeci/api db:seed-reviews                       # dry-run: plan + write seed/reviews.sql
- *   pnpm --filter @aeci/api db:seed-reviews -- --apply            # write + execute against the local database
- *   pnpm --filter @aeci/api db:seed-reviews -- --teardown --apply # remove seeded rows + recompute
- *   pnpm --filter @aeci/api db:seed-reviews -- --seed=42 --apply  # a different deterministic set
- *
- *   # against a deployed env: reads THAT env's real catalog, then writes to it:
- *   pnpm --filter @aeci/api db:seed-reviews -- --env staging            # dry-run
- *   pnpm --filter @aeci/api db:seed-reviews -- --env staging --apply    # write
- *   pnpm --filter @aeci/api db:seed-reviews -- --env staging --teardown --apply
+ * Usage (from the repo root; a dry run unless --apply):
+ *   pnpm --filter @aeci/api db:seed-reviews --local
+ *   pnpm --filter @aeci/api db:seed-reviews --local --apply
+ *   pnpm --filter @aeci/api db:seed-reviews --env staging --seed=42 --apply
+ *   pnpm --filter @aeci/api db:seed-reviews --env staging --teardown --apply
+ *   pnpm --filter @aeci/api db:seed-reviews --env production --allow-production --teardown --apply
  */
 
 import { writeFileSync } from 'node:fs';
@@ -59,62 +42,55 @@ import {
   buildSeedSql,
   buildTeardownSql,
   mulberry32,
-  PRODUCTS_QUERY_POSTGRES,
+  PRODUCTS_QUERY,
   type Plan,
   type ProductInput,
 } from '@aeci/shared/seed-reviews';
+import type pg from 'pg';
 
-import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
-import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 import {
   describePgTarget,
-  PG_TIERS,
-  pgRows,
-  pgTargetFor,
-  pgTransaction,
-  productionRefusal,
-  type PgTier,
+  parsePgScriptArgs,
+  PgScriptError,
+  withPgClient,
+  type PgScriptArgs,
 } from './lib/pg-script';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 /** Generated, gitignored SQL artifact. */
 const OUT_FILE = 'seed/reviews.sql';
 
 // ─── Args ──────────────────────────────────────────────────────────────────────
 
-interface Args {
-  apply: boolean;
+interface SeedFlags {
   teardown: boolean;
-  remote: boolean;
-  env: string | undefined;
-  allowProduction: boolean;
-  dbFlag: string | undefined;
   out: string;
   seed: number;
 }
 
-function parseArgs(argv: string[]): Args {
-  const apply = argv.includes('--apply');
-  const teardown = argv.includes('--teardown');
-  const remote = argv.includes('--remote');
-  const allowProduction = argv.includes('--allow-production');
-
-  const seedFlag = readValueFlag(argv, '--seed');
-  const dbFlag = readValueFlag(argv, '--db');
-  const outFlag = readValueFlag(argv, '--out');
-  const env = readValueFlag(argv, '--env');
-
-  const seed = seedFlag !== undefined ? Number.parseInt(seedFlag, 10) : 0x5eed;
-
-  return { apply, teardown, remote, env, allowProduction, dbFlag, out: outFlag ?? OUT_FILE, seed };
-}
-
-/** Reads `--name=value` or `--name value`. Returns undefined if absent. */
-function readValueFlag(argv: string[], name: string): string | undefined {
-  const eq = argv.find((a) => a.startsWith(`${name}=`));
-  if (eq) return eq.slice(name.length + 1);
-  const i = argv.indexOf(name);
-  if (i !== -1 && i + 1 < argv.length) return argv[i + 1];
-  return undefined;
+/** The seeder's own flags, from what the shared parser left: `--teardown`,
+ *  `--seed <n>`, `--out <path>`. */
+export function parseSeedFlags(rest: readonly string[]): SeedFlags | string {
+  const out: SeedFlags = { teardown: false, out: OUT_FILE, seed: 0x5eed };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    const eq = a.indexOf('=');
+    const flag = eq > 0 ? a.slice(0, eq) : a;
+    if (a === '--teardown') {
+      out.teardown = true;
+      continue;
+    }
+    if (flag !== '--seed' && flag !== '--out') return `Unknown argument "${a}".`;
+    const value = eq > 0 ? a.slice(eq + 1) : rest[++i];
+    if (value === undefined) return `${flag} needs a value.`;
+    if (flag === '--out') out.out = value;
+    else {
+      const n = Number.parseInt(value, 10);
+      if (!Number.isFinite(n)) return `--seed must be an integer.`;
+      out.seed = n;
+    }
+  }
+  return out;
 }
 
 // ─── Reporting ───────────────────────────────────────────────────────────────────
@@ -155,7 +131,7 @@ function printPlanSummary(plan: Plan, products: ProductInput[]): void {
   }
 }
 
-// ─── Postgres I/O ───────────────────────────────────────────────────────────────
+// ─── Postgres I/O ─────────────────────────────────────────────────────────────
 
 interface RawProductRow {
   id: string;
@@ -164,9 +140,9 @@ interface RawProductRow {
   category_slugs: string | null;
 }
 
-/** Read the catalog from the target database. */
-async function readProducts(sdb: ScriptDb): Promise<ProductInput[]> {
-  const rows = await pgRows<RawProductRow>(sdb.client, PRODUCTS_QUERY_POSTGRES);
+/** Read the catalog the planner needs from the target tier. */
+async function readProducts(client: pg.Client): Promise<ProductInput[]> {
+  const { rows } = await client.query<RawProductRow>(PRODUCTS_QUERY);
   return rows.map((r) => ({
     id: r.id,
     slug: r.slug,
@@ -175,133 +151,108 @@ async function readProducts(sdb: ScriptDb): Promise<ProductInput[]> {
   }));
 }
 
-/** Run a generated `.sql` file in one transaction: every statement lands or none does. */
-async function applySql(sdb: ScriptDb, sql: string): Promise<void> {
-  await pgTransaction(sdb.client, async () => {
-    await sdb.client.query(sql);
-  });
+/** Run a generated `.sql` file in one transaction. The file carries no parameters. */
+async function applySql(client: pg.Client, sqlText: string): Promise<void> {
+  await client.query('BEGIN');
+  try {
+    await client.query(sqlText);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  }
 }
 
 // ─── Main ──────────────────────────────────────────────────────────────────────────
 
-export interface SeedReviewsIo {
-  env?: Readonly<Record<string, string | undefined>>;
-  /** A connection the caller owns (a spec's test database). Not ended here. */
-  sdb?: ScriptDb;
-}
-
 export async function main(
   argv: string[] = process.argv.slice(2),
-  io: SeedReviewsIo = {},
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<number> {
-  const args = parseArgs(argv);
-
-  if (args.remote && !args.env) {
-    console.error('--remote requires --env <staging|demo|production>.');
-    return 1;
+  const parsed = parsePgScriptArgs(argv, { role: 'app', supportsDryRun: true });
+  if (!parsed.ok) {
+    console.error(parsed.error);
+    return 2;
   }
-  if (args.dbFlag !== undefined) {
-    console.error(
-      '--db is gone (AECI-2636). The tier picks the database: --env <tier>, or none for local.',
-    );
-    return 1;
+  const args: PgScriptArgs = parsed.args;
+  const flags = parseSeedFlags(args.rest);
+  if (typeof flags === 'string') {
+    console.error(flags);
+    return 2;
   }
-  if (args.env !== undefined && !(PG_TIERS as readonly string[]).includes(args.env)) {
-    console.error(`--env must be one of ${PG_TIERS.join(', ')}. Got: ${args.env}`);
-    return 1;
-  }
-  const tier = (args.env ?? 'local') as PgTier;
-  if (productionRefusal(tier, args.allowProduction)) {
+  if (args.tier === 'production' && !flags.teardown) {
     console.error(
       'Refusing to seed PRODUCTION. These are synthetic reviews and production carries real\n' +
-        'user content. Pass --allow-production only if you are absolutely certain.',
+        'user content. Only --teardown may run there.',
     );
     return 1;
   }
-  const target = pgTargetFor(tier, 'app');
-  const remote = tier !== 'local';
 
-  const mode = args.teardown ? 'TEARDOWN' : args.apply ? 'APPLY' : 'DRY RUN';
+  const mode = flags.teardown ? 'TEARDOWN' : 'SEED';
+  const target = describePgTarget(args);
   console.log('── seed-reviews ───────────────────────────────────────────');
-  console.log(`Mode:   ${mode}`);
-  console.log(`Target: ${describePgTarget(target)}`);
-  console.log(`Seed:   ${args.seed}`);
-  console.log(`Out:    ${args.out}`);
+  console.log(`Mode:   ${mode}${args.dryRun ? ' (dry run)' : ''}`);
+  console.log(`Target: ${target}`);
+  console.log(`Seed:   ${flags.seed}`);
+  console.log(`Out:    ${flags.out}`);
 
-  const sdb =
-    io.sdb ?? (await openScriptDb(target, { env: io.env, applicationName: 'seed-reviews' }));
   try {
-    return await run(sdb, args, tier, remote);
-  } finally {
-    if (!io.sdb) await sdb.end();
-  }
-}
+    return await withPgClient(
+      args,
+      { env, applicationName: 'aeci-seed-reviews' },
+      async (client) => {
+        const products = await readProducts(client);
+        if (products.length === 0) {
+          console.error(`\nNo products found on ${target}. Has the catalog been promoted there?`);
+          return 1;
+        }
+        if (flags.teardown) {
+          const teardown = buildTeardownSql({ db: target, seed: flags.seed });
+          writeFileSync(flags.out, teardown);
+          console.log(`\nWrote teardown SQL → ${flags.out}`);
+          if (args.dryRun) {
+            console.log(
+              `DRY RUN: would delete reviews with id LIKE '${ID_MARKER}%' and recompute ` +
+                `${products.length} products. Re-run with --apply to execute.`,
+            );
+            return 0;
+          }
+          await applySql(client, teardown);
+          console.log('\nRemoved seeded reviews and recomputed product aggregates.');
+          return 0;
+        }
 
-async function run(sdb: ScriptDb, args: Args, tier: PgTier, remote: boolean): Promise<number> {
-  const label = { db: tier, seed: args.seed };
-  const products = await readProducts(sdb);
-  if (products.length === 0) {
+        const rng = new Rng(mulberry32(flags.seed));
+        const plan = buildPlan(products, rng, Date.now());
+        printPlanSummary(plan, products);
+        const seedSql = buildSeedSql(plan, { db: target, seed: flags.seed });
+        writeFileSync(flags.out, seedSql);
+        console.log(`\nWrote ${plan.reviews.length} review(s) → ${flags.out}`);
+        if (args.dryRun) {
+          console.log('DRY RUN: nothing executed. Re-run with --apply to write.');
+          return 0;
+        }
+        await applySql(client, seedSql);
+        console.log(`\nApplied ${plan.reviews.length} approved review(s) to ${target}.`);
+        console.log(
+          'Edge cache: detail pages are s-maxage=900. Purge product cache tags or wait.\n' +
+            'Search: affected products were touched (updated_at), so the daily Algolia sync\n' +
+            '(08:00 UTC) refreshes review_count and rating on its next run.',
+        );
+        return 0;
+      },
+    );
+  } catch (err) {
     console.error(
-      remote
-        ? `\nNo products found on ${tier}. Has the catalog been promoted there?`
-        : '\nNo products found in the local database. Seed the catalog first.',
+      err instanceof PgScriptError ? err.message : `seed-reviews failed: ${String(err)}`,
     );
     return 1;
   }
-
-  // ── Teardown: remove the seeded block + recompute ─────────────────────────────
-  if (args.teardown) {
-    const teardownSql = buildTeardownSql(label);
-    writeFileSync(args.out, teardownSql);
-    console.log(`\nWrote teardown SQL → ${args.out}`);
-    if (!args.apply) {
-      console.log(
-        `DRY RUN: would delete reviews with id LIKE '${ID_MARKER}%' and recompute ` +
-          `${products.length} products. Re-run with --apply to execute.`,
-      );
-      return 0;
-    }
-    await applySql(sdb, teardownSql);
-    console.log('\nRemoved seeded reviews and recomputed product aggregates.');
-    return 0;
-  }
-
-  // ── Plan + emit ───────────────────────────────────────────────────────────────
-  const rng = new Rng(mulberry32(args.seed));
-  const plan = buildPlan(products, rng, Date.now());
-  printPlanSummary(plan, products);
-
-  const seedSql = buildSeedSql(plan, label);
-  writeFileSync(args.out, seedSql);
-  console.log(`\nWrote ${plan.reviews.length} review(s) → ${args.out}`);
-
-  if (!args.apply) {
-    console.log(`DRY RUN: nothing executed. Re-run with --apply to write to ${tier}.`);
-    return 0;
-  }
-
-  await applySql(sdb, seedSql);
-  console.log(`\nApplied ${plan.reviews.length} approved review(s) to ${tier}.`);
-  if (remote) {
-    console.log(
-      'Edge cache: detail pages are s-maxage=900 (15-min TTL) — purge product cache tags\n' +
-        '(POST /admin/purge, see docs/CACHE_STRATEGY.md) or wait it out for rating summaries.\n' +
-        'Search: affected products were touched (updated_at), so the daily Algolia sync cron\n' +
-        '(08:00 UTC) refreshes review_count/rating in search results on its next run.',
-    );
-  } else {
-    console.log('Product rating summaries are recomputed. View them on `pnpm dev:agent`.');
-  }
-  return 0;
 }
 
 if (isEntryPoint(import.meta.url)) {
-  main()
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((err: unknown) => {
-      console.error('seed-reviews: fatal', err instanceof Error ? err.message : err);
-      process.exitCode = 1;
-    });
+  main().then(
+    (code) => process.exit(code),
+    () => process.exit(1),
+  );
 }
