@@ -506,12 +506,12 @@ export function buildSchemaPreflightStatements(
     });
 }
 
-/** What the CLIs print when a preflight read fails, above wrangler's own output. */
+/** What the CLIs print when a preflight read fails, above the database's own error. */
 export const SCHEMA_PREFLIGHT_MESSAGE =
   '✗ Refused before any read or write: the schema preflight failed. Nothing was written.\n' +
-  '  Either this tier lacks a table or column the plan names, because the checkout is\n' +
-  '  ahead of the tier (deploy the tier first, or run the CLI from the commit it runs),\n' +
-  '  or wrangler could not reach the database. The output below says which.';
+  '  This tier lacks a table or column the plan names, because the checkout is ahead of\n' +
+  '  the tier. Deploy the tier first, or run the CLI from the commit it runs. The error\n' +
+  '  below names the missing table or column.';
 
 // ─── The probes the CLI ran before AECI-2612 (oracles for the specs) ─────────
 
@@ -528,13 +528,22 @@ export const SCHEMA_PREFLIGHT_MESSAGE =
 export function ddlHasVendorHeldColumns(ddl: string | null | undefined): boolean {
   // Used for both anchor tables: `integrations` (migration 0044) and
   // `connector_evidenced_pairs` (migration 0049, AECI-1088).
+  return ddlHasColumn(ddl, 'claimed_at') && ddlHasColumn(ddl, 'origin');
+}
+
+/**
+ * Does a table-definition read name `column` as a column? Two shapes reach here. A
+ * SQLite `CREATE TABLE` text names a column followed by its declared type, so a CHECK
+ * expression does not count. The Postgres read ({@link tableDdlQuery}) is the column
+ * names alone, each double-quoted, so a whole quoted token counts.
+ */
+function ddlHasColumn(ddl: string | null | undefined, column: string): boolean {
   if (typeof ddl !== 'string') return false;
-  const has = (column: string) =>
-    new RegExp(
-      `[(,]\\s*[\`"\\[]?${column}[\`"\\]]?\\s+(text|integer|int|real|blob|numeric)\\b`,
-      'i',
-    ).test(ddl);
-  return has('claimed_at') && has('origin');
+  if (/^\s*("[a-z0-9_]+"\s*)+$/.test(ddl)) return ddl.split(/\s+/).includes(`"${column}"`);
+  return new RegExp(
+    `[(,]\\s*[\`"\\[]?${column}[\`"\\]]?\\s+(text|integer|int|real|blob|numeric)\\b`,
+    'i',
+  ).test(ddl);
 }
 
 /**
@@ -583,13 +592,13 @@ export const PAGE_VIEWS_DDL_SQL = tableDdlQuery('page_views');
 /** Does this `page_views` DDL carry 0067's pair columns? The last one added is the
  *  test. An oracle for the specs. */
 export function ddlHasPageViewPairColumns(ddl: string | null | undefined): boolean {
-  return typeof ddl === 'string' && /[`"[]?pair_product_b_id[`"\]]?\s+text\b/i.test(ddl);
+  return ddlHasColumn(ddl, 'pair_product_b_id');
 }
 
 /** Does this `audit_log` DDL carry 0063's columns? The last one added is the test. An
  *  oracle for the specs. */
 export function ddlHasAuditVendorColumns(ddl: string | null | undefined): boolean {
-  return typeof ddl === 'string' && /[`"[]?vendor_entitlement_status[`"\]]?\s+text\b/i.test(ddl);
+  return ddlHasColumn(ddl, 'vendor_entitlement_status');
 }
 
 /**
@@ -1102,31 +1111,45 @@ export interface ProductDeleteArgs {
   recount?: { productIds: readonly string[]; recomputeSql: string };
 }
 
-/** The token the plan's first statement raises when a vendor-held row appeared in
- *  scope after the footprint check. `json()` on it is malformed JSON, so it errors. */
+/** The token the plan's first statement raises, through `aeci_abort`, when a vendor-held
+ *  row appeared in scope after the footprint check. */
 export const RETRACT_VENDOR_HELD_TOKEN = 'retract-product-vendor-held-row-in-scope';
 
 /**
- * Did an `--apply` execute fail because the plan's vendor-held sentinel fired?
+ * Did an `--apply` run fail because the plan's vendor-held sentinel fired?
  *
- * SQLite reports only "malformed JSON" and never echoes the argument, so the token
- * cannot be matched directly. The match is still unambiguous: the sentinel is the only
- * `json()` call in the plan that can raise it. The tombstones use `json_object`, and the
- * license audit rows call `json()` only on the constants `'true'` and `'false'`.
- * `output` is whatever the failed execute printed, stderr and stdout together.
+ * The sentinel calls `aeci_abort` with {@link RETRACT_VENDOR_HELD_TOKEN}, which raises
+ * SQLSTATE `AE001` with the token as its message. Only the token counts: another abort,
+ * or a connection or credentials failure, is not this one. `error` is what the run threw,
+ * or text it printed.
  */
-export function isVendorHeldAbort(output: string): boolean {
-  return isAbortError(output, RETRACT_VENDOR_HELD_TOKEN);
+export function isVendorHeldAbort(error: unknown): boolean {
+  if (!isAbortError(error, RETRACT_VENDOR_HELD_TOKEN)) return false;
+  const text = typeof error === 'string' ? error : errorText(error);
+  return text.includes(RETRACT_VENDOR_HELD_TOKEN);
+}
+
+/** Every message on an error and its `cause` chain, joined. */
+function errorText(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    parts.push(String((current as { message?: unknown }).message ?? ''));
+    current = (current as { cause?: unknown }).cause;
+  }
+  return parts.join('\n');
 }
 
 /** What the CLI prints when {@link isVendorHeldAbort} is true, instead of the generic
- *  wrangler-failure hint about credentials. */
+ *  connection-failure hint. */
 export const VENDOR_HELD_ABORT_MESSAGE =
   '✗ Aborted before any write: a vendor-held integration or connector-evidenced pair\n' +
   "  (claimed by its owner, or created by a vendor) entered this product's scope after the\n" +
-  '  dry run. Nothing was written to D1, and Algolia and the cache were not touched.\n' +
-  '  Re-run without --apply to see it. The owner retires the row, or AECi rules on it first\n' +
-  '  (ADR 0035).';
+  '  dry run. Nothing was written to the database, and Algolia and the cache were not\n' +
+  '  touched. Re-run without --apply to see it. The owner retires the row, or AECi rules\n' +
+  '  on it first (ADR 0035).';
 
 const AUDIT_COLS = `"id","actor_id","actor_type","action","entity_type","entity_id","before_state","metadata","created_at"`;
 

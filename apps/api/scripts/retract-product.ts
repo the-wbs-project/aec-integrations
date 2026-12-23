@@ -1,16 +1,16 @@
 /**
  * retract-product.ts — Tier-0 ops CLI to remove a promoted product from a deployed
- * D1 (ADR 0016). The app has no product-delete path (`promote` only upserts), so a
+ * database. The app has no product-delete path (`promote` only upserts), so a
  * mis-promoted / duplicate product — e.g. a stub that disambiguated to `box-2`
  * because `box` already existed — is removed by hand. This is the Node shell around
- * the tested core (`src/lib/retract-product.ts`): it supplies argv, the
- * `wrangler d1 execute` I/O, credentials, and `console`. Same shape as
- * `reconcile-product-counts.ts` / `purge-algolia-orphans.ts`.
+ * the tested core (`src/lib/retract-product.ts`): it supplies argv, the Postgres I/O
+ * (`scripts/lib/pg-script.ts`, AECI-2636, DRAFT pending the go ruling AECI-2600),
+ * credentials, and `console`. Same shape as `reconcile-product-counts.ts`.
  *
  * WHAT IT DOES (on `--apply`):
- *   1. D1: ordered child→parent delete of the product + everything hanging off it,
+ *   1. Database: ordered child→parent delete of the product + everything hanging off it,
  *      with a tombstone `audit_log` row for each deleted domain row, in the SAME
- *      `wrangler d1 execute` batch (§26.1, AECI-687 — see the core-lib header).
+ *      SERIALIZABLE transaction (§26.1, AECI-687 — see the core-lib header).
  *      The same batch stamps `vendors.updated_at` on every vendor whose products sit
  *      on a deleted or detached edge, so the 08:00 Algolia sync rewrites their reach counts
  *      (AECI-2193, `vendorReachStampSql`). It also recomputes `integration_count` on
@@ -51,20 +51,23 @@
  *     other vendor-held row, and a connector catalogue, still refuses.
  *   - Refuses a connector catalogue or connector stub mapping ALWAYS, `--force` or
  *     not: the connector-catalogue sync owns those rows.
- *   - Refuses `production` writes without `--allow-production`.
+ *   - Refuses any `production` run, a dry run included, without `--allow-production`.
+ *   - A dry run connects as the `readonly` role, `--apply` as `app`.
  *   - Writes the §26.1 tombstones itself (`product.deleted`, `integration.deleted`,
  *     `integration.updated`, `review.deleted`, `product_version.deleted`,
  *     `license.unassigned`), actor
  *     `system`, operator named by `--operator <email>` in `metadata.operator`.
  *
- * USAGE (from apps/api; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID):
+ * USAGE (from apps/api). The connection string comes from `AECI_PG_URL_<TIER>_READONLY`
+ * for a dry run and `AECI_PG_URL_<TIER>_APP` for `--apply`. The sitemap put still uses
+ * `wrangler kv`, so a deployed tier also needs CLOUDFLARE_API_TOKEN with Workers KV edit:
  *   # dry-run — read + report footprint, delete nothing:
- *   pnpm --filter @aeci/api ops:retract-product -- --slug box-2 --env production
- *   # apply (production requires the extra guard flag):
+ *   pnpm --filter @aeci/api ops:retract-product -- --slug box-2 --env production --allow-production
+ *   # apply:
  *   pnpm --filter @aeci/api ops:retract-product -- --slug box-2 --env production --apply --allow-production
  *   # withdraw a connector and the pairs it delivers (dry run lists them):
- *   pnpm --filter @aeci/api ops:retract-product -- --slug rivets-sync --env production --withdraw-connector
- *   # by id, against the local seeded D1:
+ *   pnpm --filter @aeci/api ops:retract-product -- --slug rivets-sync --env production --allow-production --withdraw-connector
+ *   # by id, against the local Postgres:
  *   pnpm --filter @aeci/api ops:retract-product -- --id <uuid> --local --apply
  *
  * Side-effect credentials (best-effort; missing → warn + print the manual command):
@@ -116,20 +119,30 @@ import {
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
 
-import { recomputeSql, retiredColumnsOf } from './reconcile-product-counts';
+import { recomputeSql } from './reconcile-product-counts';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+import {
+  describePgTarget,
+  pgChanges,
+  pgRows,
+  pgTargetFor,
+  pgTransaction,
+  productionRefusal,
+  type PgTier,
+} from './lib/pg-script';
+import { openScriptDb, type ScriptDb } from './lib/pg-script-db';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
-// The preview tier retired with AECI-1268; `--local` still reads the local D1.
-const D1_ENVS = ['staging', 'demo', 'production'] as const;
-type D1Env = (typeof D1_ENVS)[number];
+// The preview tier retired with AECI-1268; `--local` reads the local Postgres.
+const DEPLOYED_ENVS = ['staging', 'demo', 'production'] as const;
+type DeployedEnv = (typeof DEPLOYED_ENVS)[number];
 
-/** Which Algolia index env a D1 env de-indexes against. Every deployed D1 env has
+/** Which Algolia index env a deployed tier de-indexes against. Every deployed tier has
  *  its own `<env>_*` index set in `@aeci/shared/algolia` (including `demo`, which
  *  runs the same sync/drift crons as staging/production), so the mapping is 1:1.
  *  Only `--local` skips Algolia — it has no `target.env` (see `deindexAlgolia`). */
-function algoliaEnvFor(env: D1Env): AlgoliaEnv {
+function algoliaEnvFor(env: DeployedEnv): AlgoliaEnv {
   switch (env) {
     case 'staging':
       return 'staging';
@@ -140,13 +153,12 @@ function algoliaEnvFor(env: D1Env): AlgoliaEnv {
   }
 }
 
-interface Target {
-  label: string;
-  db: string;
-  flags: string[];
-  remote: boolean;
-  /** undefined for --local (the local D1 has no matching remote Algolia env). */
-  env: D1Env | undefined;
+/** The tier. The database is reached over `pg` (`scripts/lib/pg-script.ts`). `flags` and
+ *  `remote` still select the tier's `TAXONOMY_KV` for the `wrangler kv` sitemap put. */
+interface Target extends RetractCliTarget {
+  tier: PgTier;
+  /** undefined for --local (the local database has no matching remote Algolia env). */
+  env: DeployedEnv | undefined;
 }
 
 function readValueFlag(argv: string[], name: string): string | undefined {
@@ -159,22 +171,16 @@ function readValueFlag(argv: string[], name: string): string | undefined {
 
 function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
-    return {
-      label: 'local',
-      db: 'aeci-app-preview',
-      flags: ['--local'],
-      remote: false,
-      env: undefined,
-    };
+    return { label: 'local', tier: 'local', flags: ['--local'], remote: false, env: undefined };
   }
   const env = readValueFlag(argv, '--env');
-  if (!env || !(D1_ENVS as readonly string[]).includes(env)) {
+  if (!env || !(DEPLOYED_ENVS as readonly string[]).includes(env)) {
     throw new Error(
-      `Set --env ${D1_ENVS.join('|')} (or --local for the seeded local D1). Got: ${env ?? '(unset)'}.`,
+      `Set --env ${DEPLOYED_ENVS.join('|')} (or --local for the local Postgres). Got: ${env ?? '(unset)'}.`,
     );
   }
-  const e = env as D1Env;
-  return { label: e, db: `aeci-app-${e}`, flags: ['--env', e, '--remote'], remote: true, env: e };
+  const e = env as DeployedEnv;
+  return { label: e, tier: e, flags: ['--env', e, '--remote'], remote: true, env: e };
 }
 
 function resolveProductTarget(argv: string[]): RetractTarget {
@@ -186,63 +192,23 @@ function resolveProductTarget(argv: string[]): RetractTarget {
   throw new Error('Identify the product with --slug <slug> or --id <uuid>.');
 }
 
-// ─── Wrangler I/O (mirrors reconcile-product-counts.ts) ──────────────────────
+// ─── Postgres I/O ────────────────────────────────────────────────────────────
 
-interface D1ExecResult<T> {
-  results: T[];
-  success: boolean;
-  meta?: { changes?: number };
-}
-
-function parseWranglerJson<T>(stdout: string): D1ExecResult<T>[] {
-  const start = stdout.indexOf('[');
-  if (start === -1) throw new Error(`Unexpected wrangler output (no JSON):\n${stdout}`);
-  return JSON.parse(stdout.slice(start)) as D1ExecResult<T>[];
-}
-
-function wranglerMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-}
-
-const WRANGLER_HINT =
-  'Run via pnpm so wrangler is on PATH:\n  pnpm --filter @aeci/api ops:retract-product -- …';
-
-/** A failed `wrangler d1 execute`, carrying what it printed so a caller can classify
- *  the failure (the vendor-held sentinel) before falling back to the generic hint. */
-class D1ExecError extends Error {
-  constructor(
-    message: string,
-    readonly output: string,
-  ) {
-    super(message);
+/** A failed preflight read: the tier lacks a table or column the plan names. */
+async function preflightFails(sdb: ScriptDb, statements: readonly string[]): Promise<unknown> {
+  for (const statement of statements) {
+    try {
+      await sdb.client.query(statement);
+    } catch (err) {
+      return err;
+    }
   }
-}
-
-function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
-  const res = spawnSync(
-    'wrangler',
-    ['d1', 'execute', target.db, ...target.flags, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (res.error) {
-    if (wranglerMissing(res.error)) throw new Error(`\`wrangler\` not found. ${WRANGLER_HINT}`);
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit and Account→Workers KV Storage→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
-      : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
-    throw new D1ExecError(
-      `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
-      `${res.stderr ?? ''}\n${res.stdout ?? ''}`,
-    );
-  }
-  return parseWranglerJson<T>(res.stdout);
+  return null;
 }
 
 // ─── Side effects ────────────────────────────────────────────────────────────
 
-/** One index's objects to delete. objectID = the D1 row id for every entity. */
+/** One index's objects to delete. objectID = the database row id for every entity. */
 interface DeindexBatch {
   entity: 'products' | 'integrations';
   ids: readonly string[];
@@ -258,7 +224,11 @@ function purgeIdsFlag(batches: readonly DeindexBatch[]): string {
  * and pair record in `integrations`. One batch per index, then a wait and a consistent
  * read of each id. Returns whether every object is gone.
  */
-async function deindexAlgolia(target: Target, batches: readonly DeindexBatch[]): Promise<boolean> {
+async function deindexAlgolia(
+  target: Target,
+  batches: readonly DeindexBatch[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<boolean> {
   const algoliaEnv = target.env ? algoliaEnvFor(target.env) : undefined;
   const manual = `ops:purge-algolia-orphans -- --env ${algoliaEnv ?? '<env>'} --ids ${purgeIdsFlag(batches)} --apply`;
   if (!algoliaEnv) {
@@ -268,7 +238,7 @@ async function deindexAlgolia(target: Target, batches: readonly DeindexBatch[]):
     );
     return false;
   }
-  const creds = resolveAlgoliaCreds(algoliaEnv, process.env);
+  const creds = resolveAlgoliaCreds(algoliaEnv, env);
   if (!creds.appId || !creds.apiKey) {
     console.warn(
       '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep orphans. ' +
@@ -336,51 +306,70 @@ function markSitemapDirty(target: RetractCliTarget): boolean {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-export async function main(argv: string[]): Promise<number> {
+export interface RetractProductIo {
+  env?: Readonly<Record<string, string | undefined>>;
+  /** A connected database, for a spec. The script opens and ends its own otherwise. */
+  sdb?: ScriptDb;
+}
+
+export async function main(argv: string[], io: RetractProductIo = {}): Promise<number> {
+  const env = io.env ?? process.env;
+  const target = resolveTarget(argv);
+  const productTarget = resolveProductTarget(argv);
+  // Every production connection needs the flag, a dry run included (`pg-script.ts`).
+  const refusal = productionRefusal(target.tier, argv.includes('--allow-production'));
+  if (refusal) {
+    console.error(refusal);
+    return 1;
+  }
+  const apply = argv.includes('--apply');
+  // A dry run only reads, so it connects as the read-only role.
+  const pgTarget = pgTargetFor(target.tier, apply ? 'app' : 'readonly');
+  const sdb = io.sdb ?? (await openScriptDb(pgTarget, { env, applicationName: 'retract-product' }));
+  try {
+    return await run(argv, env, target, productTarget, describePgTarget(pgTarget), sdb);
+  } finally {
+    if (!io.sdb) await sdb.end();
+  }
+}
+
+async function run(
+  argv: string[],
+  env: Readonly<Record<string, string | undefined>>,
+  target: Target,
+  productTarget: RetractTarget,
+  where: string,
+  sdb: ScriptDb,
+): Promise<number> {
   const apply = argv.includes('--apply');
   const force = argv.includes('--force');
   // AECI-2047: a withdrawal deletes the connector's pairs, so it implies the pair flag.
   const withdrawConnector = argv.includes(WITHDRAW_CONNECTOR_FLAG);
   const deleteEvidencedPairs = argv.includes(DELETE_EVIDENCED_PAIRS_FLAG) || withdrawConnector;
-  const target = resolveTarget(argv);
-  const productTarget = resolveProductTarget(argv);
-
-  if (target.remote && !process.env.CLOUDFLARE_API_TOKEN) {
-    console.warn('⚠  CLOUDFLARE_API_TOKEN is unset — wrangler --remote will fail to authenticate.');
-  }
-  if (apply && target.label === 'production' && !argv.includes('--allow-production')) {
-    console.error(
-      'Refusing to --apply against PRODUCTION without --allow-production. Re-run with both if intended.',
-    );
-    return 1;
-  }
 
   console.log(`── retract-product ─────────────────────────────────────────`);
   console.log(`Mode:  ${apply ? 'APPLY' : 'DRY RUN'}`);
-  console.log(
-    `DB:    ${target.db}${target.remote ? ` (--env ${target.label}, remote)` : ' (local)'}`,
-  );
+  console.log(`DB:    ${where}`);
   console.log('');
 
   // 0. AECI-2612: prove the tier carries every table and column the schema says the plan
   // may name. A tier behind this checkout fails here, before any read of its rows and
-  // before any write. Until AECI-2612 the CLI probed `sqlite_master` and narrowed the
+  // before any write. Until AECI-2612 the CLI probed the tier's DDL and narrowed the
   // plan instead; a missing column could then switch the vendor-held refusal off.
-  try {
-    runD1(target, buildSchemaPreflightStatements(RETRACT_PRODUCT_SCHEMA).join('\n'));
-  } catch (err) {
-    if (err instanceof D1ExecError) {
-      console.error(SCHEMA_PREFLIGHT_MESSAGE);
-      console.error(err.message);
-      return 1;
-    }
-    throw err;
+  const preflight = await preflightFails(
+    sdb,
+    buildSchemaPreflightStatements(RETRACT_PRODUCT_SCHEMA),
+  );
+  if (preflight) {
+    console.error(SCHEMA_PREFLIGHT_MESSAGE);
+    console.error(preflight instanceof Error ? preflight.message : String(preflight));
+    return 1;
   }
 
   // 1. Resolve the product.
-  const product = runD1<ProductRow>(target, buildProductLookupSql(productTarget))[0]?.results[0];
+  const [product] = await pgRows<ProductRow>(sdb.client, buildProductLookupSql(productTarget));
   if (!product) {
-    console.error(`No product found for ${JSON.stringify(productTarget)} in ${target.db}.`);
+    console.error(`No product found for ${JSON.stringify(productTarget)} on ${target.label}.`);
     return 1;
   }
 
@@ -402,8 +391,8 @@ export async function main(argv: string[]): Promise<number> {
     pageViewPairColumns,
     evidencedContestAnchor,
   } = retractSchemaOptions();
-  const rawFootprint = runD1<RawFootprintRow>(
-    target,
+  const [rawFootprint] = await pgRows<RawFootprintRow>(
+    sdb.client,
     buildFootprintSql(product.id, {
       vendorHeldColumns,
       vendorHeldPairColumns,
@@ -413,7 +402,7 @@ export async function main(argv: string[]): Promise<number> {
       licensesTable,
       productDataObjectsTable,
     }),
-  )[0]?.results[0];
+  );
   if (!rawFootprint) {
     console.error('Could not read footprint (empty result).');
     return 1;
@@ -423,11 +412,11 @@ export async function main(argv: string[]): Promise<number> {
   console.log('');
   // AECI-2047: a withdrawal lists exactly which pairs it would delete, before any gate.
   if (withdrawConnector) {
-    const listing = runD1<ConnectorPairListingRow>(
-      target,
+    const listing = await pgRows<ConnectorPairListingRow>(
+      sdb.client,
       buildConnectorPairListingSql(product.id),
-    )[0]?.results;
-    console.log(formatConnectorPairListing(listing ?? []));
+    );
+    console.log(formatConnectorPairListing(listing));
     console.log('');
   }
 
@@ -479,7 +468,7 @@ export async function main(argv: string[]): Promise<number> {
   if (!apply) {
     console.log('DRY RUN — nothing deleted.');
     console.log(
-      `On --apply: delete the above from ${target.db}, de-index Algolia object ${product.id},`,
+      `On --apply: delete the above from ${target.label}, de-index Algolia object ${product.id},`,
     );
     console.log(
       'recompute the endpoint counts and de-index the edge records, stamp the vendors whose',
@@ -491,20 +480,18 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  // 5. Apply: edge scope read → D1 delete (one execute, ordered statements) → Algolia →
+  // 5. Apply: edge scope read → delete (one transaction, ordered statements) → Algolia →
   //    sitemap → follow-ups.
   // AECI-2249: read the edges the delete removes and the other products they touch, now,
   // after the gate. A row that enters scope in the seconds before the execute is caught
   // by the drift and count follow-ups.
   const edgeScope = parseEdgeScope(
-    runD1<EdgeScopeRow>(
-      target,
+    await pgRows<EdgeScopeRow>(
+      sdb.client,
       buildEdgeScopeSql(product.id, { includePairs: deleteEvidencedPairs }),
-    )[0]?.results ?? [],
+    ),
   );
-  // The reconciler's own DDL probes, so the recount matches what it checks for drift.
-  const countColumns = retiredColumnsOf(target);
-  console.log('Deleting from D1…');
+  console.log('Deleting from the database…');
   const statements = buildDeleteStatements({
     product,
     footprint,
@@ -529,27 +516,30 @@ export async function main(argv: string[]): Promise<number> {
     claimAeciCorrectionsTable,
     recount: {
       productIds: edgeScope.recountProductIds,
-      recomputeSql: recomputeSql(countColumns),
+      // The reconciler's own recount. Postgres starts from one baseline that carries every
+      // column it names (ADR 0065), so there is no tier DDL to probe.
+      recomputeSql: recomputeSql(),
     },
   })
     // AECI-2257: the product's joins and integrations are gone, so its terms' stored
-    // counts move. Same execute, after the plan.
-    .concat(taxonomyStoredCounts ? taxonomyRecountStatements() : [])
-    .join('\n');
-  let results: D1ExecResult<unknown>[];
+    // counts move. Same transaction, after the plan.
+    .concat(taxonomyStoredCounts ? taxonomyRecountStatements() : []);
+  let changed = 0;
   try {
-    results = runD1<unknown>(target, statements);
+    // One SERIALIZABLE transaction: all of it lands, or none (as one D1 execute did).
+    await pgTransaction(sdb.client, async () => {
+      for (const statement of statements) changed += await pgChanges(sdb.client, statement);
+    });
   } catch (err) {
     // AECI-1088: the plan's first statement aborts when a vendor-held row entered scope
-    // after the dry run. Say that, not the generic credentials hint.
-    if (err instanceof D1ExecError && isVendorHeldAbort(err.output)) {
+    // after the dry run. Say that, not the generic failure.
+    if (isVendorHeldAbort(err)) {
       console.error(VENDOR_HELD_ABORT_MESSAGE);
       return 1;
     }
     throw err;
   }
-  const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
-  console.log(`✓ D1: ${changed} row(s) written across ${results.length} statement(s),`);
+  console.log(`✓ Database: ${changed} row(s) written across ${statements.length} statement(s),`);
   console.log('   tombstones included (product.deleted + one per deleted edge/review/version).');
   console.log(
     `   Recomputed integration_count on ${edgeScope.recountProductIds.length} endpoint product(s).`,
@@ -559,10 +549,14 @@ export async function main(argv: string[]): Promise<number> {
   const edgeIds = [...edgeScope.integrationIds, ...edgeScope.pairIds];
   let deindexed = false;
   if (!argv.includes('--skip-algolia'))
-    deindexed = await deindexAlgolia(target, [
-      { entity: 'products', ids: [product.id] },
-      { entity: 'integrations', ids: edgeIds },
-    ]);
+    deindexed = await deindexAlgolia(
+      target,
+      [
+        { entity: 'products', ids: [product.id] },
+        { entity: 'integrations', ids: edgeIds },
+      ],
+      env,
+    );
   else console.log('Algolia: skipped (--skip-algolia).');
   console.log('');
 
@@ -571,7 +565,7 @@ export async function main(argv: string[]): Promise<number> {
   if (cacheSkipped) console.log('Cache: skipped (--skip-cache).');
 
   console.log('');
-  console.log(`✓ Retracted "${product.name}" (${product.slug}) from ${target.db}.`);
+  console.log(`✓ Retracted "${product.name}" (${product.slug}) from ${target.label}.`);
   console.log('');
   console.log(
     formatFollowUps(

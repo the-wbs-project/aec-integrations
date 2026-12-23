@@ -2129,6 +2129,9 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   `liveIntegrationSqlIf` (`@aeci/shared/live-integration`), which degrades to `1 = 1` on a tier
   without migration `0044`. `reconcile-product-counts.ts` runs daily against production, so an
   unprobed filter would fail it every morning between the merge and the next prod promote.
+  *(Draft, AECI-2636, pending the go ruling AECI-2600: on Postgres every tier starts from one
+  baseline migration with every column, so `reconcile-product-counts.ts` and `ops:retract-product`
+  no longer probe. They pass the migrated column set.)*
 
   **The asserted list** (`LOCKSTEP_SITES`). **Both arms at every site (AECI-1091).** Each entry
   names the arms it reads (`arms`), and every counting site reads both except X3 (below).

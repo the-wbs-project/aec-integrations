@@ -332,8 +332,9 @@ it. You are executing a decision, not making one.
    itself: both endpoints, the connector, their vendors and each deleted row's pair page
    (AECI-2352). Without the token it prints the `POST /admin/purge` calls for you to run.
 4. Afterwards: `db:reconcile-algolia-drift -- --env production` to measure orphans (purge with
-   `--apply --allow-production`), then `RECONCILE_ENV=production db:reconcile-counts` as an
-   independent check on the count repair (repair with `-- --fix --allow-production`). The
+   `--apply --allow-production`), then `RECONCILE_ENV=production db:reconcile-counts --
+   --allow-production` as an independent check on the count repair (repair with `-- --fix
+   --allow-production`). The
    consumer repairs product counts inside each delete batch (AECI-2224). So a run that stopped
    part way leaves no product count drift from the batches that did commit. Re-run it to finish
    the rest. The taxonomy term counts are recomputed once, after the last batch. A re-run with
@@ -406,20 +407,28 @@ absence of the foreign key that caused it.
 
 ## Retracting a product or vendor by hand
 
-`ops:retract-product` and `ops:retract-vendor` (`apps/api/scripts/`) delete from D1 and de-index
-Algolia. A product retract de-indexes the product and every integration and pair record it
+`ops:retract-product` and `ops:retract-vendor` (`apps/api/scripts/`) delete from the app database
+and de-index Algolia. A product retract de-indexes the product and every integration and pair record it
 deletes from `<env>_integrations` (AECI-2249). The same delete batch recomputes
 `integration_count` on every other product those edges touched. On `--apply` they also mark the
 sitemap dirty (AECI-1945). They put `sitemap:dirty` in
 `TAXONOMY_KV` through `wrangler kv`, so the next `sitemap-rebuild` tick drops the URLs within
-15 minutes. A dry run writes nothing. A remote run needs a `CLOUDFLARE_API_TOKEN` with D1 Edit
-and Workers KV Storage Edit. A token with D1 Edit alone deletes the rows but cannot set the flag.
+15 minutes. A dry run writes nothing.
+
+**Connection (AECI-2636, DRAFT for the Postgres move, pending the go ruling AECI-2600).** Both
+CLIs connect straight to the tier's Postgres through `scripts/lib/pg-script.ts`. A dry run
+connects as the read-only role, from `AECI_PG_URL_<TIER>_READONLY`. `--apply` connects as the app
+role, from `AECI_PG_URL_<TIER>_APP`. Export the one you need in the shell first. Every
+production run needs `--allow-production`, a dry run included. The delete runs in one
+transaction, so it lands whole or not at all. The sitemap flag still goes through `wrangler kv`,
+so a deployed run also needs a `CLOUDFLARE_API_TOKEN` with Workers KV Storage Edit. Without it
+the rows are deleted, and the follow-up list prints the manual flag command.
 
 **A run first checks the tier carries the schema (AECI-2612).** Both CLIs read every optional
 table and column off the Drizzle schema in the checkout, then run one zero-row read per table
-before anything else. A run that prints "the schema preflight failed" wrote nothing. Either the
-tier is behind the checkout, or wrangler could not reach it, and the output below the message says
-which. For the first, deploy the tier, or run the CLI from the commit the tier runs. Before
+before anything else. A run that prints "the schema preflight failed" wrote nothing. The tier is
+behind the checkout, and the database error below the message names the missing table or column.
+Deploy the tier, or run the CLI from the commit the tier runs. Before
 AECI-2612 the CLIs probed the tier's own DDL and quietly narrowed the plan instead.
 
 Each run then prints the steps it cannot do itself, numbered in run order. Work down that list.
@@ -435,7 +444,8 @@ For a production product it is:
    run already removed its own records. A product run says how many edge records it removed. It
    should report no orphan. When the run says it did not de-index, the drift check finds those
    records. Re-run it with `--apply --allow-production`.
-4. Check the product counts: `RECONCILE_ENV=production db:reconcile-counts`. This is a check too.
+4. Check the product counts: `RECONCILE_ENV=production db:reconcile-counts -- --allow-production`.
+   This is a check too.
    The step says how many endpoint counts the delete recomputed. It should report no drift. A
    vendor run has no such step, because a retractable vendor owns no product.
 5. Upstream. For a product, `delete_product` in the review app, read back the 404, then
@@ -513,12 +523,14 @@ catalogue.
    run no longer lists a catalogue.
 2. **Dry run.** It prints the footprint and one line per pair the run would delete, with each
    pair's endpoints, hold, builder and claim count. Put the product's slug in place of `SLUG`.
-   To rehearse on staging, use `--env staging` instead. Staging needs no `--allow-production`. A
+   It connects as the read-only role, so export `AECI_PG_URL_PRODUCTION_READONLY` first. To
+   rehearse on staging, use `--env staging` and the staging variable instead. Staging needs no
+   `--allow-production`. A
    dry run that ends "Refusing without --force" names what else the delete would destroy, such
    as an integration where the product is an endpoint. Stop and check that with Chris.
 
 ```bash
-pnpm --filter @aeci/api ops:retract-product -- --slug SLUG --env production --withdraw-connector
+pnpm --filter @aeci/api ops:retract-product -- --slug SLUG --env production --allow-production --withdraw-connector
 ```
 
 3. **Check every listed pair with Chris.** A claimed pair is the vendor's text. Withdrawing it is a
@@ -526,15 +538,18 @@ pnpm --filter @aeci/api ops:retract-product -- --slug SLUG --env production --wi
    "Unclaimed" or "claimed" is the vendor hold. "3 claim(s)" counts the listing's data-flow claims
    (`claims` rows), which the delete removes with their attestations. It is not a vendor claim. A
    pair can be unclaimed and still show claims.
-4. **Note the restore point.** From `apps/api`, run the command below and keep the bookmark it
-   prints. Use `staging` in both places on staging.
+4. **Note the restore point.** Write down the current UTC time, to the minute. PlanetScale's
+   point-in-time recovery restores to any moment from 2 days ago up to 5 minutes ago (ADR 0065).
+   So a bad withdrawal must be caught within 2 days. The restore steps are in
+   `docs/runbooks/postgres-restore-repoint.md`.
 
 ```bash
-npx wrangler d1 time-travel info aeci-app-production --env production
+date -u +%Y-%m-%dT%H:%MZ
 ```
 
-5. **Apply.** Production needs Chris's go-ahead and `--allow-production`. Add `--force` only if the
-   dry run listed blockers (integrations, reviews, versions or a live license) you also mean to
+5. **Apply.** Production needs Chris's go-ahead and `--allow-production`. It connects as the app
+   role, so export `AECI_PG_URL_PRODUCTION_APP` first. Add `--force` only if the dry run listed
+   blockers (integrations, reviews, versions or a live license) you also mean to
    delete.
 
 ```bash
@@ -543,7 +558,7 @@ pnpm --filter @aeci/api ops:retract-product -- --slug SLUG --env production --wi
 
 6. **Work down the printed follow-ups**, as in "Retracting a product or vendor by hand" above.
    The run de-indexes each withdrawn pair from `<env>_integrations`. It also recomputes each
-   endpoint's `integration_count` in the delete batch. So the Algolia drift check and the count
+   endpoint's `integration_count` in the delete transaction. So the Algolia drift check and the count
    check should both come back clean. If either reports work, tell Chris before you fix it.
 
    The purge needs `ADMIN_PURGE_TOKEN`. Skip it if a 15-minute lag is acceptable, because detail
