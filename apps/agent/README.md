@@ -62,7 +62,7 @@ One export serves both models, so there is still one Durable Object class and no
 
 Opus 5.5 costs $4 in, $20 out, $0.20 cache read and $5 cache write per million tokens, twice Sonnet. A question asked to both columns costs about three times a Sonnet-only one.
 
-The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-spike` pinned in `src/app.ts`.
+The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-spike` pinned in `src/app.ts`. Every call skips the gateway's response cache (`src/lib/gateway.ts`). The gateway has caching on, and a cached answer would repeat an earlier eval run, could predate a catalog change, and would report no model cost.
 
 The gateway has authentication on. The Worker still needs no gateway token. It reaches the gateway over the `AI` binding, and Cloudflare treats binding calls as already authenticated within the account. Only a call over plain HTTP would need the `cf-aig-authorization` header.
 
@@ -165,7 +165,7 @@ It checks, cheapest first:
 
 **Why middleware and not an agent hook.** In Flue 2.3.1 no hook can skip the model call. `useAgentStart` can only append or throw, and a throw lands after the message is already in the conversation's history, so Sonnet would read it next turn.
 
-**The gate** (`src/lib/gate.ts`) calls `@cf/cloudflare/clef-flash` through `env.AI.run()` with `{ gateway: { id: 'aeci-agent-spike' } }`, the same gateway as Sonnet. It asks three typed questions: `on_topic` and `instruction_attack` (yes/no probabilities) and `question_type` (one of seven kinds, recorded only). It blocks clear misses only. The uncertain middle goes on to Sonnet. If Clef errors, times out or answers in an unknown shape, the message goes on to Sonnet and the record says why.
+**The gate** (`src/lib/gate.ts`) calls `@cf/cloudflare/clef-flash` through `env.AI.run()` with `{ gateway: { id: 'aeci-agent-spike', skipCache: true } }`, the same gateway as Sonnet. It asks three typed questions: `on_topic` and `instruction_attack` (yes/no probabilities) and `question_type` (one of seven kinds, recorded only). It blocks clear misses only. The uncertain middle goes on to Sonnet. If Clef errors, times out or answers in an unknown shape, the message goes on to Sonnet and the record says why.
 
 **Every number is config.** Caps, thresholds, the timeout and Clef's price are in `src/lib/chat-config.ts`. The thresholds are first guesses for the eval suite (AECI-2493) to tune.
 

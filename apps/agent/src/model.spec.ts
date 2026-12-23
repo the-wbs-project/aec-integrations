@@ -1,6 +1,7 @@
 import { createModels } from '@earendil-works/pi-ai';
 import * as fluePrivate from '@flue/runtime/internal';
 import { describe, expect, it } from 'vitest';
+import { aiGatewayOptions } from './lib/gateway';
 
 import {
   BINDING_MODEL_ID,
@@ -49,7 +50,9 @@ function recordingBinding() {
 function registry() {
   const { binding, calls } = recordingBinding();
   const models = createModels();
-  models.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
+  models.setProvider(
+    catalogModelProvider({ binding, gateway: aiGatewayOptions('aeci-agent-spike') }),
+  );
   return { models, calls };
 }
 
@@ -115,7 +118,9 @@ describe('the model specifier', () => {
     // Flue keeps a module-scoped pi-ai registry and resolves `useModel()`
     // specifiers against it. `@flue/runtime/internal` exposes both halves.
     const { binding } = recordingBinding();
-    fluePrivate.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
+    fluePrivate.setProvider(
+      catalogModelProvider({ binding, gateway: aiGatewayOptions('aeci-agent-spike') }),
+    );
     const model = fluePrivate.resolveModel(MODEL_SPECIFIER);
     expect(model.id).toBe(BINDING_MODEL_ID);
     expect(model.cost.input).toBeGreaterThan(0);
@@ -136,9 +141,9 @@ describe('the request the binding receives', () => {
     expect(call.id).toBe('anthropic/claude-sonnet-5.5');
   });
 
-  it('routes through the named gateway', async () => {
+  it('routes through the named gateway and skips its response cache', async () => {
     const call = await oneTurn();
-    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike' });
+    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike', skipCache: true });
   });
 
   it('turns prompt caching on for the tools and the conversation prefix', async () => {
@@ -205,14 +210,16 @@ describe('Opus 5.5, the comparison model (AECI-2557)', () => {
 
   it("resolves through Flue's own registry", () => {
     const { binding } = recordingBinding();
-    fluePrivate.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
+    fluePrivate.setProvider(
+      catalogModelProvider({ binding, gateway: aiGatewayOptions('aeci-agent-spike') }),
+    );
     expect(fluePrivate.resolveModel(CHAT_MODELS.opus.specifier).id).toBe(OPUS_BINDING_MODEL_ID);
   });
 
   it('sends the dotted Opus id, the gateway and the effort to env.AI.run()', async () => {
     const call = await oneTurn('medium', CHAT_MODELS.opus.specifier);
     expect(call.id).toBe('anthropic/claude-opus-5.5');
-    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike' });
+    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike', skipCache: true });
     expect(call.body['output_config']).toEqual({ effort: 'medium' });
   });
 });

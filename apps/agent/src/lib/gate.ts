@@ -23,12 +23,13 @@
  * puts it in a result.
  */
 
+import { aiGatewayOptions, type AiGatewayOptions } from './gateway';
 import { GATE_CONFIG, type GateConfig, type GateThresholds } from './chat-config';
 
 /** The slice of the Workers AI binding the gate uses. The real `Ai` type has no entry for
  *  Clef-flash yet, so the binding is narrowed to this at the call site. */
 export type GateAiBinding = {
-  run(model: string, inputs: unknown, options?: { gateway?: { id: string } }): Promise<unknown>;
+  run(model: string, inputs: unknown, options?: { gateway?: AiGatewayOptions }): Promise<unknown>;
 };
 
 /** The option ids of `question_type`. Stable: they are recorded in PostHog. */
@@ -208,7 +209,7 @@ export async function runGate(
     const call = ai.run(
       config.model,
       { model: config.clefModel, state: message, questions: GATE_QUESTIONS },
-      { gateway: { id: options.gatewayId } },
+      { gateway: aiGatewayOptions(options.gatewayId) },
     );
     const timeout = new Promise<typeof TIMEOUT>((resolve) => {
       timer = setTimeout(() => resolve(TIMEOUT), config.timeoutMs);

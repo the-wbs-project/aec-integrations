@@ -35,6 +35,7 @@
 
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
+import { aiGatewayOptions, type AiGatewayOptions } from './gateway';
 import { FOLLOW_UP_HEADING } from './instruction';
 
 import {
@@ -49,7 +50,7 @@ export type AccuracyAiBinding = {
   run(
     model: string,
     inputs: unknown,
-    options?: { gateway?: { id: string }; returnRawResponse?: boolean },
+    options?: { gateway?: AiGatewayOptions; returnRawResponse?: boolean },
   ): Promise<unknown>;
 };
 
@@ -332,7 +333,7 @@ export function createClefChecker(ai: AccuracyAiBinding, options: CheckerOptions
               state: clefState(ready.evidence, input.answer),
               questions: clefClaimQuestions(claims),
             },
-            { gateway: { id: options.gatewayId } },
+            { gateway: aiGatewayOptions(options.gatewayId) },
           ),
           config.clef.timeoutMs,
         );
@@ -535,7 +536,7 @@ export function createSonnetChecker(
           (async () =>
             bodyOf(
               await ai.run(model, sonnetCheckBody(ready.evidence, input.answer, config), {
-                gateway: { id: options.gatewayId },
+                gateway: aiGatewayOptions(options.gatewayId),
                 returnRawResponse: true,
               }),
             ))(),
