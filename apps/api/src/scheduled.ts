@@ -3704,23 +3704,30 @@ async function runQueryCostJob(
   const { db } = cronDb(env);
   const nowIso = new Date().toISOString();
 
-  const stats = await readQueryStats(db);
-  if (!stats.ok) {
+  const failed = (reason: string): JobRunReport => {
     submitCount(ctx, env, req, QUERY_COST_RUN_METRIC, 1, [trigger, 'outcome:failed']);
     logToPosthog(ctx, env, req, {
       level: 'error',
       message: 'aeci.query_cost.failed',
       source: QUERY_COST_SOURCE,
-      reason: stats.message,
+      reason,
     });
-    return { outcome: 'failed', detail: { job: 'query-cost', reason: stats.message } };
-  }
+    return { outcome: 'failed', detail: { job: 'query-cost', reason } };
+  };
 
-  const previous = await readSnapshot(db);
-  const week = weekFrom(stats, previous, nowIso);
+  const stats = await readQueryStats(db);
+  if (!stats.ok) return failed(stats.message);
+
+  let week: ReturnType<typeof weekFrom>;
+  try {
+    week = weekFrom(stats, await readSnapshot(db), nowIso);
+    // Stored before the report, so a failed PostHog call never re-counts the window.
+    await writeSnapshot(db, snapshotFor(stats, week, nowIso));
+  } catch (error) {
+    // The heartbeat still fires, so a snapshot fault reads as a failed run, not a stop.
+    return failed(`snapshot: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const evaluation = evaluateQueryCost(week);
-  // Stored before the report, so a failed PostHog call never re-counts the window.
-  await writeSnapshot(db, snapshotFor(stats, week, nowIso));
 
   const { sink, flush } = batchedMetricSink(ctx, env, req);
   sink.gauge(QUERY_COST_OVER_BUDGET_METRIC, evaluation.overBudget.length, []);

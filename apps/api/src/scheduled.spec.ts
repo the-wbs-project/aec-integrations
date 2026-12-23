@@ -1098,6 +1098,37 @@ describe('scheduled (cron producer)', () => {
       expect(retry).not.toHaveBeenCalled();
     });
 
+    it('a snapshot read that fails is a failed run with its heartbeat, not a throw', async () => {
+      vi.mocked(readQueryStats).mockResolvedValue(statsOf([heavyPublicRead]));
+      const off = t.onStatement((source) => {
+        if (/stats_cache/.test(source)) throw new Error('stats_cache unreachable');
+      });
+      const { batch, ack, retry } = makeBatchFromBody(
+        { job: 'query_cost' },
+        'aeci-reconcile-staging',
+      );
+
+      try {
+        await queue(batch, makeEnv(), ctx);
+      } finally {
+        off();
+      }
+
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.query_cost.run',
+        1,
+        ['trigger:manual', 'outcome:failed'],
+      );
+      expect(submitMetricsBatch).not.toHaveBeenCalled();
+      const [run] = await jobRunRows();
+      expect(run).toMatchObject({ job: 'query-cost', outcome: 'failed' });
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+    });
+
     it('emits the over-budget gauge, stores the snapshot and sends one batched log request', async () => {
       vi.mocked(readQueryStats).mockResolvedValue(statsOf([heavyPublicRead]));
 
