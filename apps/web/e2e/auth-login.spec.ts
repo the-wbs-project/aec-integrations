@@ -113,6 +113,45 @@ test.describe('/auth/login — login page (AECI-194)', () => {
     await expect(email).toBeFocused();
   });
 
+  // AECI-2196: a person's press, not Playwright's instant click. The mouse goes down on
+  // submit, waits as a hand does, then comes up. The press blurs the email field, and an
+  // error drawn on that blur pushed the button out from under the pointer, so the first
+  // click was lost.
+  test('a slow first press on submit with a bad email still submits', async ({ page }) => {
+    // The submit is enabled only with a Supabase config, as in the AECI-829 test above.
+    await page.addInitScript(() => {
+      (window as unknown as { __AECI_SUPABASE__: unknown }).__AECI_SUPABASE__ = {
+        url: 'https://stub.supabase.test',
+        anonKey: 'e2e-anon-key',
+      };
+    });
+    let otpCalls = 0;
+    await page.route('**/auth/v1/otp**', (route) => {
+      otpCalls++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('/auth/login');
+    const email = page.locator('#login-email');
+    const submit = page.getByRole('button', { name: 'Email me a sign-in link' });
+    await expect(submit).toBeEnabled({ timeout: 15000 });
+    await email.fill('not-an-email');
+    await submit.scrollIntoViewIfNeeded();
+    const before = (await submit.boundingBox())!;
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    const held = (await submit.boundingBox())!;
+    await page.mouse.up();
+
+    // The press motion moves the button by 1px, so allow that and no more.
+    expect(Math.abs(held.y - before.y), 'the press does not move the button').toBeLessThan(3);
+    await expect(email, 'the first press submitted, so the field has focus').toBeFocused();
+    await expect(email).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#login-email-error')).toBeVisible();
+    expect(otpCalls, 'an invalid email posts nothing').toBe(0);
+  });
+
   // AECI-2251 / AECI-2252: each button starts its provider's redirect through Supabase.
   // A stub config is planted as in the AECI-829 test (the SSR-injected config wins when
   // `.dev.vars` has one). The Supabase authorize request is answered with a stub page on
