@@ -3,12 +3,20 @@
  * of the edge Cloudflare Access gate (so a direct origin hit can't bypass it).
  * Two accepted credentials, fail-closed to 403 otherwise:
  *
- *   1. Cloudflare Access JWT in `Cf-Access-Jwt-Assertion` (the normal browser
- *      path — the edge injects it on every request to the gated host), verified
- *      against the team JWKS with the `AECi Non-Prod` app's AUD (mirrors the
- *      Supabase-JWT verification in apps/api `lib/user-auth.ts`).
+ *   1. A PERSON's Cloudflare Access JWT in `Cf-Access-Jwt-Assertion` (the normal
+ *      browser path — the edge injects it on every request to the gated host),
+ *      verified against the team JWKS with the `AECi Non-Prod` app's AUD (mirrors
+ *      the Supabase-JWT verification in apps/api `lib/user-auth.ts`). A person's
+ *      token carries an `email` claim.
  *   2. An optional `Authorization: Bearer <TOOL_TOKEN>` shared secret (constant-
  *      time), for curl/CI/local-dev where the Access assertion isn't present.
+ *
+ * A SERVICE-TOKEN Access JWT is not a credential on its own (AECI-2667). The edge
+ * issues one to anything holding the shared `aeci-gh-actions` service token,
+ * which every CI workflow on the account uses, under the same AUD as staging and
+ * demo. It has a `common_name` claim and no `email`. So a valid signature proves
+ * only "some CI job", and `docs/access.md` requires a scripted call to send the
+ * bearer token as well. A service JWT without the bearer token is a 403.
  *
  * The UI page itself isn't gated here (the edge Access gates it; it carries no
  * secrets) — only the mutating `/api/*` routes are.
@@ -57,19 +65,28 @@ function teamConfigured(teamDomain: string | undefined): teamDomain is string {
   return !!teamDomain && !teamDomain.startsWith('REPLACE_WITH_');
 }
 
-/** Verify a Cloudflare Access JWT and return the user's email (or `access-user`).
- * Throws on any failure (signature, expiry, issuer, audience). */
+/** Who a verified Access JWT names: a person by email, or a service token. */
+export type AccessIdentity =
+  | { kind: 'person'; email: string }
+  | { kind: 'service'; commonName: string | null };
+
+/** Verify a Cloudflare Access JWT and say whose it is. Throws on any failure
+ * (signature, expiry, issuer, audience). A token with no non-empty `email`
+ * claim is a service token's, whatever else it carries. */
 export async function verifyAccessJwt(
   token: string,
   teamDomain: string,
   aud: string,
   getKey?: JWTVerifyGetKey,
-): Promise<string> {
+): Promise<AccessIdentity> {
   const { payload } = await jwtVerify(token, getKey ?? teamJwks(teamDomain), {
     issuer: `https://${teamDomain}`,
     audience: aud,
   });
-  return typeof payload['email'] === 'string' ? payload['email'] : 'access-user';
+  const email = payload['email'];
+  if (typeof email === 'string' && email.trim() !== '') return { kind: 'person', email };
+  const commonName = payload['common_name'];
+  return { kind: 'service', commonName: typeof commonName === 'string' ? commonName : null };
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -101,8 +118,9 @@ export function crossSiteRejection(
   return null;
 }
 
-/** Hono middleware gating the mutating routes. Sets `c.get('operator')`. */
-export function requireAccess(): MiddlewareHandler<{
+/** Hono middleware gating the mutating routes. Sets `c.get('operator')`.
+ * `getKey` replaces the team JWKS, for specs only. */
+export function requireAccess(options: { getKey?: JWTVerifyGetKey } = {}): MiddlewareHandler<{
   Bindings: Env;
   Variables: AccessVariables;
 }> {
@@ -127,15 +145,24 @@ export function requireAccess(): MiddlewareHandler<{
       return next();
     }
 
-    // 2. Cloudflare Access JWT (the normal browser path).
+    // 2. A person's Cloudflare Access JWT (the normal browser path). A service
+    //    token's JWT is not enough alone: it needed the bearer token above.
     const assertion = c.req.header('Cf-Access-Jwt-Assertion');
     if (assertion && teamConfigured(env.ACCESS_TEAM_DOMAIN) && env.ACCESS_AUD) {
+      let identity: AccessIdentity | null = null;
       try {
-        const email = await verifyAccessJwt(assertion, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
-        c.set('operator', email);
-        return next();
+        identity = await verifyAccessJwt(
+          assertion,
+          env.ACCESS_TEAM_DOMAIN,
+          env.ACCESS_AUD,
+          options.getKey,
+        );
       } catch {
         // fall through to 403 — fail closed, leak nothing
+      }
+      if (identity?.kind === 'person') {
+        c.set('operator', identity.email);
+        return next();
       }
     }
 

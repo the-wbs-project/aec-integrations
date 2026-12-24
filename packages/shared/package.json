@@ -109,6 +109,10 @@
       "types": "./src/company-facts-display.ts",
       "default": "./src/company-facts-display.ts"
     },
+    "./company-fact-vocabularies": {
+      "types": "./src/api/company-fact-vocabularies.ts",
+      "default": "./src/api/company-fact-vocabularies.ts"
+    },
     "./response-drain": {
       "types": "./src/response-drain.ts",
       "default": "./src/response-drain.ts"

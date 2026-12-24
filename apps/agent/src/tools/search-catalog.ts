@@ -1,6 +1,15 @@
 /**
  * `search_catalog` — semantic retrieval over the R2 corpus, via AI Search.
  *
+ * ── NOT REGISTERED IN PHASE A ───────────────────────────────────────────────
+ * AECI-2487 took this tool out of the agent's tool set (`src/tools/index.ts`).
+ * The corpus it reads copies vendor-written text verbatim, such as the
+ * description and "How teams use it", and Phase A leaves vendor text out of
+ * every lookup until the screening job exists (`docs/design/catalog-chat-plan.md`
+ * §5a, plan question 7). The code stays for a later measurement of whether
+ * vague questions fail without it. Registering it again needs the corpus to
+ * leave vendor text out first.
+ *
  * ── PASSAGES, NOT AN ANSWER ─────────────────────────────────────────────────
  * AI Search (the service formerly called AutoRAG) exposes two shapes. `search()`
  * retrieves scored CHUNKS with their source references. `chatCompletions()` runs
@@ -11,9 +20,8 @@
  * tools. Calling the generation form would put a SECOND, unbriefed model between
  * the corpus and the agent: its answer would arrive as an opaque paragraph with
  * no per-passage provenance, the agent would have to trust or re-derive it, and
- * the spike's actual question (which of two models answers catalog questions
- * better over one harness) would be measuring a third model nobody chose. So this
- * tool returns passages and the agent does the answering.
+ * any measurement of the agent would be measuring a second model nobody chose.
+ * So this tool returns passages and the agent does the answering.
  *
  * Docs read for the call shape:
  *   https://developers.cloudflare.com/ai-search/api/search/workers-binding/
@@ -33,22 +41,11 @@
  * object, with no `Response` and no body to release. `search-catalog.spec.ts`
  * asserts that by scanning the source, so the rule stays discharged if someone
  * later adds an HTTP fallback — they will have to make the drain explicit.
- *
- * The optional Jev relevance filter DOES open a `fetch`, which is one reason it
- * lives in `src/lib/jev.ts` and not here: the drain rule, the bounded fan-out
- * and the data-egress note all belong next to the call that incurs them, and
- * the scan above stays a true statement about this file.
  */
 import { defineTool } from '@flue/runtime';
 import * as v from 'valibot';
 
 import { CORPUS_PREFIX } from '../lib/corpus';
-import {
-  filterPassagesWithJev,
-  type JevFilterOptions,
-  type JevFilterOutcome,
-  type JevFilterReport,
-} from '../lib/jev';
 
 /** Hard ceiling on passages returned, whatever the model asks for. AI Search's
  *  own `max_num_results` accepts 1-50; this is the tool's own, tighter cap. */
@@ -140,38 +137,7 @@ export type SearchCatalogResult = {
   passages: CatalogPassage[];
   /** Set only when retrieval could not run at all. */
   message?: string;
-  /**
-   * What the Jev relevance filter did, present ONLY when the caller asked for
-   * it. Absent means nobody asked; `ran: false` with a `reason` means somebody
-   * asked and it declined. Reporting this is the whole point of the feature —
-   * filtered and unfiltered runs are only comparable if the run says which it
-   * was, and how many passages it removed.
-   */
-  relevance_filter?: JevFilterReport;
 };
-
-/**
- * ─────────────────────────────────────────────────────────────────────────────
- *  JEV RELEVANCE FILTER SEAM
- * ─────────────────────────────────────────────────────────────────────────────
- * Takes the passages AI Search returned, judges each against the query, and
- * returns the subset worth showing the agent. The judging lives in
- * `src/lib/jev.ts` — that is where the `fetch` is, the thresholds are, and the
- * data-egress note is. This stays a named function so the insertion point is
- * unambiguous and so a spec can drive it directly.
- *
- * **It is OFF unless two independent things are true**: the `TYPESAFE_API_KEY`
- * secret exists AND the caller passed the per-request toggle. Neither alone
- * runs it, and with neither it returns its input unchanged having opened no
- * connection. That is the default and it must stay the default.
- */
-export async function applyRelevanceFilter(
-  passages: CatalogPassage[],
-  query: string,
-  options: JevFilterOptions = {},
-): Promise<JevFilterOutcome<CatalogPassage>> {
-  return filterPassagesWithJev(passages, query, options);
-}
 
 /** Recover a slug from a corpus object key (`products/<slug>.md`). */
 function slugFromKey(key: string | undefined): string | null {
@@ -205,7 +171,6 @@ export async function searchCatalog(
   binding: unknown,
   tier: string | undefined,
   args: SearchCatalogArgs,
-  jev: JevFilterOptions = {},
 ): Promise<SearchCatalogResult> {
   const query = args.query.trim();
   if (query === '') {
@@ -243,7 +208,7 @@ export async function searchCatalog(
     };
   }
 
-  const retrieved: CatalogPassage[] = (response.chunks ?? []).slice(0, limit).map((chunk) => {
+  const passages: CatalogPassage[] = (response.chunks ?? []).slice(0, limit).map((chunk) => {
     const text = typeof chunk.text === 'string' ? chunk.text : '';
     const metadata = chunk.item?.metadata;
     return {
@@ -256,29 +221,11 @@ export async function searchCatalog(
     };
   });
 
-  const { passages, report } = await applyRelevanceFilter(retrieved, query, jev);
-  return {
-    query,
-    count: passages.length,
-    passages,
-    // Present only when the toggle asked for the filter. A run nobody asked to
-    // filter reports nothing, so the shape of an unfiltered result is unchanged.
-    ...(jev.enabled === true ? { relevance_filter: report } : {}),
-  };
+  return { query, count: passages.length, passages };
 }
 
-/**
- * Build the tool.
- *
- * `jev` comes from the TOOL FACTORY, never from the tool's input schema. The
- * model can ask what to search for; it cannot ask to have its own context
- * screening turned off. See `src/tools/index.ts` for where the toggle enters.
- */
-export const searchCatalogTool = (
-  binding: unknown,
-  tier: string | undefined,
-  jev: JevFilterOptions = {},
-) =>
+/** Build the tool. Not registered in Phase A; see the docblock above. */
+export const searchCatalogTool = (binding: unknown, tier: string | undefined) =>
   defineTool({
     name: 'search_catalog',
     description:
@@ -290,6 +237,6 @@ export const searchCatalogTool = (
       `know the name. At most ${MAX_PASSAGES} passages.`,
     input: SearchCatalogInput,
     async run({ data }) {
-      return { output: await searchCatalog(binding, tier, data, jev) };
+      return { output: await searchCatalog(binding, tier, data) };
     },
   });

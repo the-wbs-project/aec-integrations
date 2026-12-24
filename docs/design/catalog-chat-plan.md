@@ -78,7 +78,7 @@ The spike runs on Flue, which stores each conversation in its own Durable Object
 
 | Option | For | Against |
 |---|---|---|
-| Keep Flue | Already built. Gives per-conversation storage, a streaming protocol and the tool loop. Flue 2.1 turns on Anthropic prompt caching by default and exposes an `onPayload` hook for request fields it does not model, such as refusal fallbacks. | The build is Vite, unlike every other app here. Moving the spike to production needs an ADR update. |
+| Keep Flue | Already built. Gives per-conversation storage, a streaming protocol and the tool loop. Prompt caching is available but off by default on the Cloudflare path (§11a). | The build is Vite, unlike every other app here. Moving the spike to production needs an ADR update. |
 | Plain Worker with the Anthropic SDK, history in D1 | Standard wrangler build. Direct use of every API feature. | We rewrite the tool loop, storage and streaming. The tools carry over. |
 
 Recommendation: keep Flue for Phase A, because it is already built. Decide before Phase B, when the harness starts holding other people's conversations.
@@ -118,19 +118,22 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1 | Keep. Its description mentions an "API documentation" filter, but the input schema has no such field since AECI-534. Fix the description. |
+| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. Returns the true total and counts applications and hybrids by default since AECI-2554. Pages with an offset, carries the vendor's slug, ownership and size, and filters by ownership since AECI-2560. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
 | `get_pair` | API Worker | Keep. This is the most valuable tool. |
 | `search_catalog` | AI Search over an R2 copy of the catalog | Open question. It covers vague questions, but it adds a second copy of the catalog that can go stale or leak. |
+| `list_integrations` | API Worker, plus D1 for trades | Built in AECI-2488. One product's partners in the product page's order, filtered by category, trade, data object or delivery. |
+| `resolve_terms` | D1 vocabularies | Built in AECI-2489. |
+| `similar_products` | API Worker | Built in AECI-2489. The product page's "Similar products" list, in its order. |
+| `integrations_between_categories` | D1 | Built in AECI-2554. The products in one category that integrate with any product in another, with a true total. |
+| `integrations_with_partners` | API Worker, plus D1 for partner slugs | Built in AECI-2561. Which of up to 25 products integrate with any of some partners (slugs or a category), optionally for one data object. Replaces one `get_pair` per pair. AECI-2561 also cut `get_product`, `get_vendor` and `get_pair` to named fields. |
 
 ### Tools we probably need
 
 | Tool | Answers | Notes |
 |---|---|---|
-| `list_integrations` | "What does Procore connect to for estimating?" | Lists one product's integration partners, filtered by category, trade, data object or delivery mechanism. Today the model can count partners but cannot list them. |
-| `resolve_terms` | Matches "takeoff" or "MEP" to taxonomy slugs | Reads the controlled vocabularies (categories, trades, data objects). Stops the model guessing slugs. |
 | `get_connector_reach` | "Can I connect X and Y through Zapier or Workato?" | Connector-lane data (Stage 1.5 §12–§13). |
 | `compare_products` | Side-by-side of 2 to 4 products | Could be left to the model calling `get_product` several times. Decide based on cost and quality. |
 
@@ -195,6 +198,7 @@ Two checks, both after the model has answered.
 - Every failed check is logged for review, with the thumbs-down data.
 - Phase A tests two checkers on the question set: Clef and Sonnet. Clef costs almost nothing. Sonnet could add half again or more to the cost per question. Both numbers are unmeasured.
 - A live gate that holds the answer and retries is deferred. It removes word-by-word display and can double the wait.
+- **Built in AECI-2496.** `POST /check` on the agent Worker, called by the test page after the answer settles. The Worker reads the answer and the lookup results from the conversation itself. Clef is the default checker, Sonnet the other. Estimated cost per question: Clef $0.0004, Sonnet $0.024. Both unmeasured live. Design and the citations finding: `apps/agent/README.md`, "The accuracy check after the answer".
 
 ## 6. What we record
 
@@ -207,6 +211,8 @@ Every question should leave a usage record:
 - thumbs up or down, and an optional comment (Phase B on)
 
 Where it goes is an open question. PostHog is our only observability tool (ADR 0024), and its LLM analytics product fits this data.
+
+**Built in Phase A (AECI-2490, AECI-2492).** The record goes to PostHog as two plain events, `chat_message_gated` and `chat_question_settled`, joined on `submission_id`. They are not PostHog LLM analytics events, and they hold no chat text. How it works: `apps/agent/README.md` "Usage records". Moving to LLM analytics later needs the transcript decision first (question 18).
 
 Transcripts are a separate question from usage records. Keeping the text of what people asked is the most useful data for tuning, and also the biggest privacy commitment.
 
@@ -314,7 +320,7 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 3. Are vendor support questions in scope? Example: "How do I set up the Procore API key?" *Default: no. Link to the vendor's docs.*
 4. Should it recommend products ("what should a 50-person GC use for estimating?") or only report facts? Recommending is more useful and carries more placement risk. *Default: facts plus "products in this category that integrate with what you use", with no ranking beyond the site's own sort.* **Updated 2026-12-10:** Chris wants advice questions answered (§7a rows 11 to 14). **Decided:** advice is given as data points, never as AECi's pick (§0 item 9). Still open: the new text for the ranking page.
 5. Should it answer about products not in the catalog? *Default: no. Say the catalog has no record and offer the listing request form.*
-6. Should it mention reviews and ratings? *Default: later phase.*
+6. Should it mention reviews and ratings? *Default: later phase.* Phase A applies the default: the lookups drop reviews, review counts and rating averages (AECI-2487).
 
 ### Tools and data
 
@@ -328,19 +334,19 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 11. Unified Billing or our own Anthropic key? *Default: own key, to avoid the fee and the 200 per minute cap.*
 12. Sonnet 5.5 effort level. *Default: start at `low`, measure `medium`.*
 13. **Decided.** Stream answers as they are written. The record cards and the accuracy result attach after the answer ends (§5b).
-13a. Which model runs the accuracy check: Clef or Sonnet? *Default: measure both in Phase A.*
+13a. Which model runs the accuracy check: Clef or Sonnet? *Default: measure both in Phase A.* Both are built (AECI-2496), and `EVAL_CHECKER=both` compares them in one live run. Clef is the default until that run.
 
 ### Guardrails and limits
 
 14. Daily spend cap for Phase A and Phase B. *Default: $5 per day total.*
-15. Message and turn caps. *Default: 500 characters, 10 turns.*
+15. Message and turn caps. *Default: 500 characters, 10 turns.* **Built** with these values as config (AECI-2490, `apps/agent/src/lib/chat-config.ts`).
 16. **Decided.** Signed-in users only.
 17. Does chat get a written exception to "reads are never rate-limited"? A per-user spend limit may be enough on its own. *Needed by Phase B.*
 
 ### Privacy and legal
 
 18. **Blocking for Phase B.** Do we keep transcripts? If so, for how long, and who can read them? *Default: keep for 30 days in Phase B with invitees told in advance. Decide Phase C separately.*
-19. Where do usage records go: PostHog LLM analytics, or D1? *Default: PostHog.*
+19. Where do usage records go: PostHog LLM analytics, or D1? *Default: PostHog.* **Built** as plain PostHog events with no chat text (AECI-2492, §6).
 20. The Privacy Policy needs text naming the AI processors (Anthropic, Cloudflare Workers AI) before Phase B. It also needs chat text added to what we collect, retention and deletion. This is a `decision` under `docs/LEGAL_IMPACT_REVIEW.md`.
 20a. **Decided.** Users accept terms for this feature, recorded once per account. Open: is it a new document, or a section of the Terms of Service? What does it say about answers that may be wrong?
 20b. The vendor-text screening job (§5a) has its own gates in Q53: the Privacy Policy names automated screening, and existing text needs advance notice. The EU and UK question goes back to counsel when the job is scheduled (ruling 29).
@@ -363,11 +369,14 @@ Small steps, each testable on its own.
 6. Add the catalog-use check in code and build the record list from it (§5b).
 7. Add the usage record (§6), as a subscriber to Flue's runtime events (§11).
 8. Write the question set as a Vitest eval suite (§11). It scores answers and reports cost per question and per conversation. Include multi-turn conversations.
-8a. Run the accuracy check on the question set with Clef and with Sonnet. Compare cost and how often each is right.
+8a. Run the accuracy check on the question set with Clef and with Sonnet. Compare cost and how often each is right. The checkers and the suite's comparison are built (AECI-2496). The live run waits for approval.
 9. Set the AI Gateway spend limit and the gateway's logging setting.
 10. Add `list_integrations`, then `resolve_terms` and `similar_products`. The starter questions already show the gap (§7a). Match typed product names through Algolia (§11).
 11. Rewrite the system prompt: the data-point rules for "best", feature questions from data flows, and "no record" when the catalog is silent (§7a).
 12. Let the test page take a typed list of products as a stand-in for "My stack". Phase A has no site sign-in.
+13. Show each answer's cost on the test page, gate and accuracy check included, with a running conversation total. Render answers from Markdown and collapse the thinking and the lookup log. **Built in AECI-2556.** The figures come from the same records that go to PostHog.
+14. Add an Opus 5.5 comparison column to the test page, off by default, and let effort be set per conversation. **Built in AECI-2557.** Sonnet stays the answering model and the only one the eval suite scores. The model and effort are fixed when a conversation is created.
+15. Let `find_products` page through every match and carry each product's company facts, and answer "do any of these integrate with X" in one lookup. Trim every lookup to the fields the model uses. **Built in AECI-2560 and AECI-2561,** from Chris's sessions of 2026-12-16.
 
 Alongside, not in the chat Worker: AECI-2444, the vendor-text scoring function and the whole-catalog audit run.
 
@@ -388,6 +397,22 @@ Checked before Phase A starts: is there a tool that would make this better or ea
 ### Test in Phase A
 
 **Citations on lookup results.** Anthropic's API can return each claim with a pointer to the exact record text it came from. That would make the accuracy check cheaper and the "checked against the catalog" mark stronger. Two unknowns: whether it passes through Flue and the Cloudflare gateway, and it cannot be combined with structured output.
+
+**Checked in AECI-2496: works only with a named change.** Flue's binding client passes the request body through unchanged. But pi-ai sends tool results as plain text and drops `citations_delta` from the stream. The change: a provider wrapper that rewrites tool results into `search_result` blocks through `onPayload`, and a binding wrapper that reads the citations from the raw stream. A one-call probe (about $0.004) would settle whether the gateway accepts the block. Evidence and the probe: `apps/agent/README.md`, "Citations on lookup results".
+
+### 11a. Checked against the installed code (2026-12-10)
+
+An earlier session stated some of §3 and §11 from memory. These were checked against `@flue/runtime` 2.1.0 as installed and the Cloudflare model catalog.
+
+| Claim | Finding |
+|---|---|
+| Flue turns on Anthropic prompt caching by default | Wrong on our path. `cloudflareBindingProvider` defaults `cacheRetention` to `"none"`. It must be set explicitly. **AECI-2485 sets `"short"`.** |
+| Flue exposes an `onPayload` hook | Not in 2.1.0. No public hook adds request fields Flue does not model. |
+| `onPayload` in 2.3.1 (AECI-2496) | Still no public hook. pi-ai 1.9.0 has `options.onPayload`, and Flue sets it only for document attachments. A wrapper around our own provider object in `apps/agent/src/model.ts` can pass one. Not built. |
+| The model id uses dashes | Cloudflare's catalog lists `anthropic/claude-sonnet-5.5`, with dots, for the binding. Flue's catalog uses dashes. **Resolved in AECI-2485:** the binding is sent the dotted id with the catalog metadata (`apps/agent/src/model.ts`). Not verified by a live call. |
+| Flue knows Sonnet 5.5 | Not in 2.1.0. Its bundled model list (`@earendil-works/pi-ai` 0.83) stops at Sonnet 5. An unknown model resolves with zero cost, no thinking level and no context window. `@flue/runtime` 2.3.1 depends on pi-ai 1.x, whose list has Sonnet 5.5. **AECI-2485 moved the agent to 2.3.1.** |
+| Sonnet 5.5 price through the gateway | $2.00 input, $10.00 output, $0.10 cache read, $2.50 cache write, per million tokens. |
+| Clef-flash exists | Yes. `@cf/cloudflare/clef-flash`, a 9B decision model: typed questions in, one probability per option out. |
 
 ### Later option, not Phase A
 

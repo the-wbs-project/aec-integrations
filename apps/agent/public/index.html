@@ -19,6 +19,36 @@
       (node_modules/@flue/runtime/docs/reference/streaming-protocol.md):
         POST <mount>/<conversationId>   -> 202 { streamUrl, offset, submissionId, uid }
         GET  <mount>/<conversationId>?view=updates&offset=<o>&live=sse
+      Two more things ride that stream, both written by the Worker's code
+      (`src/lib/catalog-records.ts`), never by the model: the records the
+      lookups returned (a `data-part` chunk named `catalogRecords`) and the
+      catalog-use label (`catalogUse` in a `message-metadata` chunk).
+
+      After an answer settles, the page calls `POST /check` with the
+      conversation and submission ids (`src/routes/check.ts`, AECI-2496). The
+      Worker reads the answer and its lookup results from the conversation
+      itself and returns the accuracy check's verdict. Never awaited by the
+      send, so it never holds up the answer.
+
+      Cost per answer (AECI-2556) comes from three figures, all from the
+      records the Worker sends to PostHog, never computed here from text:
+        - the answer: `usage` in a `message-metadata` chunk, attached by the
+          agent's `useResponseFinish` hook from the usage record;
+        - the gate: the `X-Chat-Gate-Usage` header on the send;
+        - the accuracy check: `costUsd` on each `POST /check` result.
+      The page only adds them up (`public/chat-render.js`).
+
+      Answers are rendered from Markdown by `public/chat-render.js`, which
+      escapes the model's text before it writes any tag. Thinking and the
+      lookup log sit in a collapsed `<details>` per answer, and so do the records the
+      lookups returned. The running total for the whole page sits in the composer.
+
+      The Opus switch (AECI-2557) adds a second column. Each column is its own
+      conversation, created with `initialData.model` (`sonnet` or `opus`) and
+      the chosen effort, both fixed for the conversation's life.
+
+      The software list is resolved by `POST /stack/resolve` before the first
+      send, then sent once as `initialData.stack` (`src/lib/stack.ts`).
       SSE is read with `fetch` plus a manual parser rather than `EventSource`,
       because `EventSource` cannot send an `Authorization` header and the
       bearer-token path is the only way in during local development.
@@ -67,6 +97,28 @@
         max-width: 880px;
         margin: 0 auto;
         padding: 16px;
+      }
+      main.compare {
+        max-width: 1480px;
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      main.compare .columns {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .column h2 {
+        font-size: 14px;
+        margin: 0 0 2px;
+      }
+      .totals {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin: 0 0 8px;
+        font-variant-numeric: tabular-nums;
       }
       fieldset {
         border: 1px solid var(--line);
@@ -132,21 +184,13 @@
         outline: 3px solid #0b6bb5;
         outline-offset: 2px;
       }
-      .checkline {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .checkline label {
-        color: var(--ink);
-      }
       .meta {
         font-size: 12px;
         color: var(--muted);
         margin-top: 8px;
         word-break: break-all;
       }
-      #transcript {
+      .transcript {
         display: flex;
         flex-direction: column;
         gap: 10px;
@@ -167,6 +211,87 @@
       }
       .turn .body {
         white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      /* A rendered answer (public/chat-render.js). Its line breaks are markup. */
+      .turn .body.md {
+        white-space: normal;
+      }
+      .md p,
+      .md ul,
+      .md ol,
+      .md pre,
+      .md table {
+        margin: 0 0 8px;
+      }
+      .md > :last-child {
+        margin-bottom: 0;
+      }
+      .md h3,
+      .md h4,
+      .md h5,
+      .md h6 {
+        font-size: 14px;
+        margin: 10px 0 4px;
+      }
+      .md ul,
+      .md ol {
+        padding-left: 20px;
+      }
+      .md code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 13px;
+        background: #f0f2f5;
+        border-radius: 3px;
+        padding: 0 3px;
+      }
+      .md pre {
+        overflow-x: auto;
+        background: #f0f2f5;
+        padding: 8px;
+        border-radius: 4px;
+      }
+      .md pre code {
+        padding: 0;
+      }
+      .md table {
+        border-collapse: collapse;
+        display: block;
+        overflow-x: auto;
+        font-size: 13.5px;
+      }
+      .md th,
+      .md td {
+        border: 1px solid var(--line);
+        padding: 4px 8px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .md th {
+        background: #f0f2f5;
+      }
+      .md hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+      /* Thinking and the lookup log, collapsed per answer. */
+      .workings {
+        margin-top: 8px;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .workings summary {
+        cursor: pointer;
+      }
+      .workings .activity,
+      .workings .reasoning {
+        margin-top: 6px;
+      }
+      .cost {
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
       }
       .turn.user {
         background: #eef3f7;
@@ -175,6 +300,21 @@
         background: #fdf6e8;
         border-color: #e6d5ab;
         color: var(--warn);
+      }
+      /* A refusal from the guard in front of the agent (src/lib/chat-guard.ts).
+         Shown as the agent's reply, marked so it is not read as a model answer. */
+      .turn.refused {
+        border-left: 4px solid var(--warn);
+      }
+      .refused-mark {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 8px;
+        border: 1px solid #e6d5ab;
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+        font-size: 12.5px;
       }
       .turn.error {
         background: #fdeeee;
@@ -200,11 +340,71 @@
         border-left: 3px solid var(--line);
         padding-left: 8px;
       }
+      .records {
+        margin-top: 8px;
+        border-top: 1px solid var(--line);
+        padding-top: 6px;
+        font-size: 13px;
+      }
+      .records ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
+      }
+      .records .kind {
+        color: var(--muted);
+      }
+      .records summary {
+        cursor: pointer;
+        color: var(--muted);
+      }
+      .grand-total {
+        margin: 0 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .label-off {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 8px;
+        border: 1px solid #e6d5ab;
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+        font-size: 12.5px;
+      }
+      /* The accuracy check after the answer (AECI-2496, src/routes/check.ts).
+         A pass and a check that could not run are quiet. Only a fail warns. */
+      .check {
+        margin-top: 8px;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .check.fail {
+        padding: 6px 10px;
+        border: 1px solid #e6d5ab;
+        border-left: 4px solid var(--warn);
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+      }
+      .check.fail ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
+      }
+      .stack-field {
+        flex: 1 1 320px;
+      }
       .composer {
         border: 1px solid var(--line);
         border-radius: 6px;
         background: var(--panel);
         padding: 12px;
+        /* Stays in view, so the running total is always on screen. */
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
       }
       .composer .row {
         margin-top: 8px;
@@ -221,8 +421,9 @@
     <header>
       <h1>AECi catalog agent — internal test page</h1>
       <p class="sub">
-        Spike. Two models, one harness. Not a product surface, and not behind any of the rules that
-        govern the public site.
+        Phase A test page. Answers come from Claude Sonnet 5.5. Opus 5.5 can be added as a
+        comparison column. Not a product surface, and not behind any of the rules that govern the
+        public site.
       </p>
     </header>
 
@@ -230,16 +431,6 @@
       <fieldset>
         <legend>Conversation settings</legend>
         <div class="row">
-          <div class="field">
-            <label for="model">Model</label>
-            <select id="model">
-              <option value="/agents/catalog" selected>
-                Workers AI — @cf/zai-org/glm-5.3-flash
-              </option>
-              <option value="/agents/catalog-claude">Claude — anthropic/claude-sonnet-4-6</option>
-            </select>
-          </div>
-
           <div class="field">
             <label for="token">Bearer token (local dev only)</label>
             <input
@@ -251,9 +442,25 @@
             />
           </div>
 
-          <div class="field checkline">
-            <input id="jev" type="checkbox" />
-            <label for="jev">Jev relevance filter</label>
+          <div class="field stack-field">
+            <label for="stack"
+              >Your software, one per line or comma-separated (stands in for My stack)</label
+            >
+            <textarea
+              id="stack"
+              rows="2"
+              placeholder="Procore, Bluebeam Revu, ADP Workforce Now"
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label for="effort">Effort</label>
+            <select id="effort">
+              <option value="">Default (MODEL_EFFORT var)</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+            </select>
           </div>
 
           <div class="field">
@@ -261,16 +468,25 @@
           </div>
         </div>
 
+        <div class="row">
+          <label class="field" for="compare" style="flex-direction: row; align-items: center">
+            <input id="compare" type="checkbox" />
+            Add an Opus 5.5 column. Each question then goes to both models, at about three times
+            the cost of Sonnet alone.
+          </label>
+        </div>
+
         <p class="meta">
-          Model and the Jev filter are fixed when a conversation is created. Changing either starts a
-          new conversation, and the transcript says so.
+          The software list, the effort and the models are fixed when a conversation starts.
+          Changing any of them starts a new conversation.
         </p>
-        <p class="meta">Conversation: <span id="conversation-id">—</span></p>
+        <p class="meta">Conversations: <span id="conversation-id">—</span></p>
       </fieldset>
 
-      <div id="transcript"></div>
+      <div id="columns" class="columns"></div>
 
       <form class="composer" id="composer">
+        <p class="grand-total" id="grand-total" role="status">Total so far $0.0000</p>
         <label for="prompt">Message</label>
         <textarea
           id="prompt"
@@ -283,57 +499,132 @@
       </form>
     </main>
 
+    <!-- CHAT_RENDER -->
     <script>
       (function () {
         'use strict';
 
         var TOKEN_KEY = 'aeci-agent-tool-token';
 
-        var modelEl = document.getElementById('model');
-        var jevEl = document.getElementById('jev');
+        // The one agent mount (`src/app.ts`).
+        var MOUNT = '/agents/catalog';
+
+        // `public/chat-render.js`, inlined above by `src/app.ts`.
+        var R = window.ChatRender;
+
+        // The models a conversation may be created with (`CHAT_MODELS` in
+        // `src/model.ts`). Sonnet always runs. Opus runs when the switch is on.
+        var MODELS = [
+          { key: 'sonnet', label: 'Claude Sonnet 5.5' },
+          { key: 'opus', label: 'Claude Opus 5.5' },
+        ];
+
         var tokenEl = document.getElementById('token');
+        var stackEl = document.getElementById('stack');
+        var effortEl = document.getElementById('effort');
+        var compareEl = document.getElementById('compare');
         var newEl = document.getElementById('new-conversation');
         var idEl = document.getElementById('conversation-id');
-        var transcriptEl = document.getElementById('transcript');
+        var columnsEl = document.getElementById('columns');
+        var grandTotalEl = document.getElementById('grand-total');
+        var mainEl = document.querySelector('main');
         var formEl = document.getElementById('composer');
         var promptEl = document.getElementById('prompt');
         var sendEl = document.getElementById('send');
 
         // ── Conversation state ────────────────────────────────────────────
-        // `mount` and `jevFilter` are recorded when the conversation is
-        // CREATED. Flue consults `initialData` only on the creating send, so a
-        // later flip cannot reach an existing conversation. `startConversation`
-        // is therefore the only way to change either.
+        // The software list, the model and the effort are recorded when a
+        // conversation is CREATED. Flue consults `initialData` only on the
+        // creating send, so a later edit cannot reach a live conversation.
+        // `startConversations` is the only way to change them.
         var state = {
-          mount: modelEl.value,
-          jevFilter: false,
-          id: '',
-          created: false,
+          // The resolved list, shared by every column, or null until resolved.
+          stack: null,
+          // The effort the current conversations were started with. '' is the
+          // MODEL_EFFORT var.
+          effort: '',
+          columns: [],
           busy: false,
         };
 
-        function newConversationId() {
+        function newConversationId(key) {
           var rand = Math.random().toString(36).slice(2, 8);
-          return 'web-' + Date.now().toString(36) + '-' + rand;
+          return 'web-' + key + '-' + Date.now().toString(36) + '-' + rand;
         }
 
-        function startConversation(noticeText) {
-          state.mount = modelEl.value;
-          state.jevFilter = jevEl.checked;
-          state.id = newConversationId();
-          state.created = false;
-          idEl.textContent = state.mount + '/' + state.id;
-          if (noticeText) addNotice(noticeText);
+        // ── Columns ───────────────────────────────────────────────────────
+
+        function buildColumn(model) {
+          var section = document.createElement('section');
+          section.className = 'column';
+          section.setAttribute('aria-label', model.label);
+          var title = document.createElement('h2');
+          title.textContent = model.label;
+          var totals = document.createElement('p');
+          totals.className = 'totals';
+          totals.setAttribute('role', 'status');
+          var transcript = document.createElement('div');
+          transcript.className = 'transcript';
+          section.appendChild(title);
+          section.appendChild(totals);
+          section.appendChild(transcript);
+          columnsEl.appendChild(section);
+          return {
+            key: model.key,
+            label: model.label,
+            id: '',
+            created: false,
+            // One cost entry per answer or refusal in this conversation.
+            costs: [],
+            title: title,
+            totalsEl: totals,
+            transcript: transcript,
+          };
         }
 
-        function settingsLabel() {
-          var model = modelEl.options[modelEl.selectedIndex].text;
-          return model + ', Jev filter ' + (jevEl.checked ? 'ON' : 'off');
+        function wantedModels() {
+          return MODELS.filter(function (m) {
+            return m.key === 'sonnet' || compareEl.checked;
+          });
+        }
+
+        function renderIds() {
+          idEl.textContent = state.columns
+            .map(function (col) {
+              return MOUNT + '/' + col.id;
+            })
+            .join('   ');
+        }
+
+        function startConversations(noticeText) {
+          var wanted = wantedModels();
+          var same =
+            wanted.length === state.columns.length &&
+            wanted.every(function (m, i) {
+              return state.columns[i].key === m.key;
+            });
+          if (!same) {
+            columnsEl.textContent = '';
+            state.columns = wanted.map(buildColumn);
+          }
+          mainEl.classList.toggle('compare', state.columns.length > 1);
+          state.stack = null;
+          state.effort = effortEl.value;
+          var effortText = state.effort ? 'effort ' + state.effort : 'effort from MODEL_EFFORT';
+          state.columns.forEach(function (col) {
+            col.id = newConversationId(col.key);
+            col.created = false;
+            col.costs = [];
+            col.title.textContent = col.label + ' · ' + effortText;
+            renderTotals(col);
+            if (noticeText) addNotice(col, noticeText);
+          });
+          renderIds();
         }
 
         // ── Rendering ─────────────────────────────────────────────────────
 
-        function addTurn(kind, who) {
+        function addTurn(col, kind, who) {
           var turn = document.createElement('div');
           turn.className = 'turn ' + kind;
           var head = document.createElement('div');
@@ -343,40 +634,157 @@
           body.className = 'body';
           turn.appendChild(head);
           turn.appendChild(body);
-          transcriptEl.appendChild(turn);
+          col.transcript.appendChild(turn);
           turn.scrollIntoView({ block: 'nearest' });
           return { turn: turn, body: body };
         }
 
-        function addNotice(text) {
-          addTurn('notice', 'note').body.textContent = text;
+        function addNotice(col, text) {
+          addTurn(col, 'notice', 'note').body.textContent = text;
         }
 
-        function addError(text) {
-          addTurn('error', 'error').body.textContent = text;
+        function addError(col, text) {
+          var turn = addTurn(col, 'error', 'error');
+          turn.body.textContent = text;
+          return turn;
+        }
+
+        function noticeAll(text) {
+          state.columns.forEach(function (col) {
+            addNotice(col, text);
+          });
+        }
+
+        function errorAll(text) {
+          state.columns.forEach(function (col) {
+            addError(col, text);
+          });
+        }
+
+        // Every block an answer gains goes above its cost line, so the cost
+        // stays last.
+        function place(turn, el) {
+          var cost = turn.querySelector(':scope > .cost');
+          if (cost) turn.insertBefore(el, cost);
+          else turn.appendChild(el);
+        }
+
+        // Thinking and the lookup log, collapsed behind one toggle per answer.
+        function workings(turn) {
+          var box = turn.querySelector(':scope > .workings');
+          if (!box) {
+            box = document.createElement('details');
+            box.className = 'workings';
+            var summary = document.createElement('summary');
+            box.appendChild(summary);
+            var reasoning = document.createElement('div');
+            reasoning.className = 'reasoning';
+            reasoning.hidden = true;
+            var activity = document.createElement('div');
+            activity.className = 'activity';
+            activity.hidden = true;
+            box.appendChild(reasoning);
+            box.appendChild(activity);
+            place(turn, box);
+            box.lookups = 0;
+            box.thought = false;
+          }
+          return box;
+        }
+
+        function summarise(box) {
+          var parts = [];
+          if (box.thought) parts.push('thinking');
+          if (box.lookups) parts.push(box.lookups + (box.lookups === 1 ? ' lookup' : ' lookups'));
+          box.querySelector('summary').textContent = 'Show ' + parts.join(' and ');
+        }
+
+        function addThinking(turn, delta) {
+          var box = workings(turn);
+          var reasoning = box.querySelector('.reasoning');
+          reasoning.hidden = false;
+          reasoning.textContent += delta;
+          if (!box.thought) {
+            box.thought = true;
+            summarise(box);
+          }
         }
 
         function activityLine(turn, text) {
-          var box = turn.querySelector('.activity');
-          if (!box) {
-            box = document.createElement('div');
-            box.className = 'activity';
-            turn.appendChild(box);
-          }
+          var box = workings(turn);
+          var activity = box.querySelector('.activity');
+          activity.hidden = false;
           var line = document.createElement('div');
           line.textContent = text;
-          box.appendChild(line);
+          activity.appendChild(line);
           return line;
         }
 
-        function reasoningBox(turn) {
-          var box = turn.querySelector('.reasoning');
+        function addLookup(turn, text) {
+          var line = activityLine(turn, text);
+          var box = workings(turn);
+          box.lookups += 1;
+          summarise(box);
+          return line;
+        }
+
+        // The records the lookups returned, rebuilt on every write. Flue keeps
+        // one `catalogRecords` part per answer and each write carries the whole
+        // list so far, so the latest write replaces the box. Collapsed until
+        // opened; a rewrite keeps the reader's open or closed choice.
+        function renderRecords(turn, data) {
+          var box = turn.querySelector(':scope > .records');
           if (!box) {
-            box = document.createElement('div');
-            box.className = 'reasoning';
-            turn.appendChild(box);
+            box = document.createElement('details');
+            box.className = 'records';
+            place(turn, box);
           }
-          return box;
+          var wasOpen = box.open;
+          box.textContent = '';
+          box.open = wasOpen;
+          var records = data && Array.isArray(data.records) ? data.records : [];
+          var head = document.createElement('summary');
+          head.textContent = records.length
+            ? 'Show the records the lookups returned (' + records.length + ')'
+            : 'The lookups returned no records.';
+          box.appendChild(head);
+          if (!records.length) return;
+          var list = document.createElement('ul');
+          for (var i = 0; i < records.length; i++) {
+            var r = records[i];
+            var item = document.createElement('li');
+            var kind = document.createElement('span');
+            kind.className = 'kind';
+            kind.textContent = r.type + ': ';
+            // Only an https page link is rendered as a link. A record with no
+            // page (a data object has none) is plain text.
+            var hasPage = typeof r.href === 'string' && /^https:\/\//.test(r.href);
+            var link = document.createElement(hasPage ? 'a' : 'span');
+            if (hasPage) {
+              link.href = r.href;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+            }
+            link.textContent = r.name || r.slug;
+            item.appendChild(kind);
+            item.appendChild(link);
+            item.appendChild(document.createTextNode(' (' + r.slug + ')'));
+            list.appendChild(item);
+          }
+          box.appendChild(list);
+        }
+
+        // The label our code sets when no catalog lookup completed.
+        function renderCatalogUse(turn, use) {
+          if (!use || use.fromCatalog !== false || turn.querySelector('.label-off')) return;
+          var label = document.createElement('div');
+          label.className = 'label-off';
+          label.textContent =
+            'Not from the catalog: ' +
+            (use.lookups
+              ? 'every lookup failed (' + use.failedLookups + ').'
+              : 'no lookup ran for this answer.');
+          place(turn, label);
         }
 
         function shorten(value, max) {
@@ -388,6 +796,149 @@
           }
           if (text === undefined) text = 'undefined';
           return text.length > max ? text.slice(0, max) + '…' : text;
+        }
+
+        // ── Cost ──────────────────────────────────────────────────────────
+        // One entry per answer: the answer's usage record, the gate header and
+        // the check results. The page adds; it never estimates. A refused or
+        // rejected send also gets an entry, because the gate may have run and
+        // cost money before the send went no further.
+
+        function costEntry(col, turn, gate) {
+          var line = document.createElement('div');
+          line.className = 'cost';
+          turn.appendChild(line);
+          var entry = {
+            usage: null,
+            gate: gate,
+            checks: [],
+            line: line,
+            refusal: false,
+            rejected: false,
+          };
+          entry.cost = R.answerCost(null, gate, []);
+          col.costs.push(entry);
+          return entry;
+        }
+
+        function updateCost(col, entry) {
+          var noAnswer = entry.refusal || entry.rejected;
+          entry.cost = R.answerCost(entry.usage, entry.gate, entry.checks, noAnswer);
+          var c = entry.cost;
+          var parts = [];
+          if (entry.usage) {
+            var t = c.tokens;
+            // `complete: false`: the agent restarted mid-answer, so a call
+            // before the restart may be missing. The figure is a floor.
+            parts.push(
+              'answer ' +
+                (c.answerKnown ? '' : 'at least ') +
+                R.formatUsd(c.modelUsd) +
+                ' (in ' +
+                R.formatCount(t.input) +
+                ', out ' +
+                R.formatCount(t.output) +
+                ', cache read ' +
+                R.formatCount(t.cacheRead) +
+                ', cache write ' +
+                R.formatCount(t.cacheWrite) +
+                '; ' +
+                (c.answerKnown ? '' : 'at least ') +
+                entry.usage.modelCalls +
+                (entry.usage.modelCalls === 1 ? ' model call' : ' model calls') +
+                (entry.usage.effort ? ', effort ' + entry.usage.effort : '') +
+                ')',
+            );
+          } else if (!noAnswer) {
+            parts.push('answer cost not available yet');
+          }
+          parts.push(
+            'gate ' +
+              (!entry.gate || !entry.gate.ran
+                ? 'did not run'
+                : c.gateKnown
+                  ? R.formatUsd(c.gateUsd)
+                  : 'cost not reported'),
+          );
+          if (entry.checks.length) {
+            parts.push(
+              'check ' + (c.checkKnown ? R.formatUsd(c.checkUsd) : 'cost not reported'),
+            );
+          }
+          entry.line.textContent =
+            'Cost ' + (c.known ? '' : 'at least ') + R.formatUsd(c.totalUsd) + ': ' + parts.join(' + ');
+          renderTotals(col);
+        }
+
+        function renderTotals(col) {
+          var total = R.addCosts(
+            col.costs.map(function (e) {
+              return e.cost;
+            }),
+          );
+          var answers = col.costs.filter(function (e) {
+            return !e.refusal && !e.rejected;
+          }).length;
+          var refused = col.costs.filter(function (e) {
+            return e.refusal;
+          }).length;
+          var rejected = col.costs.length - answers - refused;
+          var t = total.tokens;
+          col.totalsEl.textContent =
+            'Conversation total ' +
+            R.formatUsd(total.totalUsd) +
+            (total.known ? '' : ' so far') +
+            ' over ' +
+            answers +
+            (answers === 1 ? ' answer' : ' answers') +
+            (refused ? ' and ' + refused + ' refused' : '') +
+            (rejected ? ' and ' + rejected + ' rejected' : '') +
+            ': answers ' +
+            R.formatUsd(total.modelUsd) +
+            ', gate ' +
+            R.formatUsd(total.gateUsd) +
+            ', checks ' +
+            R.formatUsd(total.checkUsd) +
+            '. Tokens in ' +
+            R.formatCount(t.input) +
+            ', out ' +
+            R.formatCount(t.output) +
+            ', cache read ' +
+            R.formatCount(t.cacheRead) +
+            ', cache write ' +
+            R.formatCount(t.cacheWrite) +
+            '.';
+          renderGrandTotal();
+        }
+
+        // The running total for every column on the page, next to the composer.
+        function renderGrandTotal() {
+          var all = [];
+          var perColumn = [];
+          state.columns.forEach(function (c) {
+            var costs = c.costs.map(function (e) {
+              return e.cost;
+            });
+            all = all.concat(costs);
+            var sum = R.addCosts(costs);
+            perColumn.push(c.label + ' ' + R.formatUsd(sum.totalUsd));
+          });
+          var total = R.addCosts(all);
+          grandTotalEl.textContent =
+            'Total so far ' +
+            R.formatUsd(total.totalUsd) +
+            (total.known ? '' : ' (some costs still arriving or not reported)') +
+            (perColumn.length > 1 ? ': ' + perColumn.join(', ') : '');
+        }
+
+        // The guard's `X-Chat-Gate-Usage` header (`src/lib/chat-guard.ts`).
+        function gateUsageOf(res) {
+          try {
+            var value = JSON.parse(res.headers.get('X-Chat-Gate-Usage') || 'null');
+            return value && typeof value === 'object' ? value : null;
+          } catch (e) {
+            return null;
+          }
         }
 
         // ── HTTP ──────────────────────────────────────────────────────────
@@ -404,6 +955,30 @@
             return status + ' ' + body.error.type + ': ' + body.error.message;
           }
           return 'HTTP ' + status;
+        }
+
+        // A refusal from the chat guard (`src/lib/chat-guard.ts`): HTTP 422
+        // with `type: 'message_refused'`. The message never reached the model.
+        function isRefusal(status, body) {
+          return (
+            status === 422 && !!body && !!body.error && body.error.type === 'message_refused'
+          );
+        }
+
+        // Shown as the agent's reply, not as an error, and marked so it is not
+        // read as an answer the model wrote. The gate may still have cost money.
+        function addRefusal(col, error, gate) {
+          var turn = addTurn(col, 'assistant refused', 'agent · refused');
+          turn.body.textContent = error.message;
+          var mark = document.createElement('div');
+          mark.className = 'refused-mark';
+          var reason = error.meta && error.meta.reason ? ' (' + error.meta.reason + ')' : '';
+          mark.textContent =
+            'Refused before the model: the message was not delivered' + reason + '.';
+          turn.turn.appendChild(mark);
+          var entry = costEntry(col, turn.turn, gate);
+          entry.refusal = true;
+          updateCost(col, entry);
         }
 
         // ── SSE, read over fetch ──────────────────────────────────────────
@@ -424,11 +999,11 @@
           return { event: event, data: data };
         }
 
-        async function followSubmission(mount, conversationId, offset, submissionId, turn) {
+        async function followSubmission(col, offset, submissionId, turn, entry) {
           var url =
-            mount +
+            MOUNT +
             '/' +
-            encodeURIComponent(conversationId) +
+            encodeURIComponent(col.id) +
             '?view=updates&offset=' +
             encodeURIComponent(offset) +
             '&live=sse';
@@ -442,8 +1017,8 @@
             } catch (e) {
               /* not a JSON envelope */
             }
-            addError('Could not open the conversation stream: ' + errorText(res.status, body));
-            return;
+            addError(col, 'Could not open the conversation stream: ' + errorText(res.status, body));
+            return false;
           }
 
           var reader = res.body.getReader();
@@ -453,6 +1028,9 @@
           var text = '';
           var toolLines = Object.create(null);
           var done = false;
+          var answered = false;
+
+          turn.body.classList.add('md');
 
           try {
             while (!done) {
@@ -486,14 +1064,22 @@
 
                   if (chunk.type === 'message-delta') {
                     if (chunk.kind === 'reasoning') {
-                      var rbox = reasoningBox(turn.turn);
-                      rbox.textContent += chunk.delta;
+                      addThinking(turn.turn, chunk.delta);
                     } else {
                       text += chunk.delta;
-                      turn.body.textContent = text;
+                      // Escaped first, then rendered (`public/chat-render.js`).
+                      turn.body.innerHTML = R.renderMarkdown(text);
                     }
                   } else if (chunk.type === 'tool-input') {
-                    toolLines[chunk.toolCallId] = activityLine(
+                    // Text written before a lookup is the model talking to
+                    // itself, not the answer. It moves into the workings, and
+                    // the answer starts again after the lookup.
+                    if (text.trim()) {
+                      activityLine(turn.turn, 'Before the lookup it wrote: ' + text.trim());
+                      text = '';
+                      turn.body.innerHTML = '';
+                    }
+                    toolLines[chunk.toolCallId] = addLookup(
                       turn.turn,
                       '→ ' + chunk.toolName + ' ' + shorten(chunk.input, 160),
                     );
@@ -507,15 +1093,34 @@
                     var badText = '← failed: ' + chunk.errorText;
                     if (badLine) badLine.textContent += '\n' + badText;
                     else activityLine(turn.turn, badText);
+                  } else if (chunk.type === 'data-part' && chunk.name === 'catalogRecords') {
+                    renderRecords(turn.turn, chunk.data);
+                  } else if (
+                    (chunk.type === 'message-metadata' || chunk.type === 'message-started') &&
+                    chunk.metadata
+                  ) {
+                    if (chunk.metadata.catalogUse) {
+                      renderCatalogUse(turn.turn, chunk.metadata.catalogUse);
+                    }
+                    // The answer's usage record (`useResponseFinish` in
+                    // `src/agents/catalog.ts`), for this submission only.
+                    var usage = chunk.metadata.usage;
+                    if (usage && usage.submissionId === submissionId) {
+                      entry.usage = usage;
+                      updateCost(col, entry);
+                    }
                   } else if (chunk.type === 'submission-settled') {
                     if (chunk.submissionId !== submissionId) continue;
                     if (chunk.outcome !== 'completed') {
                       addError(
+                        col,
                         'The agent ' + chunk.outcome + ': ' + shorten(chunk.error || '', 400),
                       );
                     } else if (!text) {
+                      turn.body.classList.remove('md');
                       turn.body.textContent = '(the agent completed with no text)';
                     }
+                    answered = chunk.outcome === 'completed' && !!text;
                     done = true;
                     break;
                   }
@@ -526,25 +1131,94 @@
           } finally {
             controller.abort();
           }
+          if (!entry.usage) updateCost(col, entry);
+          return answered;
+        }
+
+        // ── Accuracy check, after the answer ──────────────────────────────
+        // `POST /check` (src/routes/check.ts) reads the answer and its lookup
+        // results from the conversation itself; the page sends ids only. It
+        // runs after the answer has settled and is never awaited by the send,
+        // so it cannot hold up the answer or the next question. A pass is a
+        // quiet mark. A fail warns on this answer. A check that could not run
+        // says so quietly: it is not a finding about the answer. Its cost is
+        // added to the answer's.
+
+        function checkLine(turn, className, text) {
+          var line = turn.querySelector(':scope > .check');
+          if (!line) {
+            line = document.createElement('div');
+            line.setAttribute('role', 'status');
+            place(turn, line);
+          }
+          line.className = 'check ' + className;
+          line.textContent = text;
+          return line;
+        }
+
+        async function checkAnswer(col, submissionId, turn, entry) {
+          checkLine(turn, 'pending', 'Checking against the catalog…');
+          var res;
+          var body = null;
+          try {
+            res = await fetch('/check', {
+              method: 'POST',
+              headers: headers({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ conversationId: col.id, submissionId: submissionId }),
+            });
+            body = await res.json();
+          } catch (e) {
+            checkLine(turn, 'error', 'Not checked against the catalog: the check did not run.');
+            return;
+          }
+          if (res.ok && body && Array.isArray(body.results)) {
+            entry.checks = body.results;
+            updateCost(col, entry);
+          }
+          var result = res.ok && body && body.results && body.results[0];
+          if (!result || result.verdict === 'error') {
+            var why = result && result.errorType ? ' (' + result.errorType + ')' : '';
+            checkLine(turn, 'error', 'Not checked against the catalog' + why + '.');
+            return;
+          }
+          if (result.verdict === 'pass') {
+            checkLine(turn, 'pass', '✓ Checked against the catalog.');
+            return;
+          }
+          var box = checkLine(
+            turn,
+            'fail',
+            'Warning: this answer says things the catalog records do not support. Check them on the linked pages.',
+          );
+          var list = document.createElement('ul');
+          result.unsupportedClaims.forEach(function (claim) {
+            var item = document.createElement('li');
+            item.textContent = claim;
+            list.appendChild(item);
+          });
+          box.appendChild(list);
         }
 
         // ── Send ──────────────────────────────────────────────────────────
 
-        async function send(message) {
-          var mount = state.mount;
-          var conversationId = state.id;
-
+        async function sendTo(col, message) {
+          var conversationId = col.id;
           var payload = { kind: 'user', body: message };
           // `initialData` is consulted ONLY by the send that creates the
-          // conversation. Sending it later would be silently ignored, so it is
-          // sent once and the toggle is enforced by starting a new conversation.
-          if (!state.created) payload.initialData = { jevFilter: state.jevFilter };
+          // conversation, so it is sent once. The model key and the effort are
+          // checked against an allow-list by the agent's schema.
+          if (!col.created) {
+            payload.initialData = { model: col.key };
+            if (state.effort) payload.initialData.effort = state.effort;
+            if (state.stack && state.stack.length) payload.initialData.stack = state.stack;
+          }
 
-          var res = await fetch(mount + '/' + encodeURIComponent(conversationId), {
+          var res = await fetch(MOUNT + '/' + encodeURIComponent(conversationId), {
             method: 'POST',
             headers: headers({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(payload),
           });
+          var gate = gateUsageOf(res);
 
           var body = null;
           try {
@@ -553,14 +1227,117 @@
             /* not a JSON envelope */
           }
 
+          if (isRefusal(res.status, body)) {
+            addRefusal(col, body.error, gate);
+            return;
+          }
           if (res.status !== 202 || !body) {
-            addError('Send rejected: ' + errorText(res.status, body));
+            var rejectedTurn = addError(col, 'Send rejected: ' + errorText(res.status, body));
+            // The gate runs before Flue sees the send, so it may have cost
+            // money even though the send went no further.
+            if (gate && gate.ran) {
+              var rejectedEntry = costEntry(col, rejectedTurn.turn, gate);
+              rejectedEntry.rejected = true;
+              updateCost(col, rejectedEntry);
+            }
             return;
           }
 
-          state.created = true;
-          var turn = addTurn('assistant', 'agent');
-          await followSubmission(mount, conversationId, body.offset, body.submissionId, turn);
+          col.created = true;
+          var turn = addTurn(col, 'assistant', 'agent');
+          var entry = costEntry(col, turn.turn, gate);
+          updateCost(col, entry);
+          var answered = await followSubmission(col, body.offset, body.submissionId, turn, entry);
+          // Not awaited: the check never holds up the next question.
+          if (answered) void checkAnswer(col, body.submissionId, turn.turn, entry);
+        }
+
+        async function send(message) {
+          // One question, every column at once. Each column is its own
+          // conversation, so a failure in one does not stop the other.
+          await Promise.all(
+            state.columns.map(function (col) {
+              addTurn(col, 'user', 'you').body.textContent = message;
+              return sendTo(col, message).catch(function (error) {
+                addError(col, 'Request failed: ' + (error && error.message ? error.message : error));
+              });
+            }),
+          );
+        }
+
+        // ── Software list ─────────────────────────────────────────────────
+
+        function typedNames() {
+          return stackEl.value
+            .split(/[\n,]/)
+            .map(function (n) {
+              return n.trim();
+            })
+            .filter(function (n) {
+              return n.length > 0;
+            });
+        }
+
+        function unknownLine(n) {
+          if (!n.candidates.length) return '- ' + n.input + ': no match.';
+          var names = n.candidates.map(function (c) {
+            return c.name;
+          });
+          return '- ' + n.input + ': did you mean ' + names.join(', ') + '?';
+        }
+
+        function anyCreated() {
+          return state.columns.some(function (col) {
+            return col.created;
+          });
+        }
+
+        // Resolve the typed list before the conversations are created. Returns
+        // true when the send may go ahead. Any name the catalog cannot match
+        // stops the send, so a conversation never starts with a list the user
+        // did not mean.
+        async function resolveStackOnce() {
+          if (anyCreated() || state.stack) return true;
+          var names = typedNames();
+          if (!names.length) {
+            state.stack = [];
+            return true;
+          }
+          var res = await fetch('/stack/resolve', {
+            method: 'POST',
+            headers: headers({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ names: names }),
+          });
+          var body = null;
+          try {
+            body = await res.json();
+          } catch (e) {
+            /* not JSON */
+          }
+          if (!res.ok || !body || !Array.isArray(body.names)) {
+            errorAll(
+              'Could not match the software list: ' +
+                (body && body.error ? body.error : 'HTTP ' + res.status),
+            );
+            return false;
+          }
+          var unknown = body.names.filter(function (n) {
+            return n.status !== 'resolved';
+          });
+          if (unknown.length) {
+            noticeAll(
+              'Not sent. These names did not match one catalog product. Edit the list and send ' +
+                'again.\n' +
+                unknown.map(unknownLine).join('\n'),
+            );
+            return false;
+          }
+          state.stack = body.stack;
+          var listed = body.stack.map(function (p) {
+            return p.name + ' (' + p.slug + ')';
+          });
+          noticeAll('Software list for this conversation: ' + listed.join(', ') + '.');
+          return true;
         }
 
         // ── Wiring ────────────────────────────────────────────────────────
@@ -569,6 +1346,9 @@
           state.busy = busy;
           sendEl.disabled = busy;
           promptEl.disabled = busy;
+          effortEl.disabled = busy;
+          compareEl.disabled = busy;
+          newEl.disabled = busy;
           sendEl.textContent = busy ? 'Working…' : 'Send';
         }
 
@@ -578,13 +1358,13 @@
           var message = promptEl.value.trim();
           if (!message) return;
 
-          addTurn('user', 'you').body.textContent = message;
-          promptEl.value = '';
           setBusy(true);
           try {
+            if (!(await resolveStackOnce())) return;
+            promptEl.value = '';
             await send(message);
           } catch (error) {
-            addError('Request failed: ' + (error && error.message ? error.message : error));
+            errorAll('Request failed: ' + (error && error.message ? error.message : error));
           } finally {
             setBusy(false);
             promptEl.focus();
@@ -598,21 +1378,33 @@
           }
         });
 
-        // A settings change cannot reach a live conversation, so it starts a
-        // fresh one and says so rather than appearing to take effect.
-        function onSettingChange() {
-          if (state.created) {
-            startConversation('New conversation started: ' + settingsLabel() + '.');
+        // A change to the list, the effort or the models cannot reach a live
+        // conversation, so it starts fresh ones and says so rather than
+        // appearing to take effect.
+        stackEl.addEventListener('change', function () {
+          if (anyCreated()) {
+            startConversations('Software list changed. New conversation started.');
           } else {
-            startConversation();
+            state.stack = null;
           }
-        }
+        });
 
-        modelEl.addEventListener('change', onSettingChange);
-        jevEl.addEventListener('change', onSettingChange);
+        effortEl.addEventListener('change', function () {
+          startConversations(
+            anyCreated() ? 'Effort changed. New conversation started.' : undefined,
+          );
+        });
+
+        compareEl.addEventListener('change', function () {
+          startConversations(
+            compareEl.checked
+              ? 'Opus 5.5 column on. New conversations started.'
+              : 'Opus 5.5 column off. New conversation started.',
+          );
+        });
 
         newEl.addEventListener('click', function () {
-          startConversation('New conversation started: ' + settingsLabel() + '.');
+          startConversations('New conversation started.');
           promptEl.focus();
         });
 
@@ -630,7 +1422,9 @@
           /* private mode */
         }
 
-        startConversation();
+        // Off by default (AECI-2557). A reload starts on Sonnet alone.
+        compareEl.checked = false;
+        startConversations();
       })();
     </script>
   </body>
