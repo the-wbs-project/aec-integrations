@@ -48,6 +48,9 @@
  *     false` — no blanket DOM capture, no pageviews before consent.
  *   - `disable_session_recording: true` — replay stays off at v0 (D5); enabling
  *     it is a separate privacy review, not part of this migration.
+ *   - `disable_surveys` / `disable_product_tours` / `disable_conversations:
+ *     true` — all three default on in posthog-js, so a PostHog project setting
+ *     alone would start them before consent (AECI-2578). Off in both tiers.
  *   - `capture_exceptions: true` + `capture_performance: { web_vitals: true }`
  *     — the two operational signals (see the caveat below).
  *   - `disable_external_dependency_loading: true` — the SDK never injects a
@@ -256,6 +259,12 @@ export const TIER_2_OPERATIONAL_CONFIG = {
   // Tier 3 hands them back to the project setting with `null`.
   capture_heatmaps: false,
   capture_dead_clicks: false,
+  // AECI-2578: surveys, product tours and conversations all default ON in posthog-js.
+  // Both PostHog projects have them off today, but turning one on in PostHog would run
+  // it before consent with no code change. Pinned off here; Tier 3 keeps them off too.
+  disable_surveys: true,
+  disable_product_tours: true,
+  disable_conversations: true,
 } as const;
 
 /**
@@ -286,6 +295,12 @@ export const TIER_3_PRODUCT_ANALYTICS_CONFIG = {
   // calls `heatmaps.startIfEnabled()` and `deadClicksAutocapture.startIfEnabledOrStop()`.
   capture_heatmaps: null,
   capture_dead_clicks: null,
+  // AECI-2578: stay off after consent. `set_config` would keep Tier 2's `true` anyway;
+  // pinning them here makes that a stated choice. Nothing in the app uses surveys,
+  // tours or conversations, and turning one on is a separate product decision.
+  disable_surveys: true,
+  disable_product_tours: true,
+  disable_conversations: true,
 } as const;
 
 /**
