@@ -157,6 +157,45 @@ describe('ReindexList', () => {
     ]);
   });
 
+  // AECI-2665: the queue grows from one "Loading…" line to its table. A history
+  // section already on screen was pushed down by it (0.39 in the field). It stays
+  // mounted, so its own fetch starts at once, but hidden until the queue settles.
+  it('keeps the history hidden but fetching until the queue has loaded', async () => {
+    let answer!: (page: ListReindexQueueResponse) => void;
+    const api = makeApiMock([]);
+    api.list.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        { provide: AdminReindexApi, useValue: api },
+      ],
+    });
+    const fixture = TestBed.createComponent(ReindexList);
+    fixture.detectChanges();
+    await settle();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const wrapper = () => el.querySelector('aec-reindex-history')!.parentElement as HTMLElement;
+
+    expect(wrapper().hidden).toBe(true);
+    expect(api.submissions).toHaveBeenCalled();
+
+    answer({ data: [makeRow({ id: 1 })], page: 1, perPage: 25, total: 1 });
+    await settle();
+    fixture.detectChanges();
+    expect(wrapper().hidden).toBe(false);
+  });
+
+  it('shows the history after a failed queue load too', async () => {
+    const api = makeApiMock([]);
+    api.list.mockRejectedValue(new Error('down'));
+    const { el } = await setup(api);
+    expect((el.querySelector('aec-reindex-history')!.parentElement as HTMLElement).hidden).toBe(
+      false,
+    );
+  });
+
   it('renders each priority tier as a chip, with tier 1 emphasised', async () => {
     const api = makeApiMock([
       makeRow({ id: 1, priority: 1 }),

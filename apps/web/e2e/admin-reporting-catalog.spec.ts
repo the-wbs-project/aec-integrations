@@ -153,6 +153,8 @@ test.describe('reporting and catalog pages — console recipe as an admin (AECI-
       await context.addCookies(cookies!);
       await stubAll(page);
       await page.goto(path);
+      // AECI-2665: the re-index history shows once the queue above it has loaded.
+      await expect(page.locator(to)).toBeVisible();
       await page.locator(to).focus();
       await page.keyboard.press('Shift+Tab');
       const ring = await page.locator(from).evaluate((el) => {

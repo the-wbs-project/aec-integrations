@@ -254,5 +254,10 @@
   </brn-dialog>
 </section>
 
-<!-- AECI-1188: what was submitted and requested, with causes. Read-only. -->
-<aec-reindex-history (announce)="liveMessage.set($event)" />
+<!-- AECI-1188: what was submitted and requested, with causes. Read-only.
+     AECI-2665: hidden, not unmounted, until the queue's first load ends, so its
+     own fetch still runs at once. It then appears below the finished queue
+     instead of being pushed down by it (a 0.39 layout shift in the field). -->
+<div [hidden]="!firstLoadDone()">
+  <aec-reindex-history (announce)="liveMessage.set($event)" />
+</div>
