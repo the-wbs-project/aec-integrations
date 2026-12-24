@@ -123,6 +123,36 @@ test.describe('redesign accessibility gate (AECI-1818)', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
+  // AECI-2197, WCAG 1.4.11. This link has no ring utility of its own, so it shows the
+  // default ring in `styles.css`. Left on the browser's `outline: auto`, Safari draws its
+  // own ring at about 2.1:1 and Linux Chromium draws 1px.
+  test('a control with no ring of its own draws the 3px Forest ring', async ({ page }) => {
+    await page.goto('/roadmap');
+    const link = page
+      .getByRole('region', { name: 'Analytics consent' })
+      .getByRole('link', { name: 'Read our Privacy Policy' });
+    await expect(link).toBeVisible();
+
+    // A key press first, so the scripted focus counts as keyboard focus.
+    await page.keyboard.press('Shift');
+    await link.focus();
+    const ring = await link.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--accent-primary)';
+      document.body.appendChild(probe);
+      const forest = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        style: cs.outlineStyle,
+        width: cs.outlineWidth,
+        offset: cs.outlineOffset,
+        forest: cs.outlineColor === forest,
+      };
+    });
+    expect(ring).toEqual({ style: 'solid', width: '3px', offset: '3px', forest: true });
+  });
+
   // WCAG 2.4.7 Focus Visible. The results panel is a Tab stop (`tabindex="0"`) and had
   // `focus-visible:outline-none`, so focus landed on it with nothing drawn.
   test('/search draws a focus ring on the results panel and names both search landmarks', async ({
