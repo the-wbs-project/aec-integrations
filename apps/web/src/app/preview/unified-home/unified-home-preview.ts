@@ -252,9 +252,9 @@ interface Numbered {
                   <div
                     class="rounded-(--radius-lg) border border-(--border-default) bg-(--surface-raised) p-6"
                   >
-                    <p class="font-display text-4xl tabular-nums text-(--accent-primary)">
+                    <div class="font-display text-4xl tabular-nums text-(--accent-primary)">
                       {{ s.figure }}
-                    </p>
+                    </div>
                     <p class="mt-3 text-sm leading-relaxed text-(--text-secondary)">{{ s.desc }}</p>
                   </div>
                 }

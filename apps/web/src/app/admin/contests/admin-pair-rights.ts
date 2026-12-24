@@ -670,13 +670,13 @@ type Form =
                           <div class="grid min-w-0 content-start gap-4">
                             @if (v.objection?.status === 'open' && v.objection; as o) {
                               <div [class]="panelClass" class="space-y-1" data-admin-objection>
-                                <p
+                                <div
                                   class="font-semibold text-(--text-primary)"
                                   i18n="@@admin.pairRights.objection.title"
                                 >
                                   Objection from {{ o.vendor_name }} on
                                   {{ o.created_at | date: 'mediumDate' }}
-                                </p>
+                                </div>
                                 <p class="text-t-13 text-(--text-secondary)">
                                   <span class="block" i18n="@@admin.pairRights.objection.received"
                                     >Received {{ o.created_at | date: 'mediumDate' }}</span

@@ -780,12 +780,13 @@ function writePairViewCookie(mode: PairViewMode): void {
                 ><aec-icon name="flag" decorative [size]="5"
               /></span>
               <div class="min-w-0 flex-1">
-                <p
-                  class="m-0 font-display text-t-20 font-semibold text-(--text-on-brand)"
-                  i18n="@@products.detail.body.integrations.zero.knowHeading"
-                >
-                  Know of one?
-                </p>
+                <h2 class="m-0 text-(--text-on-brand)">
+                  <span
+                    class="block text-t-20 leading-normal"
+                    i18n="@@products.detail.body.integrations.zero.knowHeading"
+                    >Know of one?</span
+                  >
+                </h2>
                 <p
                   id="pair-empty-know-line"
                   class="m-0 text-t-16 text-(--text-on-brand-secondary)"
@@ -866,13 +867,14 @@ function writePairViewCookie(mode: PairViewMode): void {
                       size="lg"
                     />
                     <div class="min-w-0">
-                      <p class="m-0 font-display text-t-24 leading-tight font-semibold break-words">
+                      <!-- A label in the diagram the h1 names, not a section heading, so a div (AECI-2189). -->
+                      <div class="font-display text-t-24 leading-tight font-semibold break-words">
                         <a
                           [routerLink]="['/products', side.product.slug]"
                           class="text-(--text-primary) no-underline underline-offset-3 hover:text-(--accent-primary) hover:underline focus-visible:outline-(--accent-primary)"
                           >{{ side.product.name }}</a
                         >
-                      </p>
+                      </div>
                       @if (side.product.vendor) {
                         <p class="m-0 text-t-14 text-(--text-secondary)">
                           {{ side.product.vendor.name }}

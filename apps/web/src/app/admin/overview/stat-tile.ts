@@ -65,11 +65,11 @@ export type NotComparableReason = 'classifier_changed' | 'method_changed' | 'pri
         {{ label() }}
       </p>
 
-      <p
+      <div
         class="font-display text-t-36 font-semibold leading-none tracking-[-0.01em] tabular-nums lining-nums text-(--accent-primary)"
       >
         {{ value() | number }}
-      </p>
+      </div>
 
       @if (sparklineValues().length > 0) {
         <aec-sparkline [values]="sparklineValues()" [label]="sparklineLabel()" />

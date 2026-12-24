@@ -119,7 +119,7 @@ interface FieldConfig {
     <div class="space-y-4">
       <!-- Read-only identity: rename is a correction request, not a vendor edit. -->
       <div [class]="noteClass">
-        <p class="font-display text-t-20 text-(--text-primary)">{{ product().name }}</p>
+        <div class="font-display text-t-20 text-(--text-primary)">{{ product().name }}</div>
         <p class="mt-1 text-xs text-(--text-secondary)">
           <span class="font-mono">/{{ product().slug }}</span>
         </p>

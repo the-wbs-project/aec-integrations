@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -41,6 +42,7 @@ export type ProductCardGridColumns = 1 | 2 | 3;
 @Component({
   selector: 'aec-product-card-grid',
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     AecCard,
     LogoOrInitial,
@@ -78,13 +80,21 @@ export type ProductCardGridColumns = 1 | 2 | 3;
               }
             </div>
             <div class="min-w-0 flex-1">
-              <p class="font-display text-t-24 leading-tight font-semibold">
-                <a
-                  [routerLink]="['/products', product.slug]"
-                  class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
-                  >{{ product.name }}</a
-                >
-              </p>
+              @if (headingLevel() === 3) {
+                <h3>
+                  <ng-container
+                    [ngTemplateOutlet]="cardName"
+                    [ngTemplateOutletContext]="{ $implicit: product, size: leadNameClass }"
+                  />
+                </h3>
+              } @else {
+                <h2>
+                  <ng-container
+                    [ngTemplateOutlet]="cardName"
+                    [ngTemplateOutletContext]="{ $implicit: product, size: leadNameClass }"
+                  />
+                </h2>
+              }
               <p class="mt-1 text-sm text-(--text-secondary)">
                 @if (product.vendor; as v) {
                   {{ v.name }}
@@ -143,13 +153,21 @@ export type ProductCardGridColumns = 1 | 2 | 3;
               />
             </div>
             <div class="min-w-0 flex-1">
-              <p class="truncate font-display text-t-20 leading-tight font-semibold">
-                <a
-                  [routerLink]="['/products', product.slug]"
-                  class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
-                  >{{ product.name }}</a
-                >
-              </p>
+              @if (headingLevel() === 3) {
+                <h3>
+                  <ng-container
+                    [ngTemplateOutlet]="cardName"
+                    [ngTemplateOutletContext]="{ $implicit: product, size: nameClass }"
+                  />
+                </h3>
+              } @else {
+                <h2>
+                  <ng-container
+                    [ngTemplateOutlet]="cardName"
+                    [ngTemplateOutletContext]="{ $implicit: product, size: nameClass }"
+                  />
+                </h2>
+              }
               <p class="mt-1 truncate text-sm text-(--text-secondary)">
                 @if (product.vendor; as v) {
                   {{ v.name }}
@@ -182,12 +200,34 @@ export type ProductCardGridColumns = 1 | 2 | 3;
         </li>
       }
     </ul>
+
+    <!-- The card's name, inside its heading (AECI-2189). The size sits on the span: the
+         unlayered h2 and h3 rules beat a text utility on the heading itself (DESIGN.md,
+         the Unlayered-Heading Rule). -->
+    <ng-template #cardName let-product let-size="size">
+      <span [class]="size">
+        <a
+          [routerLink]="['/products', product.slug]"
+          class="text-(--text-primary) no-underline transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
+          >{{ product.name }}</a
+        >
+      </span>
+    </ng-template>
   `,
 })
 export class ProductCardGrid {
   protected readonly gridClass = CARD_GRID_CLASS;
+  /** The lead card's name: the Title size. */
+  protected readonly leadNameClass = 'block text-t-24 leading-tight';
+  /** Every other card's name: the Card title size, on one line. */
+  protected readonly nameClass = 'block truncate text-t-20 leading-tight';
 
   readonly products = input.required<readonly ProductListItem[]>();
+  /**
+   * The level of every card's name. `h2` under a page's `h1` (`/products`, a term page),
+   * `h3` when the grid sits under a section `h2` (the product page's similar products).
+   */
+  readonly headingLevel = input<2 | 3>(2);
   /**
    * When true, the first product is promoted to the wide "broken-grid" lead
    * card. The host only enables this on page 1 at the newest sort, so the

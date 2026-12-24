@@ -38,7 +38,8 @@ describe('HomeWhy', () => {
     const row = setup().querySelector('[data-testid="home-why-figures"]');
     expect(row?.getAttribute('class')).toContain('md:divide-x');
     const items = Array.from(row?.querySelectorAll(':scope > li') ?? []);
-    expect(items.map((li) => text(li.querySelector('p')))).toEqual(['≈19%', '$27K', '900+']);
+    const figures = items.map((li) => text(li.querySelector('[data-testid="home-why-figure"]')));
+    expect(figures).toEqual(['≈19%', '$27K', '900+']);
     for (const li of items) {
       const figure = li.querySelector('[data-testid="home-why-figure"]')!;
       expect(figure.getAttribute('class')).toContain('--accent-primary');

@@ -2252,6 +2252,7 @@ describe('ProductsPairPage — the empty pair (AECI-1827, AECI-1835)', () => {
     const know = el.querySelector('[data-testid="pair-empty-know"]')!;
     expect(text(know)).toContain('Know of one?');
     expect(text(know)).toContain('Tell us where you saw it and we will look at it.');
+    expect(text(know.querySelector('h2'))).toBe('Know of one?');
     const button = know.querySelector<HTMLAnchorElement>('[data-testid="pair-empty-correction"]')!;
     expect(text(button)).toBe('It does exist');
     expect(button.getAttribute('href')).toBe('/products/procore/correction');

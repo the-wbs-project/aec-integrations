@@ -279,9 +279,12 @@ export class PlanCtaPanelComponent extends PlanCta {
   template: `
     @if (!hideManaged()) {
       <aside class="aec-plan-card p-4" aria-labelledby="plans-rail-heading">
-        <p id="plans-rail-heading" class="text-sm font-semibold text-(--text-primary)">
-          {{ managedName }}
-        </p>
+        <h2 id="plans-rail-heading">
+          <!-- The size and face sit on the span (DESIGN.md, the Unlayered-Heading Rule). -->
+          <span class="block font-body text-sm font-semibold text-(--text-primary)">{{
+            managedName
+          }}</span>
+        </h2>
         <p class="mt-1 text-xs leading-snug text-(--text-secondary)">{{ price }}</p>
         @if (portal()) {
           <a [routerLink]="portalPath" aecButton [class]="'mt-3 w-full'" i18n="@@planCta.portal"

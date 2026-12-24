@@ -36,10 +36,10 @@ import { Chip } from '../shared/chip/chip';
   host: { class: 'group/card block h-full' },
   template: `
     <article aecCard interactive [class]="'flex h-full flex-col p-6'">
-      <h3 class="text-(--text-primary)">
+      <h2 class="text-(--text-primary)">
         <!-- The card title is the heading's link (a stretched link). The size sits on the
-             block anchor, not the h3: the unlayered h3 rule beats a text-* utility on
-             the h3 itself (DESIGN.md, the Unlayered-Heading Rule). -->
+             block anchor, not the h2: the unlayered h2 rule beats a text-* utility on
+             the h2 itself (DESIGN.md, the Unlayered-Heading Rule). -->
         <a
           [routerLink]="pairLink()"
           class="block text-t-20 leading-tight transition-colors after:absolute after:inset-0 after:rounded-card group-hover/card:text-(--accent-primary) focus-visible:outline-0"
@@ -53,7 +53,7 @@ import { Chip } from '../shared/chip/chip';
           >
           {{ record().target_product_name }}
         </a>
-      </h3>
+      </h2>
 
       @if (record().description; as description) {
         <p class="mt-3 line-clamp-2 text-sm leading-relaxed text-(--text-secondary)">

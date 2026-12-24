@@ -30,7 +30,9 @@ import { BrowseLayout } from '../../layouts/browse-layout';
       <div slot="grid" class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         @for (i of [1, 2, 3, 4, 5, 6]; track i) {
           <article class="rounded-lg border border-(--border-default) p-6">
-            <p class="font-display text-lg font-semibold">Card {{ i }}</p>
+            <h2>
+              <span class="block text-lg">Card {{ i }}</span>
+            </h2>
             <p class="mt-2 text-sm text-(--text-secondary)">
               Card content goes here. Real browse pages project ProductCardGrid tiles or ProductCard
               rows into this slot.

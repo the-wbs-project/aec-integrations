@@ -70,6 +70,7 @@ import { ProductCardGrid, type ProductCardGridColumns } from './product-card-gri
     <aec-product-card-grid
       data-testid="similar-products"
       [products]="products()"
+      [headingLevel]="3"
       [featuredLead]="false"
       [columns]="columns()"
     />

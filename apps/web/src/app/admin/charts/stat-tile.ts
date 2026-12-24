@@ -62,12 +62,12 @@ const NOT_MEASURED_LABEL = $localize`:@@admin.stat.notMeasured:Not measured`;
         {{ label() }}
       </p>
 
-      <p
+      <div
         class="font-display text-t-36 font-semibold leading-none tracking-[-0.01em] tabular-nums
           lining-nums text-(--accent-primary)"
       >
         {{ formattedValue() }}
-      </p>
+      </div>
 
       @if (caveat()) {
         <p class="text-t-12 text-(--text-secondary)">{{ caveat() }}</p>
