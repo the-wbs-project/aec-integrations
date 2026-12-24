@@ -86,6 +86,9 @@ const GETTING_STARTED_SLUGS = [
   'checking-before-you-buy',
   'taxonomy',
   'extensions-and-modules',
+  'ai-terms',
+  'checking-ai-before-you-buy',
+  'using-an-ai-assistant',
 ];
 
 const TRUST_SLUGS = ['how-ranking-works', 'agreement-states', 'listing-submissions'];

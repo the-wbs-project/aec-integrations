@@ -3,7 +3,7 @@ title: Checking an integration before you buy
 description: How to use the agreement labels on an integration page when you choose software, what to ask each vendor, and what "Listed by AEC Integrations" does and does not tell you.
 section: getting-started
 order: 3
-last_updated: December 7, 2026
+last_updated: December 23, 2026
 ---
 
 An integration page shows what we know about how two products connect, and which company stands behind each part of it. Use it to narrow your shortlist and to prepare your questions. It does not replace asking the vendors.
@@ -67,4 +67,5 @@ If a row looks wrong, or an integration you rely on is missing, tell us with **S
 
 - Previous: [Reading an integration page](/docs/getting-started/reading-an-integration-page).
 - Next: [How listings are classified](/docs/getting-started/taxonomy).
+- [Checking a product's AI before you buy](/docs/getting-started/checking-ai-before-you-buy).
 - [Agreement states](/docs/trust/agreement-states).

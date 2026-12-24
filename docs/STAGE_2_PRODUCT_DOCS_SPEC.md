@@ -260,7 +260,10 @@ sidebar toggle, with disjoint URL spaces.
 │  ├─ reading-an-integration-page    — the product-PAIR page: claims, attestations, agreement states
 │  ├─ checking-before-you-buy        — reading the labels for a buying decision, what to ask each vendor (AECI-1265)
 │  ├─ taxonomy                       — mechanisms, data objects, trades (the four facets)
-│  └─ extensions-and-modules         — Extension ("Built within"), Module ("Part of") and Member (not linked), each with its test question. Extension has two live examples. Module has none until AECI-2347 seeds the first links, because no published text may be ahead of the site (Chris, 2026-12-03); the "Through {platform}" lane: where its rows come from, why some platform rows do not show, why its count is separate (AECI-2346, `STAGE_1_5_SPEC.md` §14.14). Member is named as a kind we do not link, never as a live label
+│  ├─ extensions-and-modules         — Extension ("Built within"), Module ("Part of") and Member (not linked), each with its test question. Extension has two live examples. Module has none until AECI-2347 seeds the first links, because no published text may be ahead of the site (Chris, 2026-12-03); the "Through {platform}" lane: where its rows come from, why some platform rows do not show, why its count is separate (AECI-2346, `STAGE_1_5_SPEC.md` §14.14). Member is named as a kind we do not link, never as a live label
+│  ├─ ai-terms                       — AI terms with a project example each, and what "connector", "model" and MCP mean here (AECI-2660)
+│  ├─ checking-ai-before-you-buy     — where a listed integration with an AI assistant shows, and what to ask a vendor about its AI. Never says we check a vendor's AI claims (Chris, 2026-11-27: AI answers come from vendors only) (AECI-2660)
+│  └─ using-an-ai-assistant          — the Markdown copies and `llms.txt` for a reader's own assistant, with prompts to paste (`STAGE_2_5_SPEC.md` §7.3, AECI-2660)
 ├─ trust/                            — SHIPPED (AECI-1249), indexable
 │  ├─ how-ranking-works              — purely algorithmic; what paid does NOT buy, stated in full here only. Is the STAGE_2_5_SPEC §2 step 3 ranking-method page
 │  ├─ agreement-states               — unverified / single-source / confirmed / conflict, plainly
