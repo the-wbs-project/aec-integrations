@@ -71,7 +71,8 @@ works for the company: the help-center page says the form "asks who you are, bec
 you work for the company". The check does not apply to a cold email.
 
 1. A live public website with a page about the product.
-2. A real legal entity behind it, which a public company register can confirm.
+2. A real legal entity or sole proprietor stands behind it, and a public government register can
+   confirm who that is.
 3. At least one capability for architecture, engineering or construction work that we can describe
    from public material.
 4. It is software that architecture, engineering and construction professionals use in their work.
@@ -97,12 +98,23 @@ description, or a product we cannot place in the taxonomy.
    | Australia | ABN Lookup, `abr.business.gov.au` |
    | United Kingdom | Companies House |
    | United States | The Secretary of State's business search for the state of incorporation |
+   | India | MCA for companies and LLPs. GST portal for any registered business. |
 
 3. **Cross-checks.** The governing-law clause in the site's own terms. The sender's name against
    the registrant. The registration date against the dates the site and the sender claim.
 
 Record what each check found on the Linear issue. An in-app request that needs these checks gets
 a Linear issue too, under the same title, so the findings have one home.
+
+A company, partnership or sole proprietor can meet this condition. The register can be a company,
+business name or tax register, if it is run by a government and the public can search it. The record
+must be active and show the name the vendor gave us. Something must also tie that name to the
+product: the website, the trade name on the record, or the domain registration. A tax number the
+public cannot look up, such as a US EIN, does not count. If a register blocks us, record "could not
+check", not "not found". If no register shows the business, hold the listing and say what would
+change the answer. Do not ask for identity documents, a PAN or an Aadhaar number. Record the
+register, the name, the status and the date checked. Do not copy a sole proprietor's GSTIN into
+Linear, because it contains their PAN.
 
 **Checks for condition 4.** Read the product's own site: who it says it is for, what its plans offer
 and which jobs its examples show.
@@ -220,10 +232,10 @@ Hi {{name}},
 
 Thanks for suggesting {{product}}. We have not listed it yet.
 
-We list a product when it has a live public website with a product page, a legal entity that a
-public company register can confirm, and at least one capability for architecture, engineering or
-construction work that we can describe from public material. It must also be software that
-architecture, engineering and construction professionals use in their work.
+We list a product when it has a live public website with a product page, a legal entity or sole
+proprietor that a public government register can confirm, and at least one capability for
+architecture, engineering or construction work that we can describe from public material. It must
+also be software that architecture, engineering and construction professionals use in their work.
 
 {{product}} does not meet this one yet: {{condition}}.
 
