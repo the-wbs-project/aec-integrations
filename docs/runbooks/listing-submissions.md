@@ -5,13 +5,13 @@ that the usual signals cannot settle, and reply. Written for Chris (owner) and B
 
 The public side of this policy is the help-center page `/docs/trust/listing-submissions`
 (`apps/web/src/content/docs/trust/listing-submissions.md`). The two must agree. A change to the
-three listing conditions, the reply time or the proof methods changes both in the same PR.
+four listing conditions, the reply time or the proof methods changes both in the same PR.
 
 Corrections and removals are not covered here. They follow the Listing Accuracy Policy
 (`/legal/listing-accuracy`).
 
 **Status: written 2026-10-15 under AECI-588 (E2.6 of AECI-1332).** The rulings are Chris's,
-2026-10-15.
+2026-10-15. Chris approved condition 4 on 2026-12-26.
 
 ---
 
@@ -62,7 +62,7 @@ so reply to the submitter yourself.
 
 ## 3. The listing decision
 
-List the product when all three conditions hold. They are the public page's conditions, word for
+List the product when all four conditions hold. They are the public page's conditions, word for
 word in substance.
 
 A request from the listing form is a request to be listed, not a claim (AECI-1705). It starts no
@@ -74,9 +74,14 @@ you work for the company". The check does not apply to a cold email.
 2. A real legal entity behind it, which a public company register can confirm.
 3. At least one capability for architecture, engineering or construction work that we can describe
    from public material.
+4. Software that architecture, engineering and construction professionals use in their work. That
+   means architects, engineers, contractors, trades, drafters and owners' project teams. A paid
+   plan for professionals is evidence of this. A calculator made mainly for consumers, homeowners
+   or hobbyists does not meet this condition, whether it is free, paid or funded by ads.
 
-Company age, revenue, beta status and company size do not matter. We do not list a pre-launch
-waitlist, a product with no public description, or a product we cannot place in the taxonomy.
+Company age, revenue, beta status and company size do not matter. Having no integrations is not a
+reason to decline a product. We do not list a pre-launch waitlist, a product with no public
+description, or a product we cannot place in the taxonomy.
 
 **Checks for condition 2, in this order.**
 
@@ -96,6 +101,16 @@ waitlist, a product with no public description, or a product we cannot place in 
 Record what each check found on the Linear issue. An in-app request that needs these checks gets
 a Linear issue too, under the same title, so the findings have one home.
 
+**Checks for condition 4.** Read the product's own site: who it says it is for, what its plans offer
+and which jobs its examples show.
+
+- A paid plan for professionals is evidence, not proof. Weigh it against the rest of the site.
+- Being free or funded by ads is not a reason to decline by itself. The test is who the product is
+  mainly for.
+- A tool for one trade or a sole contractor can meet the condition. Company size does not matter.
+
+Record what the site says on the Linear issue, with the page it came from.
+
 **The research rule.** Any statement we send back to a vendor about their own property comes from
 a decoded or primary source. Never from a page summary, a search snippet or an AI digest.
 
@@ -110,7 +125,8 @@ def dec(h):
 ```
 
 **A decline names the condition.** Say which condition was not met and what would change the
-answer. Use template 2 in §5.
+answer. Use template 2 in §5. It has ready wording for condition 4. Never give "no integrations" as
+the reason.
 
 ## 4. Identity proof for a claim
 
@@ -194,7 +210,8 @@ Thanks for suggesting {{product}}. We have not listed it yet.
 
 We list a product when it has a live public website with a product page, a legal entity that a
 public company register can confirm, and at least one capability for architecture, engineering or
-construction work that we can describe from public material.
+construction work that we can describe from public material. It must also be software that
+architecture, engineering and construction professionals use in their work.
 
 {{product}} does not meet this one yet: {{condition}}.
 
@@ -207,6 +224,13 @@ ranking or placement is for sale.
 Chris
 AEC Integrations
 ```
+
+**Condition 4 wording.** Use these two values when the product is not software for professionals:
+
+- `{{condition}}`: "it is made mainly for consumers, homeowners or hobbyists, not for architecture,
+  engineering and construction professionals to use in their work"
+- `{{what_would_change}}`: "a version made for professionals, with public material that shows who it
+  is for and how they use it in their work. A paid plan for professionals would help show this"
 
 ### Template 3: claim needs proof of domain control
 
@@ -306,3 +330,6 @@ An admin retire is not a veto. The Sync Service's restore refuses it with `403 I
 The first inbound submission was NestFiles, on 2026-08-12. It was handled ad hoc, with no written
 rule for what we list or how we check who is asking. This policy was written on 2026-10-15 under
 AECI-588, which is E2.6 of the Agreements epic AECI-1332 (`docs/VENDOR_SIGNUP_PROCESS.md` §5).
+
+Condition 4 was added on 2026-12-26. Declines for GoBuildCalc (AECI-2576) and Concrete cals
+(AECI-2688) had used a scope test that was not published, so neither could name a condition.

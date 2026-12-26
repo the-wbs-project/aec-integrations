@@ -1,9 +1,9 @@
 ---
 title: Listing submissions
-description: How to suggest a product, the three conditions a product must meet to be listed, how a new listing reads, and how suggesting differs from claiming.
+description: How to suggest a product, the four conditions a product must meet to be listed, how a new listing reads, and how suggesting differs from claiming.
 section: trust
 order: 3
-last_updated: December 7, 2026
+last_updated: December 26, 2026
 ---
 
 AEC Integrations lists products, vendors and integrations compiled from public information. Anyone can suggest a product. This page says what we list, how we decide, and what happens next. Corrections and removals follow our [Listing Accuracy Policy](/legal/listing-accuracy), which this page does not repeat.
@@ -18,13 +18,14 @@ Either way, we reply within 2 business days.
 
 ## What we list
 
-We list a product when all three of these are true:
+We list a product when all four of these are true:
 
 - It has a live public website with a page about the product.
 - A real legal entity stands behind it, and a public company register can confirm that entity.
 - It does at least one thing for architecture, engineering or construction work, and we can describe that from public material.
+- It is software that architecture, engineering and construction professionals use in their work. That means architects, engineers, contractors, trades, drafters and owners' project teams. A paid plan for professionals is evidence of this. A calculator made mainly for consumers, homeowners or hobbyists does not meet this condition, whether it is free, paid or funded by ads.
 
-Company age, revenue, beta status and company size do not matter.
+Company age, revenue, beta status and company size do not matter. Having no integrations is not a reason to decline a product.
 
 We do not list products that are only a waitlist before launch. We do not list products with no public description. We do not list products we cannot place in our taxonomy.
 
