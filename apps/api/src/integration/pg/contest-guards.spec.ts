@@ -136,11 +136,11 @@ async function call(
  *  for it to commit: a write that lands between the handler's read and its batch. */
 function lateWriteBeforeBatch(late: () => Promise<unknown>): Env {
   const name = connectionName('late');
-  let done = false;
-  hookConnection(name, {
+  // Fires once, then removes itself.
+  const unhook = hookConnection(name, {
     before: async (text) => {
-      if (done || !isBegin(text)) return;
-      done = true;
+      if (!isBegin(text)) return;
+      unhook();
       await late();
     },
   });

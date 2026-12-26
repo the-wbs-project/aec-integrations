@@ -49,6 +49,31 @@ export function migrationsFingerprint(
   return h.digest('hex').slice(0, 12);
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * The server `AECI_TEST_PG_URL` names, or undefined when it is unset. The test setups
+ * create, migrate and drop databases on that server, so it must be on this machine. A
+ * URL whose host is not loopback (localhost, 127.0.0.1, ::1) is refused, so a stray
+ * variable can never point the harness at a shared or deployed database.
+ */
+export function externalTestPgUrl(raw = process.env.AECI_TEST_PG_URL): string | undefined {
+  if (!raw) return undefined;
+  let host: string;
+  try {
+    host = new URL(raw).hostname.toLowerCase();
+  } catch {
+    throw new Error('AECI_TEST_PG_URL is not a valid URL');
+  }
+  if (!LOOPBACK_HOSTS.has(host)) {
+    throw new Error(
+      `AECI_TEST_PG_URL must name a loopback host (localhost, 127.0.0.1 or ::1), not "${host}". ` +
+        'The test harness creates and drops databases on that server.',
+    );
+  }
+  return raw;
+}
+
 /** `url` with its database swapped for `database`. */
 export function withDatabase(url: string, database: string): string {
   const u = new URL(url);

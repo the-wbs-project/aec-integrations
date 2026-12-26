@@ -22,6 +22,7 @@ import { pgLocale } from '../db/pg-locale';
 import {
   dbName,
   ensureBaselineDatabase,
+  externalTestPgUrl,
   migrationsFingerprint,
   schemaSignature,
   startEmbeddedPg,
@@ -43,7 +44,7 @@ declare module 'vitest' {
 }
 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-  const external = process.env.AECI_TEST_PG_URL;
+  const external = externalTestPgUrl();
   let server: RunningPg | null = null;
   let url: string;
   if (external) {

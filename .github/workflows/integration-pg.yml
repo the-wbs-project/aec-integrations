@@ -72,7 +72,7 @@ jobs:
             exit 0
           fi
           # Fails open: if the diff cannot be read, run the lane.
-          if ! changed=$(git diff --name-only "$BASE_SHA" HEAD); then
+          if ! changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD); then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
