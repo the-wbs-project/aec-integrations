@@ -5,13 +5,13 @@ that the usual signals cannot settle, and reply. Written for Chris (owner) and B
 
 The public side of this policy is the help-center page `/docs/trust/listing-submissions`
 (`apps/web/src/content/docs/trust/listing-submissions.md`). The two must agree. A change to the
-three listing conditions, the reply time or the proof methods changes both in the same PR.
+four listing conditions, the reply time or the proof methods changes both in the same PR.
 
 Corrections and removals are not covered here. They follow the Listing Accuracy Policy
 (`/legal/listing-accuracy`).
 
 **Status: written 2026-10-15 under AECI-588 (E2.6 of AECI-1332).** The rulings are Chris's,
-2026-10-15.
+2026-10-15. Chris approved condition 4 and the wider condition 2 on 2026-12-26.
 
 ---
 
@@ -62,7 +62,7 @@ so reply to the submitter yourself.
 
 ## 3. The listing decision
 
-List the product when all three conditions hold. They are the public page's conditions, word for
+List the product when all four conditions hold. They are the public page's conditions, word for
 word in substance.
 
 A request from the listing form is a request to be listed, not a claim (AECI-1705). It starts no
@@ -71,30 +71,71 @@ works for the company: the help-center page says the form "asks who you are, bec
 you work for the company". The check does not apply to a cold email.
 
 1. A live public website with a page about the product.
-2. A real legal entity behind it, which a public company register can confirm.
+2. A real legal entity or sole proprietor stands behind it, and a public government register can
+   confirm who that is.
 3. At least one capability for architecture, engineering or construction work that we can describe
    from public material.
+4. It is software that architecture, engineering and construction professionals use in their work.
+   That means architects, engineers, contractors, trades, drafters and owners' project teams. A paid
+   plan for professionals is evidence of this, not proof. A calculator, or a set of calculators,
+   meets this condition only if its public pages show that it is made mainly for these
+   professionals. It does not meet it if those pages address consumers, homeowners or hobbyists as
+   much as professionals, or do not show who it is mainly for. Being free or funded by ads is not a
+   reason to decline by itself.
 
-Company age, revenue, beta status and company size do not matter. We do not list a pre-launch
-waitlist, a product with no public description, or a product we cannot place in the taxonomy.
+Company age, revenue, beta status and company size do not matter. Having no integrations is not a
+reason to decline a product. We do not list a pre-launch waitlist, a product with no public
+description, or a product we cannot place in the taxonomy.
 
 **Checks for condition 2, in this order.**
 
 1. **WHOIS for the domain.** A `.com.au` record publishes the registrant and an ABN (Australian
    Business Number). A `.com` record is usually redacted.
-2. **The national company register.**
+2. **A public government register.** It can be a company, business name or tax register.
 
    | Country | Register |
    |---|---|
    | Australia | ABN Lookup, `abr.business.gov.au` |
    | United Kingdom | Companies House |
-   | United States | The Secretary of State's business search for the state of incorporation |
+   | United States | The Secretary of State's business search for the state of incorporation. For a sole proprietor, the state or county business name (DBA) search. |
+   | India | MCA for companies and LLPs. GST portal for any registered business. |
 
 3. **Cross-checks.** The governing-law clause in the site's own terms. The sender's name against
    the registrant. The registration date against the dates the site and the sender claim.
 
 Record what each check found on the Linear issue. An in-app request that needs these checks gets
 a Linear issue too, under the same title, so the findings have one home.
+
+A company, partnership or sole proprietor can meet this condition. The register can be a company,
+business name or tax register, if it is run by a government and the public can search it. The record
+must be active and show the name the vendor gave us. Something must also tie that name to the
+product: the website, the trade name on the record, or the domain registration. A tax number the
+public cannot look up, such as a US EIN, does not count. If a register blocks us, record "could not
+check", not "not found". If no register shows the business, hold the listing and say what would
+change the answer. Not finding a record does not prove that none exists, so it is not a reason to
+decline. Make it the first question to the vendor: ask for the registered name and the register that
+shows it. Hold the listing until a public government register confirms it. Do not ask for identity
+documents, a PAN or an Aadhaar number. Record the register, the name, the status and the date
+checked. Do not copy a sole proprietor's GSTIN into Linear, because it contains their PAN.
+
+**Checks for condition 4.** Read the product's own site: who it says it is for, what its plans offer
+and which jobs its examples show.
+
+- A paid plan for professionals is evidence, not proof. Weigh it against the rest of the site.
+- Being free or funded by ads is not a reason to decline by itself.
+- For a calculator, or a set of calculators, the test is whether its public pages show that it is
+  made mainly for professionals. Read the home page, the page that says who it is for, and what
+  each tool is for.
+- Naming contractors beside homeowners is not enough. If the pages address both equally, or do not
+  show who it is mainly for, it does not meet the condition.
+- For any other product, the test is whether professionals use it in their work. Serving homeowners
+  too is not a reason to decline.
+- A tool for one trade or a sole contractor can meet the condition. Company size does not matter.
+
+Record what the site says on the Linear issue, with the page it came from.
+
+Condition 4 decides requests that we answer after it is published, not products already listed. It is
+not a reason to remove a product that is already listed. Removals follow the Listing Accuracy Policy.
 
 **The research rule.** Any statement we send back to a vendor about their own property comes from
 a decoded or primary source. Never from a page summary, a search snippet or an AI digest.
@@ -110,7 +151,8 @@ def dec(h):
 ```
 
 **A decline names the condition.** Say which condition was not met and what would change the
-answer. Use template 2 in §5.
+answer. Use template 2 in §5. It has ready wording for condition 4. Never give "no integrations" as
+the reason.
 
 ## 4. Identity proof for a claim
 
@@ -192,9 +234,10 @@ Hi {{name}},
 
 Thanks for suggesting {{product}}. We have not listed it yet.
 
-We list a product when it has a live public website with a product page, a legal entity that a
-public company register can confirm, and at least one capability for architecture, engineering or
-construction work that we can describe from public material.
+To be listed, a product must have a live public website with a product page, a legal entity or sole
+proprietor that a public government register can confirm, and at least one capability for
+architecture, engineering or construction work that we can describe from public material. It must
+also be software that architecture, engineering and construction professionals use in their work.
 
 {{product}} does not meet this one yet: {{condition}}.
 
@@ -207,6 +250,15 @@ ranking or placement is for sale.
 Chris
 AEC Integrations
 ```
+
+**Condition 4 wording.** Use these two values for a calculator, or a set of calculators. For any
+other product, say that its public material does not show professionals using it in their work:
+
+- `{{condition}}`: "a calculator must show on its public pages that it is made mainly for
+  architecture, engineering and construction professionals, and from your public pages we do not
+  read it that way"
+- `{{what_would_change}}`: "public pages that show it is made mainly for these professionals, such
+  as who it is for and how they use it in their work"
 
 ### Template 3: claim needs proof of domain control
 
@@ -306,3 +358,6 @@ An admin retire is not a veto. The Sync Service's restore refuses it with `403 I
 The first inbound submission was NestFiles, on 2026-08-12. It was handled ad hoc, with no written
 rule for what we list or how we check who is asking. This policy was written on 2026-10-15 under
 AECI-588, which is E2.6 of the Agreements epic AECI-1332 (`docs/VENDOR_SIGNUP_PROCESS.md` §5).
+
+Condition 4 was added on 2026-12-26. The declines for GoBuildCalc (AECI-2576) and Concrete cals
+(AECI-2688) rested on a scope test that was not published, and neither named a condition.
