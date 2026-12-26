@@ -74,10 +74,13 @@ you work for the company". The check does not apply to a cold email.
 2. A real legal entity behind it, which a public company register can confirm.
 3. At least one capability for architecture, engineering or construction work that we can describe
    from public material.
-4. Software that architecture, engineering and construction professionals use in their work. That
-   means architects, engineers, contractors, trades, drafters and owners' project teams. A paid
-   plan for professionals is evidence of this. A calculator made mainly for consumers, homeowners
-   or hobbyists does not meet this condition, whether it is free, paid or funded by ads.
+4. It is software that architecture, engineering and construction professionals use in their work.
+   That means architects, engineers, contractors, trades, drafters and owners' project teams. A paid
+   plan for professionals is evidence of this, not proof. A calculator, or a set of calculators,
+   meets this condition only if its public pages show that it is made mainly for these
+   professionals. It does not meet it if those pages address consumers, homeowners or hobbyists as
+   much as professionals, or do not show who it is mainly for. Being free or funded by ads is not a
+   reason to decline by itself.
 
 Company age, revenue, beta status and company size do not matter. Having no integrations is not a
 reason to decline a product. We do not list a pre-launch waitlist, a product with no public
@@ -106,16 +109,19 @@ and which jobs its examples show.
 
 - A paid plan for professionals is evidence, not proof. Weigh it against the rest of the site.
 - Being free or funded by ads is not a reason to decline by itself.
-- For a calculator, the test is who it is mainly for. Go by the home page and most of its tools. If
-  that is evenly split, it meets the condition.
+- For a calculator, or a set of calculators, the test is whether its public pages show that it is
+  made mainly for professionals. Read the home page, the page that says who it is for, and what
+  each tool is for.
+- Naming contractors beside homeowners is not enough. If the pages address both equally, or do not
+  show who it is mainly for, it does not meet the condition.
 - For any other product, the test is whether professionals use it in their work. Serving homeowners
   too is not a reason to decline.
 - A tool for one trade or a sole contractor can meet the condition. Company size does not matter.
 
 Record what the site says on the Linear issue, with the page it came from.
 
-Condition 4 decides new requests only. It is not a reason to remove a product that is already
-listed. Removals follow the Listing Accuracy Policy.
+Condition 4 decides requests that we answer after it is published, not products already listed. It is
+not a reason to remove a product that is already listed. Removals follow the Listing Accuracy Policy.
 
 **The research rule.** Any statement we send back to a vendor about their own property comes from
 a decoded or primary source. Never from a page summary, a search snippet or an AI digest.
@@ -231,14 +237,14 @@ Chris
 AEC Integrations
 ```
 
-**Condition 4 wording.** Use these two values for a calculator made mainly for consumers, homeowners
-or hobbyists. For any other product, say that its public material does not show professionals using
-it in their work:
+**Condition 4 wording.** Use these two values for a calculator, or a set of calculators. For any
+other product, say that its public material does not show professionals using it in their work:
 
-- `{{condition}}`: "it is made mainly for consumers, homeowners or hobbyists, not for architecture,
-  engineering and construction professionals to use in their work"
-- `{{what_would_change}}`: "a version made for professionals, with public material that shows who it
-  is for and how they use it in their work"
+- `{{condition}}`: "a calculator must show on its public pages that it is made mainly for
+  architecture, engineering and construction professionals, and from your public pages we do not
+  read it that way"
+- `{{what_would_change}}`: "public pages that show it is made mainly for these professionals, such
+  as who it is for and how they use it in their work"
 
 ### Template 3: claim needs proof of domain control
 
