@@ -4928,9 +4928,11 @@ export const outboundLinkChecks = sqliteTable(
     /** `ok`, `blocked`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK
      *  recreates. */
     lastOutcome: text('last_outcome').notNull(),
-    /** The final HTTP status, or NULL when the request threw. */
+    /** The final HTTP status, or NULL when the request threw. For an X profile, the
+     *  fxtwitter API's status (AECI-2687). */
     lastStatus: integer('last_status'),
-    /** The thrown error's message, or `timeout`. NULL when a response came back. */
+    /** The thrown error's message, or `timeout`. NULL when a response came back, except
+     *  for an X profile that is dead or could not be looked up (AECI-2687). */
     lastError: text('last_error'),
     /** Consecutive weekly runs that found the link in the same bad state, `dead` or
      *  `unverifiable` (AECI-2515; the name predates the second). In the digest at 2. */
