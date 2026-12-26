@@ -41,6 +41,7 @@ import {
   normalizeOutboundUrl,
   processLinkCheckMessage,
   runLinkCheckEnqueue,
+  X_LOOKUP_INCONCLUSIVE,
   type LinkCheckMessage,
   type LinkCheckResult,
   type LinkCheckRow,
@@ -152,6 +153,33 @@ describe('normalizeOutboundUrl', () => {
   });
 });
 
+describe('normalizeOutboundUrl on X (AECI-2687)', () => {
+  it.each([
+    'https://x.com/autodesk',
+    'https://www.x.com/autodesk/',
+    'https://twitter.com/Procore_Tech?lang=en',
+    'http://mobile.twitter.com/@autodesk',
+    // Not the profile hosts: ordinary sites with real statuses.
+    'https://help.x.com/en/rules',
+    'https://notx.com/a/status/1',
+  ])('keeps %s', (url) => {
+    expect(normalizeOutboundUrl(url)).toBe(url);
+  });
+
+  it.each([
+    'https://x.com/autodesk/status/123',
+    'https://twitter.com/intent/tweet?text=a',
+    'https://x.com/search?q=revit',
+    'https://x.com/Home',
+    'https://x.com/i/lists/1',
+    'https://x.com/',
+    'https://twitter.com/#!/autodesk',
+    'https://x.com/longer_than_fifteen',
+  ])('drops %s, which is not a profile and answers 200 regardless', (url) => {
+    expect(normalizeOutboundUrl(url)).toBeNull();
+  });
+});
+
 describe('queue routing and the switch', () => {
   it('routes the queue by name, never its dead-letter queue', () => {
     expect(isLinkCheckQueue('aeci-link-check-production')).toBe(true);
@@ -259,6 +287,75 @@ describe('checkUrl: HEAD, then GET, and every body released', () => {
 });
 
 // ─── The bad streak ──────────────────────────────────────────────────────────
+
+describe('checkUrl on an X profile (AECI-2687)', () => {
+  const URL_ = 'https://x.com/rivetsai';
+
+  function api(answer: () => Response) {
+    return vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => answer());
+  }
+  const check = (f: ReturnType<typeof api>, url = URL_) =>
+    checkUrl(url, f as unknown as typeof fetch);
+
+  it('an existing account is ok, asked of the API and never of x.com', async () => {
+    const f = api(() =>
+      Response.json({ code: 200, message: 'OK', user: { screen_name: 'autodesk' } }),
+    );
+    expect(await check(f, 'https://twitter.com/autodesk/?lang=en')).toEqual({
+      url: 'https://twitter.com/autodesk/?lang=en',
+      outcome: 'ok',
+      status: 200,
+      error: null,
+    });
+    expect(f.mock.calls.map((c) => c[0])).toEqual(['https://api.fxtwitter.com/autodesk']);
+    expect(f.mock.calls[0]![1]).toMatchObject({ method: 'GET', redirect: 'manual' });
+    expect(f.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each(['User not found', 'User is suspended'])('"%s" is dead', async (message) => {
+    const f = api(() => Response.json({ code: 404, message }, { status: 404 }));
+    expect(await check(f)).toEqual({ url: URL_, outcome: 'dead', status: 404, error: message });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a route 404', () => Response.json({ code: 404, message: 'Not found' }, { status: 404 }), 404],
+    ['an HTML 404', () => new Response('<html>', { status: 404 }), 404],
+    ['a 200 with no user', () => Response.json({ code: 200, message: 'OK' }), 200],
+    ['a null body', () => Response.json(null), 200],
+  ])('%s is inconclusive, never dead or alive', async (_name, answer, status) => {
+    expect(await check(api(answer))).toEqual({
+      url: URL_,
+      outcome: 'blocked',
+      status,
+      error: X_LOOKUP_INCONCLUSIVE,
+    });
+  });
+
+  it.each([302, 429, 500, 503])('an API %i is inconclusive, and released', async (status) => {
+    const s = scripted([status]);
+    expect(await checkUrl(URL_, s.fetchImpl)).toEqual({
+      url: URL_,
+      outcome: 'blocked',
+      status,
+      error: X_LOOKUP_INCONCLUSIVE,
+    });
+    expect(s.calls).toEqual(['GET']);
+    expect(s.cancelled.count).toBe(1);
+  });
+
+  it.each([timeoutError(), new TypeError('DNS lookup failed')])(
+    'an API that cannot be reached is inconclusive: %s',
+    async (error) => {
+      expect(await checkUrl(URL_, scripted([error]).fetchImpl)).toEqual({
+        url: URL_,
+        outcome: 'blocked',
+        status: null,
+        error: X_LOOKUP_INCONCLUSIVE,
+      });
+    },
+  );
+});
 
 describe('nextLinkState: dead on two consecutive weekly runs', () => {
   const url = 'https://vendor.example/gone';

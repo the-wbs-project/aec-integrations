@@ -1321,7 +1321,12 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > endpoint, and a connector pair that is claimed or vendor-created. `outbound_links_unverifiable` is `info`: a 5xx or a
 > timeout on two weekly runs in a row. Open the URL in a browser before you act on it: the site may be
 > back. A 401, 403, 405 or 429 is a login wall or bot protection, so the site is up and it is never
-> listed. A dead link is `warn`, so it reaches the digest on production and never an alert. A failing link never sends the digest. The check is report only and hides
+> listed. An X (Twitter) profile is looked up on `api.fxtwitter.com`, because x.com answers 200 to a script
+> even for a deleted account (AECI-2687). The status on its line is that API's: a 404 means the account
+> does not exist or is suspended. To confirm, open the profile in a browser, or run
+> `curl https://api.fxtwitter.com/rivetsai` with the handle from the line. When that API fails, the link is
+> stored as `blocked` with `x_lookup_inconclusive` in `last_error` and is not listed, and the two-run count
+> starts again. X links that are not profiles (posts, searches, intents) are never checked. A dead link is `warn`, so it reaches the digest on production and never an alert. A failing link never sends the digest. The check is report only and hides
 > nothing, so the dead link stays on the page until someone fixes it. The fix is by hand. If the row
 > is AECi-maintained, correct the URL in the review app and the next promote carries it. If the line
 > says "vendor-held", promote refuses that row. Contact the vendor while its claim is live. If the

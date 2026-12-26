@@ -7284,8 +7284,8 @@ checks each URL and upserts the result. Report only: nothing is hidden or change
 |---|---|---|
 | `url` | text, PK | The URL as stored on the source row, once however many rows carry it |
 | `last_outcome` | text | `ok`, `blocked`, `dead` or `unverifiable` from the latest check |
-| `last_status` | integer, nullable | The HTTP status of the latest check. NULL when no response came back |
-| `last_error` | text, nullable | The failure kind when the request threw or timed out |
+| `last_status` | integer, nullable | The HTTP status of the latest check. NULL when no response came back. For an X profile it is the fxtwitter API's status, not x.com's |
+| `last_error` | text, nullable | The failure kind when the request threw or timed out. For an X profile: the API's message when dead, `x_lookup_inconclusive` when the API gave no usable answer |
 | `dead_streak` | integer, default 0 | Consecutive weekly runs that found the URL in the same bad state, `dead` or `unverifiable`. The name predates `unverifiable` streaks (AECI-2515) |
 | `first_dead_at` | text, nullable | When the current bad streak began. Cleared when the URL recovers |
 | `last_checked_at` | text | When the latest check ran |
@@ -7301,6 +7301,12 @@ login wall or bot protection answered, so the site is up, and it is never report
 any other status is `unverifiable`, reported as failing. The known gap: a dead deep page behind bot
 protection reads as `blocked`. Catching it needs a real browser, which was ruled out.
 
+**X profiles** (AECI-2687). x.com and twitter.com answer 200 to a script even for an account that does
+not exist, so a profile link is looked up on `https://api.fxtwitter.com/<handle>` and x.com is never
+fetched. A returned user is `ok`. "User not found" and "User is suspended" are `dead`. Any other answer,
+a timeout or a failed connect is `blocked`, like a bot refusal: never reported, and the streak resets.
+A bare 404 without that message is also `blocked`, so a moved API cannot mark every X link dead.
+
 **Streak.** A `dead` or `unverifiable` result adds one only when the previous check had the same outcome
 and was at most 10 days earlier (`MAX_STREAK_GAP_MS`). Runs are 7 days apart, so a missed week starts a
 new streak at 1. A week is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the
@@ -7314,7 +7320,9 @@ URLs. Products: website, `tool_integrations_url`, `api_docs_url`. Integrations: 
 `docs_url`, `mechanism_url`, `pricing_url`. Only visible vendors and products, live integrations and
 pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped. So are login-walled hosts
 (`instagram.com`, `linkedin.com`, `LOGIN_WALLED_HOST_SUFFIXES`): they answer a logged-out request with
-a 429 or a login wall, so they are never checked (AECI-2513).
+a 429 or a login wall, so they are never checked (AECI-2513). X pages that are not a profile (a post, a
+search, an intent, or a path that is not a valid handle) are skipped too: they answer 200 whether or
+not they exist, and the profile lookup cannot speak for them (AECI-2687).
 
 **Who reads it.** The data-quality checks `outbound_links_dead` (`warn`, streak of 2 or more and the URL
 still on a public page) and `outbound_links_unverifiable` (`info`, failing on two runs in a row and

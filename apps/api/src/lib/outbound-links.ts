@@ -25,6 +25,11 @@
  * weekly runs found the link in that same state (`dead_streak`, see {@link nextLinkState}).
  * Login-walled hosts (Instagram, LinkedIn) are never checked at all (AECI-2513).
  *
+ * **X (Twitter) profiles (AECI-2687).** x.com answers 200 to a script even for an account
+ * that does not exist, so its own status proves nothing. A profile link is looked up on
+ * the fxtwitter API instead (see {@link checkXProfile}), and x.com is never fetched. An X
+ * link that is not a profile (a post, a search, an intent) is never checked.
+ *
  * **Connection budget (AECI-666).** `HEAD` first, then one `GET` when `HEAD` did not
  * return 2xx/3xx. Every response body is released with `discardResponseBody`, including
  * the `HEAD` that is followed by a `GET`. A chunk runs through `mapWithConcurrency` at
@@ -99,6 +104,49 @@ const OWN_HOST_SUFFIXES = ['aecintegrations.com'];
  */
 export const LOGIN_WALLED_HOST_SUFFIXES = ['instagram.com', 'linkedin.com'] as const;
 
+/**
+ * The hosts that serve X profiles. Exact names, not suffixes: `help.x.com` and
+ * `developer.x.com` are ordinary sites that answer with real statuses.
+ */
+const X_HOSTS: ReadonlySet<string> = new Set([
+  'x.com',
+  'www.x.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'mobile.twitter.com',
+  'm.twitter.com',
+]);
+
+/** One-segment X paths that are pages of X itself, not accounts. */
+const X_RESERVED_PATHS: ReadonlySet<string> = new Set([
+  'about',
+  'compose',
+  'download',
+  'explore',
+  'hashtag',
+  'home',
+  'i',
+  'intent',
+  'jobs',
+  'login',
+  'logout',
+  'messages',
+  'notifications',
+  'privacy',
+  'search',
+  'settings',
+  'share',
+  'signup',
+  'tos',
+]);
+
+/** The API that says whether an X account exists. */
+export const X_PROFILE_API = 'https://api.fxtwitter.com';
+
+/** `last_error` when the API gave no usable answer about an X account. */
+export const X_LOOKUP_INCONCLUSIVE = 'x_lookup_inconclusive';
+
 function hostMatches(host: string, suffixes: readonly string[]): boolean {
   return suffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
@@ -160,8 +208,21 @@ export type LinkCheckRow = typeof outboundLinkChecks.$inferSelect;
 
 // ─── Collecting the public URLs ─────────────────────────────────────────────
 
-/** A URL the check may fetch: absolute `http(s)`, not one of our own hosts, and not a
- *  login-walled host ({@link LOGIN_WALLED_HOST_SUFFIXES}). */
+/**
+ * What an X (Twitter) URL points at: `null` when the host is not X, else the account's
+ * handle, or `handle: null` when the page is not a profile. A profile is exactly one path
+ * segment that is a valid handle (1 to 15 letters, digits or underscores).
+ */
+export function parseXUrl(url: URL): { handle: string | null } | null {
+  if (!X_HOSTS.has(url.hostname.toLowerCase())) return null;
+  const handle = /^\/@?(\w{1,15})\/?$/.exec(url.pathname)?.[1];
+  if (!handle || X_RESERVED_PATHS.has(handle.toLowerCase())) return { handle: null };
+  return { handle };
+}
+
+/** A URL the check may test: absolute `http(s)`, not one of our own hosts, not a
+ *  login-walled host ({@link LOGIN_WALLED_HOST_SUFFIXES}), and not an X page other than a
+ *  profile, which answers 200 whether or not it exists (AECI-2687). */
 export function normalizeOutboundUrl(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
@@ -175,6 +236,7 @@ export function normalizeOutboundUrl(raw: string | null | undefined): string | n
   const host = parsed.hostname.toLowerCase();
   if (hostMatches(host, OWN_HOST_SUFFIXES)) return null;
   if (hostMatches(host, LOGIN_WALLED_HOST_SUFFIXES)) return null;
+  if (parseXUrl(parsed)?.handle === null) return null;
   return value;
 }
 
@@ -394,6 +456,8 @@ export function classifyError(error: unknown): { outcome: LinkOutcome; error: st
   return { outcome: 'dead', error: message.slice(0, 200) };
 }
 
+const USER_AGENT = 'AECi-LinkCheck/1.0 (+https://www.aecintegrations.com)';
+
 async function request(
   fetchImpl: typeof fetch,
   url: string,
@@ -405,7 +469,7 @@ async function request(
       method,
       redirect: 'follow',
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { 'user-agent': 'AECi-LinkCheck/1.0 (+https://www.aecintegrations.com)' },
+      headers: { 'user-agent': USER_AGENT },
     });
     // Only the status is read. Release the body on every path (AECI-666).
     discardResponseBody(res);
@@ -416,16 +480,71 @@ async function request(
 }
 
 /**
+ * Check one X profile on the fxtwitter API (AECI-2687). One request, answered in JSON:
+ *
+ *   - `{ code: 200, user }`: the account exists, `ok`.
+ *   - `{ code: 404, message: "User not found" }` or `"User is suspended"`: `dead`. A reader
+ *     who follows the link finds no profile either way.
+ *   - anything else (a timeout, a 429, a 5xx, a redirect, an unknown body): `blocked`, the
+ *     outcome of a bot refusal. We could not ask, so the link is never reported. A bare
+ *     404 is not enough: if the API moves, every X link would read as dead.
+ *
+ * The status stored is the API's, not x.com's.
+ */
+async function checkXProfile(
+  url: string,
+  handle: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<LinkCheckResult> {
+  let status: number | null = null;
+  try {
+    const res = await fetchImpl(`${X_PROFILE_API}/${handle}`, {
+      method: 'GET',
+      // The API redirects a path it does not serve to its GitHub page.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'user-agent': USER_AGENT, accept: 'application/json' },
+    });
+    status = res.status;
+    if (status !== 200 && status !== 404) {
+      discardResponseBody(res);
+    } else {
+      const body = (await res.json()) as {
+        code?: unknown;
+        message?: unknown;
+        user?: unknown;
+      } | null;
+      if (status === 200 && body?.code === 200 && body.user) {
+        return { url, outcome: 'ok', status, error: null };
+      }
+      if (
+        status === 404 &&
+        typeof body?.message === 'string' &&
+        /^user (not found|is suspended)/i.test(body.message)
+      ) {
+        return { url, outcome: 'dead', status, error: body.message.slice(0, 200) };
+      }
+    }
+  } catch {
+    // A timeout, a failed connect or a body that is not JSON: no answer about the account.
+  }
+  return { url, outcome: 'blocked', status, error: X_LOOKUP_INCONCLUSIVE };
+}
+
+/**
  * Check one URL: `HEAD`, then one `GET` when `HEAD` did not come back 2xx/3xx. The `GET`
  * decides: a server that refuses `HEAD` (405, 501, 403) or answers it with a false 404
  * gets a second chance. A `blocked` `HEAD` still gets its `GET`, because a 403 on
- * `HEAD` can hide a 404 on `GET`.
+ * `HEAD` can hide a 404 on `GET`. An X profile goes to {@link checkXProfile} instead.
  */
 export async function checkUrl(
   url: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = LINK_CHECK_TIMEOUT_MS,
 ): Promise<LinkCheckResult> {
+  const handle = URL.canParse(url) ? parseXUrl(new URL(url))?.handle : null;
+  if (handle) return checkXProfile(url, handle, fetchImpl, timeoutMs);
   const head = await request(fetchImpl, url, 'HEAD', timeoutMs);
   if ('status' in head && classifyStatus(head.status) === 'ok') {
     return { url, outcome: 'ok', status: head.status, error: null };
