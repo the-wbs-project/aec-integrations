@@ -105,11 +105,17 @@ a Linear issue too, under the same title, so the findings have one home.
 and which jobs its examples show.
 
 - A paid plan for professionals is evidence, not proof. Weigh it against the rest of the site.
-- Being free or funded by ads is not a reason to decline by itself. The test is who the product is
-  mainly for.
+- Being free or funded by ads is not a reason to decline by itself.
+- For a calculator, the test is who it is mainly for. Go by the home page and most of its tools. If
+  that is evenly split, it meets the condition.
+- For any other product, the test is whether professionals use it in their work. Serving homeowners
+  too is not a reason to decline.
 - A tool for one trade or a sole contractor can meet the condition. Company size does not matter.
 
 Record what the site says on the Linear issue, with the page it came from.
+
+Condition 4 decides new requests only. It is not a reason to remove a product that is already
+listed. Removals follow the Listing Accuracy Policy.
 
 **The research rule.** Any statement we send back to a vendor about their own property comes from
 a decoded or primary source. Never from a page summary, a search snippet or an AI digest.
@@ -225,12 +231,14 @@ Chris
 AEC Integrations
 ```
 
-**Condition 4 wording.** Use these two values when the product is not software for professionals:
+**Condition 4 wording.** Use these two values for a calculator made mainly for consumers, homeowners
+or hobbyists. For any other product, say that its public material does not show professionals using
+it in their work:
 
 - `{{condition}}`: "it is made mainly for consumers, homeowners or hobbyists, not for architecture,
   engineering and construction professionals to use in their work"
 - `{{what_would_change}}`: "a version made for professionals, with public material that shows who it
-  is for and how they use it in their work. A paid plan for professionals would help show this"
+  is for and how they use it in their work"
 
 ### Template 3: claim needs proof of domain control
 
@@ -331,5 +339,5 @@ The first inbound submission was NestFiles, on 2026-08-12. It was handled ad hoc
 rule for what we list or how we check who is asking. This policy was written on 2026-10-15 under
 AECI-588, which is E2.6 of the Agreements epic AECI-1332 (`docs/VENDOR_SIGNUP_PROCESS.md` §5).
 
-Condition 4 was added on 2026-12-26. Declines for GoBuildCalc (AECI-2576) and Concrete cals
-(AECI-2688) had used a scope test that was not published, so neither could name a condition.
+Condition 4 was added on 2026-12-26. The declines for GoBuildCalc (AECI-2576) and Concrete cals
+(AECI-2688) rested on a scope test that was not published, and neither named a condition.
