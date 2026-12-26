@@ -11,7 +11,7 @@ Corrections and removals are not covered here. They follow the Listing Accuracy 
 (`/legal/listing-accuracy`).
 
 **Status: written 2026-10-15 under AECI-588 (E2.6 of AECI-1332).** The rulings are Chris's,
-2026-10-15. Chris approved condition 4 on 2026-12-26.
+2026-10-15. Chris approved condition 4 and the wider condition 2 on 2026-12-26.
 
 ---
 
@@ -91,13 +91,13 @@ description, or a product we cannot place in the taxonomy.
 
 1. **WHOIS for the domain.** A `.com.au` record publishes the registrant and an ABN (Australian
    Business Number). A `.com` record is usually redacted.
-2. **The national company register.**
+2. **A public government register.** It can be a company, business name or tax register.
 
    | Country | Register |
    |---|---|
    | Australia | ABN Lookup, `abr.business.gov.au` |
    | United Kingdom | Companies House |
-   | United States | The Secretary of State's business search for the state of incorporation |
+   | United States | The Secretary of State's business search for the state of incorporation. For a sole proprietor, the state or county business name (DBA) search. |
    | India | MCA for companies and LLPs. GST portal for any registered business. |
 
 3. **Cross-checks.** The governing-law clause in the site's own terms. The sender's name against
@@ -112,9 +112,11 @@ must be active and show the name the vendor gave us. Something must also tie tha
 product: the website, the trade name on the record, or the domain registration. A tax number the
 public cannot look up, such as a US EIN, does not count. If a register blocks us, record "could not
 check", not "not found". If no register shows the business, hold the listing and say what would
-change the answer. Do not ask for identity documents, a PAN or an Aadhaar number. Record the
-register, the name, the status and the date checked. Do not copy a sole proprietor's GSTIN into
-Linear, because it contains their PAN.
+change the answer. Not finding a record does not prove that none exists, so it is not a reason to
+decline. Make it the first question to the vendor: ask for the registered name and the register that
+shows it. Hold the listing until a public government register confirms it. Do not ask for identity
+documents, a PAN or an Aadhaar number. Record the register, the name, the status and the date
+checked. Do not copy a sole proprietor's GSTIN into Linear, because it contains their PAN.
 
 **Checks for condition 4.** Read the product's own site: who it says it is for, what its plans offer
 and which jobs its examples show.
@@ -232,7 +234,7 @@ Hi {{name}},
 
 Thanks for suggesting {{product}}. We have not listed it yet.
 
-We list a product when it has a live public website with a product page, a legal entity or sole
+To be listed, a product must have a live public website with a product page, a legal entity or sole
 proprietor that a public government register can confirm, and at least one capability for
 architecture, engineering or construction work that we can describe from public material. It must
 also be software that architecture, engineering and construction professionals use in their work.
