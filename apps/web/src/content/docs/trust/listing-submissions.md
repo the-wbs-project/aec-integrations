@@ -18,7 +18,7 @@ Either way, we reply within 2 business days.
 
 ## What we list
 
-We list a product when all four of these are true:
+To be listed, a product must meet all four of these conditions:
 
 - It has a live public website with a page about the product.
 - A real legal entity stands behind it, and a public company register can confirm that entity.
