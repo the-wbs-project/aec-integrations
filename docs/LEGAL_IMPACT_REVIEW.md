@@ -281,18 +281,20 @@ behaviour, or when a `decision` needs a first legal read before it reaches Chris
 instead of guessing.
 
 The agent ran in the `quebec-v1` Conductor workspace from 2026-11-28 to 2026-12-17, then in a cloud
-session. Since 2026-12-19 it is a Conductor named **Marlo** in the Conductor app on Chris's Mac.
-Marlo is a Conductor, an orchestrating chat in the Conductor sidebar. It is not a workspace. Reach
-it this way:
+session. Since 2026-12-19 it is a Conductor, now named **Larry The Lawyer**, in the Conductor app on
+Chris's Mac. The name is only the Conductor's label, and the agent is not a lawyer. Go by the session
+id or the app link below, because Conductor names can change. Larry The Lawyer is a Conductor, an
+orchestrating chat in the Conductor sidebar. It is not a workspace. Reach it this way:
 
-- An agent that reports to a Conductor asks that Conductor to relay the question to Marlo.
+- An agent that reports to a Conductor asks that Conductor to relay the question to Larry The
+  Lawyer.
 - An agent with the Conductor MCP tools sends the question with `SendSessionMessage` to session
   `2c401ead-d8ea-40bd-86a6-2ead5096c047`.
-- Any other agent, such as a cloud session, cannot reach Marlo. It writes the question on the
-  Linear issue and asks Chris to pass it to Marlo.
+- Any other agent, such as a cloud session, cannot reach Larry The Lawyer. It writes the
+  question on the Linear issue and asks Chris to pass it to Larry The Lawyer.
 
-Chris opens Marlo with `conductor://conductor?id=3ab9ea67-0851-4321-a895-c71005a66b00`. If no answer
-comes, say so in the verdict sentence and continue with the trigger map alone.
+Chris opens Larry The Lawyer with `conductor://conductor?id=3ab9ea67-0851-4321-a895-c71005a66b00`.
+If no answer comes, say so in the verdict sentence and continue with the trigger map alone.
 
 Write the question the way §2 wants the verdict: the behaviour in plain words, the document and
 section you think it touches, the sentence you quoted, and the verdict you are leaning to. One
